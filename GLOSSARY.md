@@ -157,7 +157,19 @@ The output folder of one run, holding the results page, variant pages, and trade
 _Avoid_: report
 
 **Gross / Net**:
-A value before and after trading costs (spread, slippage, commission).
+A value before and after trading costs (spread, slippage, commission, financing).
+
+**Financing**:
+The charge or credit for holding a position over time: swap on FX, funding on a perpetual.
+_Avoid_: carry, interest, overnight fee
+
+**Swap**:
+Financing on an FX position held through 17:00 New York, from the interest-rate difference between its two currencies and a broker markup.
+_Avoid_: rollover, overnight fee
+
+**Funding**:
+Financing exchanged between longs and shorts of a perpetual that are open at a funding time; longs pay shorts when the rate is positive, and shorts pay longs when it is negative.
+_Avoid_: swap, funding fee
 
 **MFE R**:
 The peak favorable value a trade reached, in R, including banked partial fills.
