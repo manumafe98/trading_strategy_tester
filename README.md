@@ -48,7 +48,7 @@ An asset with spread `"bid_ask"` trades on the bid and ask prices in its CSV whe
 
 Futures commission per side is $0.75 for MNQ and MES and $1.15 for MGC, rounded averages of published all-in fees from three firms; their spread and slippage per side are one tick each.
 
-`BTCUSDT` pays a 0.10-point spread, 0.01% slippage per side, and 0.05% taker and 0.02% maker commission; its spread and slippage are assumptions. Its financing is set to `"none"`, so its funding is not charged yet.
+`BTCUSDT` pays a 0.10-point spread, 0.01% slippage per side, and 0.05% taker and 0.02% maker commission; its spread and slippage are assumptions. Its financing is `"funding"`, so a run with costs needs its funding file and stops where the records do not cover its data: they run from 2020-01-01 to 2026-10-31.
 
 Every run reads one CSV per asset from `data/<any folder>/<ASSET>/*.csv` in the checkout, or under the folder the `TESTER_DATA_DIR` environment variable names, such as the main checkout's `data/` from a linked worktree.
 

@@ -9,7 +9,7 @@
       "spread": {"points": 0.1},
       "slippage": {"percent": 0.01},
       "commission": {"taker_percent": 0.05, "maker_percent": 0.02},
-      "financing": "none"
+      "financing": "funding"
     },
     "session_timezone": "UTC",
     "session_start": "00:00",

@@ -62,7 +62,7 @@ def test_configured_assets_state_their_costs():
         "MGC": fixed_costs(spread=0.1, slippage=0.1, commission=1.15),
         "EURUSD": fixed_costs(spread=0.0001, slippage=0.00005, commission=0.0),
         "GBPUSD": fixed_costs(spread=0.0001, slippage=0.00005, commission=0.0),
-        "BTCUSDT": AssetCosts(Points(0.1), Percent(0.01), TakerMakerPercent(taker_percent=0.05, maker_percent=0.02), Financing.NONE),
+        "BTCUSDT": AssetCosts(Points(0.1), Percent(0.01), TakerMakerPercent(taker_percent=0.05, maker_percent=0.02), Financing.FUNDING),
     }
 
 
