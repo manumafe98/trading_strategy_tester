@@ -6,13 +6,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .analytics import analyze_trades, encode_analytics, strategy_metrics
+from .analytics import analyze_trades, break_even_cost_multiplier, encode_analytics, strategy_metrics
 from .backtest import add_trade_counts, run_backtest
 from .data import ASK_COLUMNS
 from .models import StopDistanceLimits
 from .reports import write_trade_html
 from .sessions import filter_signals, session_label
-from .settings import FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS
+from .settings import BREAK_EVEN_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS
 from .split import entered_in_sample
 from .strategy_loader import load_strategy
 from .types import VariantBatchTask
@@ -129,6 +129,7 @@ def _run_variant(
     counted = trades if task["oos_cutoff"] is None else [trade for trade in trades if entered_in_sample(trade, task["oos_cutoff"])]
     row = add_trade_counts(metrics, counted, task["operation"], task["with_costs"])
     if task["with_costs"]:
+        row[BREAK_EVEN_COLUMN] = break_even_cost_multiplier(counted, scales_spread=not task["asset_cfg"].costs.uses_bid_ask)
         for column in FINANCIAL_COLUMNS:
             row[column] = (metrics["Gross"][column], metrics["Net"][column])
         if task["oos_cutoff"] is not None:

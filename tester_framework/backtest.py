@@ -14,7 +14,7 @@ from .financing import NO_FINANCING, BarFinancing, FinancingSchedule, OpenTradeF
 from .models import OPERATIONS, AssetConfig, ExitReason, IntrabarRule, Side, StopDistanceLimits, TargetFill
 from .sessions import SessionSpec, session_exit_bars
 from .split import entered_in_sample, walk_forward_efficiency
-from .settings import OOS_FINANCIAL_COLUMNS, SPLIT_COLUMNS
+from .settings import BREAK_EVEN_COLUMN, OOS_FINANCIAL_COLUMNS, SPLIT_COLUMNS
 from .utils import csv_items, decimal_places
 
 
@@ -817,6 +817,7 @@ def result_columns(
     split: bool = False,
     include_params: bool = False,
     include_stop_distance: bool = False,
+    with_costs: bool = False,
 ) -> list[str]:
     columns = ["Strategy", "Asset", "High TF", "Low TF"]
     if include_session:
@@ -827,4 +828,6 @@ def result_columns(
     if operation == "all":
         columns += ["Long", "Short"]
     columns += ["W", "BE", "L", "Win Rate", "Expectancy R", "Avg Duration", "Return", "Max DD", "Sharpe Ratio", "Return / DD"]
+    if with_costs:
+        columns.append(BREAK_EVEN_COLUMN)
     return columns + list(SPLIT_COLUMNS) if split else columns

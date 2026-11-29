@@ -159,6 +159,10 @@ _Avoid_: report
 **Gross / Net**:
 A value before and after trading costs (spread, slippage, commission, financing).
 
+**Break-even cost multiplier**:
+How many times a run's spread and slippage (slippage only where the spread is the real bid/ask) its trades could pay before average net R reaches zero, with commission and financing fixed.
+_Avoid_: cost tolerance, breakeven
+
 **Financing**:
 The charge or credit for holding a position over time: swap on FX, funding on a perpetual.
 _Avoid_: carry, interest, overnight fee

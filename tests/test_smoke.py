@@ -17,13 +17,13 @@ REFERENCE_RUNS = {
     "ema50": (
         ("--strategies", "ema50", "--high_timeframe", "1h", "--risk_reward_ratio", "1", "--with_costs"),
         "ema50 MGC 1h 1h 1 fixed 140 360 64 76 66 / 66 0 / 0 74 / 74 47.14% / 47.14% -0.06R / -0.14R 8h 9m "
-        "-6.87% / -14.63% 15.35% / 20.88% -0.73 / -1.55 -0.45 / -0.70",
+        "-6.87% / -14.63% 15.35% / 20.88% -0.73 / -1.55 -0.45 / -0.70 -2.40x",
     ),
     "ema50_touch_path": (
         ("--strategies", "ema50", "--high_timeframe", "1h", "--risk_reward_ratio", "1", "--with_costs",
          "--target_fill", "touch", "--intrabar", "path"),
         "ema50 MGC 1h 1h 1 fixed 140 360 64 76 66 / 66 0 / 0 74 / 74 47.14% / 47.14% -0.06R / -0.14R 8h 8m "
-        "-6.87% / -14.63% 15.35% / 20.88% -0.73 / -1.55 -0.45 / -0.70",
+        "-6.87% / -14.63% 15.35% / 20.88% -0.73 / -1.55 -0.45 / -0.70 -2.40x",
     ),
     "choch_sr": (
         ("--strategies", "choch_sr", "--high_timeframe", "15m", "--risk_reward_ratio", "2",
