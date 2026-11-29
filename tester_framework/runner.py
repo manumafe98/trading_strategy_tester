@@ -84,6 +84,7 @@ def _run_variant(
         target_fill=task["target_fill"],
         intrabar=task["intrabar"],
         stop_distance_limits=stop_distance_limits,
+        financing=task["financing"],
     )
     params = {
         **hook_params,

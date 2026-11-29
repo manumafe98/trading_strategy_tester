@@ -118,7 +118,7 @@ SUPPORTED_FORMS = {
     "spread": (Points, Percent),
     "slippage": (Points, Percent),
     "commission": (CashPerUnit, TakerMakerPercent),
-    "financing": (Financing.NONE,),
+    "financing": (Financing.NONE, Financing.FUNDING),
 }
 
 

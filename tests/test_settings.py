@@ -134,6 +134,10 @@ def test_load_assets_accepts_percentage_costs(load_mnq_costs):
     assert load_mnq_costs(costs) == percent_costs(spread=0.4, slippage=0.1, taker=1.0, maker=0.5)
 
 
+def test_load_assets_accepts_funding(load_mnq_costs):
+    assert load_mnq_costs(MNQ_COSTS | {"financing": "funding"}).financing == Financing.FUNDING
+
+
 @pytest.mark.parametrize("value", [-0.1, float("nan"), float("inf"), True, "0.25", None])
 @pytest.mark.parametrize(
     ("cost", "form", "field"),
@@ -164,7 +168,6 @@ def test_load_assets_fails_on_invalid_swap_currencies(load_mnq_costs, base, quot
     [
         ("spread", "bid_ask"),
         ("financing", SWAP),
-        ("financing", "funding"),
     ],
 )
 def test_load_assets_fails_on_a_cost_form_the_engine_does_not_support_yet(load_mnq_costs, cost, form):

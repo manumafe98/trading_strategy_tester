@@ -18,7 +18,7 @@ from tester_framework.backtest import (
     risk_for,
     run_backtest,
 )
-from tester_framework.costs import DataSpread, Financing
+from tester_framework.costs import DataSpread, Swap
 from tester_framework.models import ExitReason, Side, StopDistanceLimits
 from tester_framework.sessions import parse_sessions
 from tester_framework.split import walk_forward_efficiency
@@ -562,7 +562,7 @@ def test_empty_signals(base_data, test_asset_cfg):
     ("cost", "form"),
     [
         ("spread", DataSpread.BID_ASK),
-        ("financing", Financing.FUNDING),
+        ("financing", Swap("EUR", "USD", 1.0)),
     ],
 )
 def test_run_with_costs_rejects_a_cost_form_the_engine_does_not_support_yet(base_data, test_asset_cfg, cost, form):

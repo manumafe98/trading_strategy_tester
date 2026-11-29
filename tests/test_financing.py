@@ -1,0 +1,357 @@
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pandas as pd
+import pytest
+
+from tester_framework.backtest import run_backtest
+from tester_framework.costs import Financing
+from tester_framework.data import load_financing
+from tester_framework.financing import FinancingSchedule
+from tester_framework.models import ExitReason
+from tester_framework.sessions import parse_sessions
+from tests.asset_costs import fixed_costs
+
+
+@pytest.fixture
+def funding_cfg(test_asset_cfg):
+    return replace(test_asset_cfg, costs=replace(fixed_costs(), financing=Financing.FUNDING))
+
+
+def _bars(bars):
+    index = pd.DatetimeIndex([pd.Timestamp(f"2025-01-{time}") for time in bars])
+    return pd.DataFrame(list(bars.values()), index=index, columns=["open", "high", "low", "close"], dtype=float)
+
+
+def _flat_hours(*hours):
+    return _bars({f"02 {hour:02d}:00": [100.0] * 4 for hour in hours})
+
+
+def _schedule(*events):
+    times, long_rates, short_rates = zip(*events)
+    return FinancingSchedule(pd.DatetimeIndex([pd.Timestamp(f"2025-01-{time}") for time in times]), long_rates, short_rates)
+
+
+def _run(data, signal, cfg, schedule, **overrides):
+    kwargs = dict(
+        strategy="test", asset="TEST", timeframe="1h", risk_reward_ratio=1, exit_mode="fixed", operation="all",
+        risk_pct=1, capital=10000, with_costs=True, asset_cfg=cfg, financing=schedule,
+    )
+    return run_backtest(data, pd.DataFrame([{"time": data.index[0], "side": "long", "stop": 99.0, **signal}]), **(kwargs | overrides))
+
+
+def _financing(*args, **overrides):
+    _, (trade,) = _run(*args, **overrides)
+    return trade["financing"]
+
+
+@pytest.mark.parametrize(
+    ("side", "stop", "long_rate", "short_rate", "financing"),
+    [
+        ("long", 99.0, 0.01, -0.02, 100.0),
+        ("short", 101.0, 0.01, -0.02, -200.0),
+        ("long", 99.0, -0.01, 0.02, -100.0),
+        ("short", 101.0, -0.01, 0.02, 200.0),
+    ],
+)
+def test_each_side_pays_its_own_positive_rate_and_receives_a_negative_one(funding_cfg, side, stop, long_rate, short_rate, financing):
+    data = _flat_hours(7, 8, 9, 10)
+    schedule = _schedule(("02 09:00", long_rate, short_rate))
+
+    _, (trade,) = _run(data, {"side": side, "stop": stop}, funding_cfg, schedule)
+
+    assert (trade["qty"], trade["gross_pnl"]) == (100.0, 0.0)
+    assert trade["financing"] == pytest.approx(financing)
+    assert trade["net_pnl"] == pytest.approx(-financing)
+    assert (trade["realized_r"], trade["net_realized_r"]) == (0.0, pytest.approx(-financing / 100))
+
+
+@pytest.mark.parametrize(
+    ("event", "financing"),
+    [("02 07:59", 0.0), ("02 08:00", 0.0), ("02 08:01", 100.0)],
+)
+@pytest.mark.parametrize("entry", [{}, {"entry": 100.0}])
+def test_entry_at_the_next_open_or_at_a_bar_close_must_fill_strictly_before_the_event(funding_cfg, entry, event, financing):
+    data = _flat_hours(7, 8, 9, 10)
+
+    assert _financing(data, entry, funding_cfg, _schedule((event, 0.01, 0.0))) == pytest.approx(financing)
+
+
+def test_stop_entry_counts_as_filled_at_its_bar_start(funding_cfg):
+    data = _bars({"02 08:00": [99.5, 100.5, 99.5, 100.0], "02 09:00": [100.0] * 4})
+    schedule = _schedule(("02 08:00", 0.01, 0.0), ("02 08:30", 0.02, 0.0))
+
+    assert _financing(data, {"stop_entry": 100.0, "stop": 99.0}, funding_cfg, schedule) == pytest.approx(0.02 * 99.5 * 100)
+
+
+def test_close_entry_before_missing_bars_pays_an_event_between_its_close_and_the_next_bar(funding_cfg):
+    data = _flat_hours(7, 10, 11)
+    schedule = _schedule(("02 08:00", 0.01, 0.0), ("02 09:00", 0.02, 0.0))
+
+    assert _financing(data, {"entry": 100.0}, funding_cfg, schedule) == pytest.approx(200.0)
+
+
+@pytest.mark.parametrize(
+    ("exit_bar", "reason"),
+    [
+        ([100.0, 100.0, 98.5, 99.0], ExitReason.STOP),
+        ([98.5, 98.6, 98.0, 98.5], ExitReason.STOP),
+        ([100.0, 101.5, 100.0, 101.0], ExitReason.TARGET),
+        ([101.5, 101.5, 101.0, 101.0], ExitReason.TARGET),
+    ],
+)
+def test_exit_inside_a_bar_counts_as_at_that_bar_start(funding_cfg, exit_bar, reason):
+    data = _bars({"02 07:00": [100.0] * 4, "02 08:00": [100.0] * 4, "02 09:00": exit_bar, "02 10:00": [100.0] * 4})
+
+    _, (at_start,) = _run(data, {}, funding_cfg, _schedule(("02 09:00", 0.01, 0.0)))
+    later = _financing(data, {}, funding_cfg, _schedule(("02 09:01", 0.01, 0.0)))
+
+    assert (at_start["exit_reason"], at_start["exit_i"]) == (reason, 2)
+    assert at_start["financing"] == pytest.approx(exit_bar[0])
+    assert later == 0.0
+
+
+@pytest.mark.parametrize("reason", [ExitReason.SESSION, ExitReason.ROLL, ExitReason.END])
+@pytest.mark.parametrize(("event", "financing"), [("02 16:59", 100.0), ("02 17:00", 0.0)])
+def test_exit_at_a_bar_close_includes_events_strictly_before_the_close(funding_cfg, reason, event, financing):
+    data = _bars({f"0{day} {hour}:00": [100.0] * 4 for day, hour in ((2, 14), (2, 15), (2, 16), (3, 15))})
+    if reason == ExitReason.END:
+        data = data.iloc[:3]
+    if reason == ExitReason.ROLL:
+        data["contract"] = ["FUTZ4"] * 3 + ["FUTH5"]
+    session_exit = parse_sessions("ny=10:00-12:00")[0] if reason == ExitReason.SESSION else None
+
+    _, (trade,) = _run(data, {}, funding_cfg, _schedule((event, 0.01, 0.0)), session_exit=session_exit)
+
+    assert (trade["exit_reason"], trade["exit_i"]) == (reason, 2)
+    assert trade["financing"] == pytest.approx(financing)
+
+
+@pytest.mark.parametrize(
+    ("event", "price"),
+    [("02 09:00", 102.0), ("02 09:59", 102.0), ("02 10:00", 101.0), ("02 12:59", 101.0), ("02 13:00", 100.5), ("02 13:01", 100.5)],
+)
+def test_event_price_is_the_open_of_its_bar_or_the_last_close_before_it(funding_cfg, event, price):
+    data = _bars({
+        "02 07:00": [100.0] * 4, "02 08:00": [100.0] * 4, "02 09:00": [102.0, 102.0, 101.0, 101.0],
+        "02 13:00": [100.5] * 4, "02 14:00": [100.0] * 4,
+    })
+
+    financing = _financing(data, {"stop": 90.0}, funding_cfg, _schedule((event, 0.01, 0.0)))
+
+    assert financing == pytest.approx(0.01 * price * 10)
+
+
+def test_partial_exit_reduces_later_charges_and_each_exit_records_the_financing_of_its_own_size(funding_cfg):
+    data = _bars({
+        "02 07:00": [100.0] * 4, "02 08:00": [100.0] * 4, "02 09:00": [100.0, 101.1, 100.0, 100.0], "02 10:00": [100.0] * 4,
+        "02 11:00": [100.0] * 4,
+    })
+    schedule = _schedule(("02 09:00", 0.01, 0.0), ("02 09:30", 0.02, 0.0), ("02 10:00", 0.04, 0.0))
+
+    _, (trade,) = _run(data, {}, funding_cfg, schedule, exit_mode="partial", risk_reward_ratio=3)
+
+    target, end = trade["exits"]
+    assert [(fill["exit_reason"], fill["qty"]) for fill in (target, end)] == [(ExitReason.TARGET, 33.0), (ExitReason.END, 67.0)]
+    assert target["financing"] == pytest.approx(33.0)
+    assert end["financing"] == pytest.approx(67.0 + 134.0 + 268.0)
+    assert trade["financing"] == pytest.approx(502.0)
+    assert (target["net_pnl"], end["net_pnl"], trade["net_pnl"]) == pytest.approx((0.0, -469.0, -469.0))
+
+
+@pytest.mark.parametrize("point_value", [1.0, 10.0])
+def test_financing_scales_with_the_point_value(funding_cfg, point_value):
+    cfg = replace(funding_cfg, point_value=point_value)
+
+    financing = _financing(_flat_hours(7, 8, 9, 10), {}, cfg, _schedule(("02 09:00", 0.01, 0.0)), capital=10000 * point_value)
+
+    assert financing == pytest.approx(100.0 * point_value)
+
+
+@pytest.mark.parametrize(
+    ("event", "cutoff", "in_sample_return", "oos_return"),
+    [("02 09:00", 2, 0.0, -1.0), ("02 09:00", 3, -1.0, 0.0), ("02 09:59", 3, -1.0, 0.0), ("02 10:00", 3, 0.0, -1.0)],
+)
+def test_net_equity_accrues_financing_while_the_trade_is_open(funding_cfg, event, cutoff, in_sample_return, oos_return):
+    metrics, (trade,) = _run(_flat_hours(7, 8, 9, 10, 11), {}, funding_cfg, _schedule((event, 0.01, 0.0)), oos_cutoff=cutoff)
+
+    assert trade["exit_i"] == 4
+    assert (metrics["Net"]["Return"], metrics["OOS Net"]["Return"]) == (in_sample_return, oos_return)
+    assert (metrics["Gross"]["Return"], metrics["OOS Gross"]["Return"]) == (0.0, 0.0)
+
+
+def test_received_financing_that_is_paid_back_shows_as_net_drawdown(funding_cfg):
+    schedule = _schedule(("02 09:00", -0.01, 0.0), ("02 10:00", 0.01, 0.0))
+
+    metrics, (trade,) = _run(_flat_hours(7, 8, 9, 10, 11), {}, funding_cfg, schedule)
+
+    assert (trade["financing"], metrics["Net"]["Return"], metrics["Net"]["Max DD"]) == (0.0, 0.0, 0.99)
+
+
+def test_net_equity_of_a_partly_closed_trade_accrues_financing_on_the_size_still_open(funding_cfg):
+    data = _bars({
+        "02 07:00": [100.0] * 4, "02 08:00": [100.0] * 4, "02 09:00": [100.0, 101.1, 100.0, 100.0], "02 10:00": [100.0] * 4,
+        "02 11:00": [100.0] * 4,
+    })
+    schedule = _schedule(("02 09:00", 0.01, 0.0), ("02 09:30", 0.02, 0.0), ("02 11:00", 0.04, 0.0))
+
+    metrics, _ = _run(data, {}, funding_cfg, schedule, exit_mode="partial", risk_reward_ratio=3, oos_cutoff=3)
+
+    assert (metrics["Gross"]["Return"], metrics["Net"]["Return"]) == (0.33, -2.01)
+
+
+def test_run_without_costs_has_no_financing(funding_cfg, test_asset_cfg):
+    data = _flat_hours(7, 8, 9, 10)
+    schedule = _schedule(("02 09:00", 0.01, 0.0))
+
+    metrics, trades = _run(data, {}, funding_cfg, schedule, with_costs=False)
+    unfinanced_metrics, unfinanced_trades = _run(data, {}, test_asset_cfg, None, with_costs=False)
+
+    assert (trades[0]["financing"], trades[0]["net_pnl"]) == (0.0, 0.0)
+    assert (metrics["Net"]["Return"], metrics["Net"]["Max DD"]) == (0.0, 0.0)
+    assert trades == unfinanced_trades
+
+
+def test_run_with_costs_stops_when_a_financed_asset_has_no_schedule(funding_cfg):
+    with pytest.raises(ValueError, match="TEST 1h: costs financing funding needs a financing schedule"):
+        _run(_flat_hours(7, 8, 9), {}, funding_cfg, None)
+
+
+def test_asset_without_financing_ignores_a_schedule(test_asset_cfg):
+    assert _financing(_flat_hours(7, 8, 9, 10), {}, test_asset_cfg, _schedule(("02 09:00", 0.01, 0.0))) == 0.0
+
+
+def _daily_new_york_bars(*starts):
+    return pd.DataFrame([[100.0] * 4] * len(starts), index=pd.DatetimeIndex(starts), columns=["open", "high", "low", "close"])
+
+
+@pytest.fixture
+def new_york_funding_cfg(funding_cfg):
+    return replace(funding_cfg, session_timezone="America/New_York", session_start="17:00")
+
+
+@pytest.mark.parametrize(("event", "financing"), [("2025-03-09 20:59", 100.0), ("2025-03-09 21:00", 0.0)])
+def test_daily_bar_closes_at_the_next_session_start_across_a_daylight_saving_change(new_york_funding_cfg, event, financing):
+    data = _daily_new_york_bars("2025-03-06 22:00", "2025-03-07 22:00", "2025-03-08 22:00")
+    schedule = FinancingSchedule(pd.DatetimeIndex([event]), [0.01], [0.0])
+
+    assert _financing(data, {}, new_york_funding_cfg, schedule, timeframe="1d") == pytest.approx(financing)
+
+
+def test_daily_close_entry_fills_at_the_next_session_start_across_a_daylight_saving_change(new_york_funding_cfg):
+    data = _daily_new_york_bars("2025-03-08 22:00", "2025-03-09 21:00")
+    schedule = FinancingSchedule(pd.DatetimeIndex(["2025-03-09 21:00", "2025-03-09 21:30"]), [0.01, 0.02], [0.0, 0.0])
+
+    assert _financing(data, {"entry": 100.0}, new_york_funding_cfg, schedule, timeframe="1d") == pytest.approx(200.0)
+
+
+@pytest.mark.parametrize(
+    ("times", "long_rates", "short_rates"),
+    [
+        (["2025-01-02", "2025-01-01"], [0.0, 0.0], [0.0, 0.0]),
+        (["2025-01-01", "2025-01-01"], [0.0, 0.0], [0.0, 0.0]),
+        (["2025-01-01"], [0.0, 0.0], [0.0]),
+        (["2025-01-01"], [0.0], [float("nan")]),
+        (["2025-01-01"], [float("inf")], [0.0]),
+    ],
+)
+def test_financing_schedule_rejects_unordered_times_and_unusable_rates(times, long_rates, short_rates):
+    with pytest.raises(ValueError, match="Financing schedule"):
+        FinancingSchedule(pd.DatetimeIndex(times), long_rates, short_rates)
+
+
+@pytest.fixture
+def write_funding(tmp_path):
+    def write(records, columns=("timestamp", "rate")):
+        folder = tmp_path / "crypto" / "TEST" / "funding"
+        folder.mkdir(parents=True)
+        lines = [",".join(columns), *(f"{time},{rate}" for time, rate in records)]
+        (folder / "TEST-FUNDING.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return tmp_path
+
+    return write
+
+
+def _records(start, end, skip=()):
+    times = pd.date_range(start, end, freq="8h")
+    return [(time.strftime("%Y-%m-%dT%H:%M:%S.000Z"), 0.0001) for time in times if time.strftime("%d %H") not in skip]
+
+
+def _hours(start, end):
+    index = pd.date_range(start, end, freq="h")
+    return pd.DataFrame([[100.0] * 4] * len(index), index=index, columns=["open", "high", "low", "close"])
+
+
+def test_funding_file_gives_longs_the_recorded_rate_and_shorts_its_reverse(write_funding, funding_cfg):
+    folder = write_funding([("2025-01-02T00:00:00.000Z", 0.0001), ("2025-01-02T08:00:00.000Z", -0.0003)])
+
+    schedule = load_financing("TEST", funding_cfg, "1h", _hours("2025-01-02", "2025-01-02 10:00"), data_dir=folder)
+
+    assert list(schedule.times) == [pd.Timestamp("2025-01-02"), pd.Timestamp("2025-01-02 08:00")]
+    assert (list(schedule.long_rates), list(schedule.short_rates)) == ([0.0001, -0.0003], [-0.0001, 0.0003])
+
+
+def test_funding_schedule_keeps_only_the_records_inside_the_data(write_funding, funding_cfg):
+    folder = write_funding(_records("2025-01-01", "2025-01-05"))
+
+    schedule = load_financing("TEST", funding_cfg, "1h", _hours("2025-01-02 01:00", "2025-01-02 16:00"), data_dir=folder)
+
+    assert list(schedule.times) == [pd.Timestamp("2025-01-02 08:00"), pd.Timestamp("2025-01-02 16:00")]
+
+
+def test_asset_without_financing_reads_no_funding_file(tmp_path, test_asset_cfg):
+    assert load_financing("TEST", test_asset_cfg, "1h", _hours("2025-01-02", "2025-01-03"), data_dir=tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    ("records", "missing"),
+    [
+        (_records("2025-01-01", "2025-01-06", skip=("03 08",)), "2025-01-03"),
+        (_records("2025-01-01", "2025-01-06", skip=("02 16", "03 00", "04 16")), "2025-01-02, 2025-01-03, 2025-01-04"),
+        (_records("2025-01-03", "2025-01-06"), "2025-01-02"),
+        (_records("2025-01-01", "2025-01-04"), "2025-01-04"),
+        (_records("2024-12-01", "2025-01-01"), "2025-01-02, 2025-01-03, 2025-01-04"),
+        (_records("2025-02-01", "2025-02-02"), "2025-01-02, 2025-01-03, 2025-01-04"),
+        ([], "2025-01-02, 2025-01-03, 2025-01-04"),
+        (_records("2025-01-01", "2025-01-03") + _records("2025-01-03 08:01", "2025-01-06"), "2025-01-03"),
+    ],
+)
+def test_run_stops_with_the_dates_its_funding_rates_do_not_cover(write_funding, funding_cfg, records, missing):
+    with pytest.raises(ValueError, match=f"TEST 1h: missing funding rates on {missing}$"):
+        load_financing("TEST", funding_cfg, "1h", _hours("2025-01-02", "2025-01-04 23:00"), data_dir=write_funding(records))
+
+
+def test_funding_steps_of_eight_hours_or_less_up_to_the_last_close_cover_the_data(write_funding, funding_cfg):
+    folder = write_funding(_records("2025-01-02 08:00", "2025-01-04 16:00"))
+
+    schedule = load_financing("TEST", funding_cfg, "1h", _hours("2025-01-02", "2025-01-04 23:00"), data_dir=folder)
+
+    assert len(schedule.times) == 8
+
+
+def test_missing_funding_outside_the_data_is_ignored(write_funding, funding_cfg):
+    folder = write_funding(_records("2024-12-01", "2025-01-31", skip=("01 08", "05 08", "06 00")))
+
+    schedule = load_financing("TEST", funding_cfg, "1h", _hours("2025-01-02", "2025-01-04 23:00"), data_dir=folder)
+
+    assert len(schedule.times) == 9
+
+
+def test_missing_funding_file_names_the_asset_and_the_folder(tmp_path, funding_cfg):
+    with pytest.raises(FileNotFoundError, match="No funding CSV for TEST under"):
+        load_financing("TEST", funding_cfg, "1h", _hours("2025-01-02", "2025-01-03"), data_dir=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("records", "columns", "message"),
+    [
+        ([("2025-01-02T00:00:00.000Z", 0.1)], ("timestamp", "value"), "missing columns: rate"),
+        ([("2025-01-02T00:00:00.000Z", "x")], ("timestamp", "rate"), "rate is not numeric"),
+        ([("2025-01-02T08:00:00.000Z", 0.1), ("2025-01-02T00:00:00.000Z", 0.1)], ("timestamp", "rate"), "times must increase"),
+        ([("2025-01-02T00:00:00.000Z", 0.1), ("2025-01-02T08:00:00.000Z", "")], ("timestamp", "rate"), "rates must be finite"),
+    ],
+)
+def test_unusable_funding_file_fails(write_funding, funding_cfg, records, columns, message):
+    with pytest.raises(ValueError, match=f"TEST 1h: .*{message}"):
+        load_financing("TEST", funding_cfg, "1h", _hours("2025-01-02", "2025-01-02 07:00"), data_dir=write_funding(records, columns))

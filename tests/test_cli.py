@@ -14,6 +14,7 @@ import tester_framework.reports as reports
 import tester_framework.runner as runner
 from tester_framework.__main__ import EXIT_MODES, exit_mode_variants, status_lines, worker_count
 from tester_framework.cli import RunConfig
+from tester_framework.costs import Financing
 
 
 def test_exit_mode_variants():
@@ -1193,3 +1194,44 @@ def test_each_asset_counts_its_own_stop_distances_against_max_variants(monkeypat
             asset="MGC,EURUSD,MNQ", risk_reward_ratio="1,2", stop_distance="MGC=0.1-0.5%,MGC=0.2-0.6%,EURUSD=5-20pips,0.1-0.4%",
             max_variants=7,
         ))
+
+
+def _funding_cfg(asset_cfg):
+    return replace(asset_cfg, costs=replace(asset_cfg.costs, financing=Financing.FUNDING))
+
+
+def _write_funding(monkeypatch, tmp_path, *times):
+    folder = tmp_path / "crypto" / "TEST" / "funding"
+    folder.mkdir(parents=True)
+    rows = [f"2025-01-{time}:00Z,0.001" for time in times]
+    (folder / "TEST-FUNDING.csv").write_text("\n".join(["timestamp,rate", *rows]), encoding="utf-8")
+    monkeypatch.setenv("TESTER_DATA_DIR", str(tmp_path))
+
+
+def test_run_with_costs_charges_the_funding_file_rates_in_net_only(monkeypatch, tmp_path, test_asset_cfg):
+    _write_funding(monkeypatch, tmp_path, "01T00:00", "01T08:00", "01T16:00", "02T00:00", "02T08:00", "02T16:00")
+
+    _, _, (table, *_) = _stop_distance_run(monkeypatch, tmp_path, _funding_cfg(test_asset_cfg), with_costs=True)
+
+    assert table["Return"].tolist() == [(0.0, -1.0)]
+    assert table["Expectancy R"].tolist() == [(0.0, pytest.approx(-1.0))]
+
+
+def test_run_with_costs_stops_before_clearing_outputs_when_funding_rates_are_missing(monkeypatch, tmp_path, test_asset_cfg):
+    _write_funding(monkeypatch, tmp_path, "01T08:00", "01T16:00")
+    monkeypatch.setattr(cli, "load_assets", lambda: {"TEST": _funding_cfg(test_asset_cfg)})
+    monkeypatch.setattr(cli, "load_strategy", lambda _name: SimpleNamespace(generate_signals=None))
+    monkeypatch.setattr(cli, "load_data", lambda *_args: _two_day_data())
+    monkeypatch.setattr(cli, "reset_output_dirs", lambda: pytest.fail("outputs must not be cleared"))
+    monkeypatch.setattr(cli, "ProcessPoolExecutor", _InlineExecutor)
+
+    with pytest.raises(ValueError, match="TEST 1h: missing funding rates on 2025-01-02$"):
+        cli.run(_config(with_costs=True))
+
+
+def test_run_without_costs_needs_no_funding_file(monkeypatch, tmp_path, test_asset_cfg):
+    monkeypatch.setenv("TESTER_DATA_DIR", str(tmp_path))
+
+    _, _, (table, *_) = _stop_distance_run(monkeypatch, tmp_path, _funding_cfg(test_asset_cfg))
+
+    assert table["Return"].tolist() == [0.0]
