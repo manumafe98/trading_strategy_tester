@@ -6,12 +6,12 @@ from tempfile import TemporaryDirectory
 import pandas as pd
 import pytest
 
-from tester_framework.data import load_data, load_local_data, normalize_data
+from tester_framework.data import load_data, normalize_data
 from tester_framework.models import AssetConfig
 from tests.asset_costs import fixed_costs
 
 
-def test_local_timestamp_csv_resamples_within_period_as_naive_utc():
+def test_local_timestamp_csv_resamples_within_period_as_naive_utc(test_asset_cfg):
     with TemporaryDirectory() as tmp:
         data_dir = Path(tmp)
         forex_dir = data_dir / "forex" / "TEST"
@@ -29,7 +29,7 @@ def test_local_timestamp_csv_resamples_within_period_as_naive_utc():
             ),
             encoding="utf-8",
         )
-        local = load_local_data("TEST", "2m", "1d", data_dir=data_dir)
+        local = load_data("TEST", test_asset_cfg, "2m", "1d", data_dir=data_dir)
         assert len(local) == 2
         assert local.iloc[0]["open"] == 10
         assert local.iloc[0]["close"] == 21
@@ -38,7 +38,7 @@ def test_local_timestamp_csv_resamples_within_period_as_naive_utc():
         assert "contract" not in local
 
 
-def test_continuous_futures_use_contract_with_most_previous_session_volume():
+def test_continuous_futures_use_contract_with_most_previous_session_volume(test_asset_cfg):
     with TemporaryDirectory() as tmp:
         data_dir = Path(tmp)
         futures_dir = data_dir / "futures" / "FUT"
@@ -57,7 +57,7 @@ def test_continuous_futures_use_contract_with_most_previous_session_volume():
             ),
             encoding="utf-8",
         )
-        local = load_local_data("FUT", "1m", "max", data_dir=data_dir)
+        local = load_data("FUT", test_asset_cfg, "1m", "max", data_dir=data_dir)
         assert len(local) == 2
         assert local.index.name == "time"
         assert list(local["close"]) == [101.5, 102.5]
@@ -89,12 +89,12 @@ def test_continuous_futures_keep_chosen_contract_through_resampling(timeframe):
             costs=fixed_costs(),
             session_timezone="UTC", session_start="00:00", bars_per_year={"1d": 252},
         )
-        local = load_local_data("FUT", timeframe, "max", data_dir=data_dir, asset_cfg=cfg)
+        local = load_data("FUT", cfg, timeframe, "max", data_dir=data_dir)
         assert list(local["contract"]) == ["FUTZ5", "FUTH6"]
         assert list(local["close"]) == [101.5, 202.5]
 
 
-def test_mixed_case_local_columns():
+def test_mixed_case_local_columns(test_asset_cfg):
     with TemporaryDirectory() as tmp:
         data_dir = Path(tmp)
         path = data_dir / "forex" / "TEST"
@@ -103,7 +103,7 @@ def test_mixed_case_local_columns():
             "Timestamp,Open,High,Low,Close,Volume\n2025-01-01T00:00:00Z,1,2,0,1.5,1\n",
             encoding="utf-8",
         )
-        local = load_local_data("TEST", "1m", "max", data_dir=data_dir)
+        local = load_data("TEST", test_asset_cfg, "1m", "max", data_dir=data_dir)
         assert local.iloc[0]["close"] == 1.5
 
 
@@ -123,11 +123,11 @@ def test_daily_resample_uses_session_boundary_across_dst():
             costs=fixed_costs(),
             session_timezone="America/New_York", session_start="17:00", bars_per_year={"1d": 252},
         )
-        local = load_local_data("TEST", "1d", "max", data_dir=data_dir, asset_cfg=cfg)
+        local = load_data("TEST", cfg, "1d", "max", data_dir=data_dir)
         assert list(local.index) == [pd.Timestamp("2025-03-08 22:00:00"), pd.Timestamp("2025-03-09 21:00:00")]
 
 
-def test_calendar_period_filters_local_data_with_inclusive_year_range():
+def test_calendar_period_filters_local_data_with_inclusive_year_range(test_asset_cfg):
     with TemporaryDirectory() as tmp:
         data_dir = Path(tmp)
         path = data_dir / "forex" / "TEST"
@@ -141,7 +141,7 @@ def test_calendar_period_filters_local_data_with_inclusive_year_range():
             encoding="utf-8",
         )
 
-        local = load_local_data("TEST", "1m", "2020-2021", data_dir=data_dir)
+        local = load_data("TEST", test_asset_cfg, "1m", "2020-2021", data_dir=data_dir)
 
         assert list(local.index) == [pd.Timestamp("2020-01-01"), pd.Timestamp("2021-12-31 23:00:00")]
 
@@ -153,7 +153,7 @@ def test_missing_local_data_names_the_asset_and_the_tester_data_dir_searched(tmp
     assert str(tmp_path) in str(error.value)
 
 
-def test_unsupported_local_period_rejected():
+def test_unsupported_local_period_rejected(test_asset_cfg):
     with TemporaryDirectory() as tmp:
         data_dir = Path(tmp)
         futures_dir = data_dir / "futures" / "FUT"
@@ -163,10 +163,10 @@ def test_unsupported_local_period_rejected():
             encoding="utf-8",
         )
         with pytest.raises(ValueError, match="--time_period must use Nd, Nmo, Ny, max"):
-            load_local_data("FUT", "1m", "60x", data_dir=data_dir)
+            load_data("FUT", test_asset_cfg, "1m", "60x", data_dir=data_dir)
 
 
-def test_local_csv_with_mixed_utc_offsets_across_dst_loads_as_naive_utc():
+def test_local_csv_with_mixed_utc_offsets_across_dst_loads_as_naive_utc(test_asset_cfg):
     with TemporaryDirectory() as tmp:
         data_dir = Path(tmp)
         path = data_dir / "futures" / "FUT"
@@ -181,11 +181,11 @@ def test_local_csv_with_mixed_utc_offsets_across_dst_loads_as_naive_utc():
             ),
             encoding="utf-8",
         )
-        local = load_local_data("FUT", "1m", "max", data_dir=data_dir)
+        local = load_data("FUT", test_asset_cfg, "1m", "max", data_dir=data_dir)
         assert list(local.index) == [pd.Timestamp("2025-03-07 14:30"), pd.Timestamp("2025-03-10 13:30")]
 
 
-def test_local_csv_naive_timestamps_are_treated_as_utc():
+def test_local_csv_naive_timestamps_are_treated_as_utc(test_asset_cfg):
     with TemporaryDirectory() as tmp:
         data_dir = Path(tmp)
         path = data_dir / "forex" / "TEST"
@@ -194,7 +194,7 @@ def test_local_csv_naive_timestamps_are_treated_as_utc():
             "timestamp,open,high,low,close,volume\n2025-03-10 13:30:00,1,2,0,1.5,1\n",
             encoding="utf-8",
         )
-        local = load_local_data("TEST", "1m", "max", data_dir=data_dir)
+        local = load_data("TEST", test_asset_cfg, "1m", "max", data_dir=data_dir)
         assert list(local.index) == [pd.Timestamp("2025-03-10 13:30")]
 
 
@@ -252,7 +252,7 @@ def _write_ask_csv(tmp_path, rows):
 def test_ask_columns_load_after_the_bid_columns_and_resample_like_them(tmp_path, test_asset_cfg, timeframe, bid, ask):
     _write_ask_csv(tmp_path, ASK_CSV_ROWS)
 
-    data = load_local_data("TEST", timeframe, "max", data_dir=tmp_path, asset_cfg=test_asset_cfg)
+    data = load_data("TEST", test_asset_cfg, timeframe, "max", data_dir=tmp_path)
 
     assert list(data.columns) == [
         "open", "high", "low", "close", "volume", "ask_open", "ask_high", "ask_low", "ask_close"
@@ -264,12 +264,22 @@ def test_ask_columns_load_after_the_bid_columns_and_resample_like_them(tmp_path,
     ("row", "message"),
     [
         ("2025-01-01T00:03:00.000Z,,11,11.5,10.8,11.2,1,11.4,11.8,11.6", "rows without ask prices"),
+        pytest.param("2025-01-01T00:03:00.000Z,10.9,11,11.5,10.8,11.2,1,10.9,11.8,11.6", "ask prices below bid", id="open below bid"),
+        pytest.param("2025-01-01T00:03:00.000Z,11.1,11,11.5,10.8,11.2,1,11.2,11.4,11.3", "ask prices below bid", id="high below bid"),
+        pytest.param("2025-01-01T00:03:00.000Z,10.7,11,11.5,10.8,11.2,1,11.4,11.8,11.6", "ask prices below bid", id="low below bid"),
+        pytest.param("2025-01-01T00:03:00.000Z,11.1,11,11.5,10.8,11.2,1,11.4,11.8,11.1", "ask prices below bid", id="close below bid"),
         ("2025-01-01T00:03:00.000Z,11.5,11,11.5,10.8,11.2,1,11.4,11.8,11.6", "invalid ask OHLC ranges"),
         ("2025-01-01T00:03:00.000Z,x,11,11.5,10.8,11.2,1,11.4,11.8,11.6", "column ask_low is not numeric"),
     ],
 )
-def test_broken_ask_rows_fail_to_load(tmp_path, row, message):
+def test_broken_ask_rows_fail_to_load(tmp_path, row, message, test_asset_cfg):
     _write_ask_csv(tmp_path, [*ASK_CSV_ROWS, row])
 
     with pytest.raises(ValueError, match=message):
-        load_local_data("TEST", "1m", "max", data_dir=tmp_path)
+        load_data("TEST", test_asset_cfg, "1m", "max", data_dir=tmp_path)
+
+
+def test_ask_equal_to_bid_loads(tmp_path, test_asset_cfg):
+    _write_ask_csv(tmp_path, [*ASK_CSV_ROWS, "2025-01-01T00:03:00.000Z,10.8,11,11.5,10.8,11.2,1,11,11.5,11.2"])
+
+    assert len(load_data("TEST", test_asset_cfg, "1m", "max", data_dir=tmp_path)) == 4

@@ -517,7 +517,7 @@ def prepare_fx_prices(args: argparse.Namespace, report: Report) -> Output | None
         return None
     times = rows["timestamp"].to_numpy()
     first, last = iso_utc(np.array([times.min(), times.max()]))
-    ask_below_bid = (rows["ask_open"] < rows["open"]) | (rows["ask_close"] < rows["close"])
+    ask_below_bid = np.logical_or.reduce([rows[ask_price] < rows[price] for price, ask_price in ASK_COLUMNS.items()])
     report.fail_rows(times[ask_below_bid], "rows with ask below bid")
     report.add(f"Range: {first} to {last}")
     report.add(accepted_dates_line(args.accept_dates))

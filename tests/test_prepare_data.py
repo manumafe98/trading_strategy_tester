@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from tester_framework.data import load_local_data
+from tester_framework.data import load_data
 from tools.prepare_data import main
 
 HEADER = "open_time,open,high,low,close,volume,close_time,quote_volume,count,taker_buy_volume,taker_buy_quote_volume,ignore"
@@ -101,11 +101,11 @@ def february_without(first: str, last: str) -> list[str]:
     return lines[: february_minute(first)] + lines[february_minute(last) + 1 :]
 
 
-def test_staged_prices_load_as_the_btcusdt_asset(raw, staging, prepare):
+def test_staged_prices_load_as_the_btcusdt_asset(raw, staging, prepare, test_asset_cfg):
     write_month(raw, "2020-02", february())
     assert prepare()[0] == 0
 
-    data = load_local_data("BTCUSDT", "1m", "max", data_dir=staging)
+    data = load_data("BTCUSDT", test_asset_cfg, "1m", "max", data_dir=staging)
 
     assert len(data) == FEBRUARY_ROWS
     assert data.index[0] == pd.Timestamp("2020-02-01 00:00")

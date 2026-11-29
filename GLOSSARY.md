@@ -160,19 +160,19 @@ _Avoid_: report
 A value before and after trading costs (spread, slippage, commission, financing).
 
 **Break-even cost multiplier**:
-How many times a run's spread and slippage (slippage only where the spread is the real bid/ask) its trades could pay before average net R reaches zero, with commission and financing fixed.
+How many times over a variant's trades could pay their spread and slippage (slippage only where the spread is the real bid/ask) before average net R reaches zero, with commission and financing fixed.
 _Avoid_: cost tolerance, breakeven
 
 **Financing**:
-The charge or credit for holding a position over time: swap on FX, funding on a perpetual.
+The charge or credit for keeping a trade open over time: swap on FX, funding on a perpetual.
 _Avoid_: carry, interest, overnight fee
 
 **Swap**:
-Financing on an FX position held through 17:00 New York, from the interest-rate difference between its two currencies and a broker markup.
+Financing on an FX trade open through 17:00 New York, from the policy-rate difference between its two currencies and a broker markup.
 _Avoid_: rollover, overnight fee
 
 **Funding**:
-Financing exchanged between longs and shorts of a perpetual that are open at a funding time; longs pay shorts when the rate is positive, and shorts pay longs when it is negative.
+Financing on a perpetual trade open at a funding time: a long pays and a short receives when the rate is positive, and the reverse when it is negative.
 _Avoid_: swap, funding fee
 
 **MFE R**:

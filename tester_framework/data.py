@@ -15,7 +15,7 @@ from .settings import TIMEFRAMES, default_data_dir
 
 __all__ = [
     "ASK_COLUMNS", "BAR_DURATIONS", "bar_closes", "load_data", "load_financing", "market_session_starts", "normalize_data",
-    "require_ask_columns", "session_labels", "time_period_args",
+    "reject_ask_below_bid", "require_ask_columns", "session_labels", "time_period_args",
 ]
 OHLCV = ["open", "high", "low", "close", "volume"]
 ASK_COLUMNS = ["ask_open", "ask_high", "ask_low", "ask_close"]
@@ -55,6 +55,11 @@ def require_ask_columns(df: pd.DataFrame, asset: str) -> None:
         raise ValueError(f"{asset} costs spread bid_ask needs ask prices; data missing columns: {', '.join(missing)}")
 
 
+def reject_ask_below_bid(df: pd.DataFrame) -> None:
+    if any((df[f"ask_{price}"] < df[price]).any() for price in ("open", "high", "low", "close")):
+        raise ValueError("Data contains ask prices below bid")
+
+
 def _has_invalid_ranges(df: pd.DataFrame, prefix: str = "") -> bool:
     opened, high, low, close = (f"{prefix}{price}" for price in ("open", "high", "low", "close"))
     invalid = (df[high] < df[[opened, low, close]].max(axis=1)) | (df[low] > df[[opened, high, close]].min(axis=1))
@@ -79,8 +84,10 @@ def normalize_data(df: pd.DataFrame) -> pd.DataFrame:
     ask_columns = [column for column in ASK_COLUMNS if column in df]
     if df[ask_columns].isna().any(axis=None):
         raise ValueError("Data has rows without ask prices")
-    if ask_columns == ASK_COLUMNS and _has_invalid_ranges(df, "ask_"):
-        raise ValueError("Data contains invalid ask OHLC ranges")
+    if ask_columns == ASK_COLUMNS:
+        if _has_invalid_ranges(df, "ask_"):
+            raise ValueError("Data contains invalid ask OHLC ranges")
+        reject_ask_below_bid(df)
     return df
 
 
@@ -103,9 +110,9 @@ def market_session_starts(labels: pd.DatetimeIndex, asset_cfg: AssetConfig) -> p
     )
 
 
-def bar_closes(starts: pd.DatetimeIndex, timeframe: str, asset_cfg: AssetConfig) -> pd.DatetimeIndex:
-    if timeframe != "1d":
-        return starts + BAR_DURATIONS[timeframe]
+def bar_closes(starts: pd.DatetimeIndex, low_timeframe: str, asset_cfg: AssetConfig) -> pd.DatetimeIndex:
+    if low_timeframe != "1d":
+        return starts + BAR_DURATIONS[low_timeframe]
     labels = session_labels(starts, asset_cfg.session_timezone, asset_cfg.session_start)
     return market_session_starts(labels + pd.Timedelta(days=1), asset_cfg)
 
@@ -128,32 +135,16 @@ def resample_data(df: pd.DataFrame, rule: str | None, asset_cfg: AssetConfig | N
     return df
 
 
-def load_data(asset: str, asset_cfg: AssetConfig, timeframe: str, period: str) -> pd.DataFrame:
-    return load_local_data(asset, timeframe, period, asset_cfg=asset_cfg)
-
-
-def load_local_data(
-    asset: str,
-    timeframe: str,
-    period: str,
-    data_dir: Path | None = None,
-    asset_cfg: AssetConfig | None = None,
-) -> pd.DataFrame:
+def load_data(asset: str, asset_cfg: AssetConfig, timeframe: str, period: str, data_dir: Path | None = None) -> pd.DataFrame:
     if timeframe not in TIMEFRAMES:
         raise ValueError(f"Unknown timeframe {timeframe}. Add it to TIMEFRAMES in tester_framework/settings.py")
     path = local_csv_path(asset, data_dir or default_data_dir())
     try:
-        df = read_local_csv(
-            path,
-            asset_cfg.session_timezone if asset_cfg else "UTC",
-            asset_cfg.session_start if asset_cfg else "00:00",
-        )
+        df = read_local_csv(path, asset_cfg.session_timezone, asset_cfg.session_start)
     except ValueError as exc:
         raise ValueError(f"{asset} {timeframe}: {exc}") from exc
     rule = TIMEFRAMES[timeframe]
     if rule == "1D":
-        if asset_cfg is None:
-            raise ValueError("asset config is required for local daily data")
         df = filter_local_period(resample_data(df, rule, asset_cfg), period)
     else:
         df = resample_data(filter_local_period(df, period), rule, asset_cfg)
@@ -165,7 +156,7 @@ def load_local_data(
 def load_financing(
     asset: str,
     asset_cfg: AssetConfig,
-    timeframe: str,
+    low_timeframe: str,
     data: pd.DataFrame,
     data_dir: Path | None = None,
 ) -> FinancingSchedule | None:
@@ -175,13 +166,13 @@ def load_financing(
     data_dir = data_dir or default_data_dir()
     path = policy_rates_csv_path(asset, data_dir) if isinstance(financing, Swap) else funding_csv_path(asset, data_dir)
     try:
-        data_end = bar_closes(data.index[-1:], timeframe, asset_cfg)[0]
+        data_end = bar_closes(data.index[-1:], low_timeframe, asset_cfg)[0]
         if isinstance(financing, Swap):
             rates = read_rates(path, "date", [financing.base_currency, financing.quote_currency])
             return swap_schedule(financing, rates, data.index[0], data_end)
         return funding_schedule(read_rates(path, "timestamp", ["rate"])["rate"], data.index[0], data_end)
     except ValueError as exc:
-        raise ValueError(f"{asset} {timeframe}: {exc}") from exc
+        raise ValueError(f"{asset} {low_timeframe}: {exc}") from exc
 
 
 def read_rates(path: Path, time_column: str, rate_columns: list[str]) -> pd.DataFrame:

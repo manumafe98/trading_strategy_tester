@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from tester_framework.data import load_local_data
+from tester_framework.data import load_data
 from tools.prepare_data import main
 
 HEADER = "timestamp,open,high,low,close,volume"
@@ -205,8 +205,16 @@ def test_invalid_volume_fails(raw, staging, prepare, side, volume):
     assert_failed(prepare(), staging, f"1 {side} invalid volume rows, first 2024-01-10T10:03:00.000Z")
 
 
-@pytest.mark.parametrize("ask", ["1.1179,1.1187,1.1179,1.1187", "1.118,1.1187,1.118,1.11862"])
-def test_ask_below_bid_at_open_or_close_fails(raw, staging, prepare, ask):
+@pytest.mark.parametrize(
+    "ask",
+    [
+        pytest.param("1.11793,1.1187,1.11792,1.1187", id="open"),
+        pytest.param("1.11799,1.11863,1.11797,1.11863", id="high"),
+        pytest.param("1.11799,1.11869,1.11791,1.11868", id="low"),
+        pytest.param("1.118,1.1187,1.118,1.11862", id="close"),
+    ],
+)
+def test_ask_below_bid_fails(raw, staging, prepare, ask):
     write_changed_side(raw, "ask", lambda lines: [*lines[:3], *rows([TEN[3]], ask), *lines[4:]])
     assert_failed(prepare(), staging, "1 rows with ask below bid, first 2024-01-10T10:03:00.000Z")
 
@@ -439,11 +447,11 @@ def test_unreadable_old_file_fails(raw, staging, old_file, prepare):
     assert_failed(prepare("--old", str(old_file)), staging, "old.csv cannot be read")
 
 
-def test_staged_file_loads_as_the_pair_with_bid_and_ask_prices(raw, staging, prepare):
+def test_staged_file_loads_as_the_pair_with_bid_and_ask_prices(raw, staging, prepare, test_asset_cfg):
     write_sides(raw, TEN)
     assert prepare()[0] == 0
 
-    data = load_local_data("EURUSD", "1m", "max", data_dir=staging)
+    data = load_data("EURUSD", test_asset_cfg, "1m", "max", data_dir=staging)
 
     assert len(data) == 10
     assert data.iloc[0].to_dict() == {

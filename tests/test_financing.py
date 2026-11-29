@@ -543,3 +543,128 @@ def test_swap_accrues_in_net_equity_each_night_and_three_times_on_wednesday(writ
 
     assert trade["financing"] == pytest.approx(6.0)
     assert (metrics["Net"]["Return"], metrics["Gross"]["Return"]) == (-0.05, 0.0)
+
+
+def _bid_ask(cfg):
+    return replace(cfg, costs=replace(cfg.costs, spread=DataSpread.BID_ASK))
+
+
+def _bid_ask_bars(bars):
+    bid = _bars({time: prices for time, (prices, _) in bars.items()})
+    ask = _bars({time: prices for time, (_, prices) in bars.items()})
+    return bid.join(ask.add_prefix("ask_"))
+
+
+def _swap_for(write_policy_rates, cfg, data):
+    return load_financing("TEST", cfg, "1h", data, data_dir=write_policy_rates(_policy_rates("2025-01-01", "2025-01-31")))
+
+
+FLAT_BID_ASK = ([100.0] * 4, [100.2] * 4)
+
+
+def test_long_stop_entry_on_ask_pays_funding_on_the_bid_of_events_after_its_bar_start(funding_cfg):
+    data = _bid_ask_bars({
+        "02 08:00": ([100.0, 102.0, 99.6, 101.5], [100.5, 103.0, 100.0, 102.2]),
+        "02 09:00": ([101.0, 101.2, 100.5, 101.0], [101.5, 101.7, 101.0, 101.5]),
+    })
+    schedule = _schedule(("02 08:00", 0.01, 0.0), ("02 08:30", 0.02, 0.0), ("02 09:00", 0.04, 0.0))
+
+    _, (trade,) = _run(data, {"stop_entry": 101.5, "stop": 99.6}, _bid_ask(funding_cfg), schedule, risk_reward_ratio=5)
+
+    assert (trade["exit_reason"], trade["raw_entry"], trade["qty"]) == (ExitReason.END, pytest.approx(100.8), 83.0)
+    assert (trade["gross_pnl"], trade["spread"], trade["financing"]) == pytest.approx((16.6, 58.1, 501.32))
+    assert trade["net_pnl"] == pytest.approx(-542.82)
+
+
+@pytest.mark.parametrize(("fill_hour", "financing", "net_pnl"), [(21, -0.73693973, -15.76306027), (22, 0.0, -16.5)])
+def test_short_stop_entry_with_bid_and_ask_earns_swap_only_when_its_bar_starts_before_the_event(
+    write_policy_rates, swap_cfg, fill_hour, financing, net_pnl
+):
+    cfg = _bid_ask(swap_cfg)
+    data = _bid_ask_bars({
+        f"15 {fill_hour}:00": ([100.0, 100.4, 98.0, 99.0], [100.5, 101.5, 98.5, 99.6]),
+        f"15 {fill_hour + 1}:00": ([98.8, 99.0, 98.6, 98.9], [99.4, 99.6, 99.2, 99.5]),
+    })
+    schedule = _swap_for(write_policy_rates, cfg, data)
+
+    _, (trade,) = _run(data, {"side": "short", "stop_entry": 99.2, "stop": 101.0}, cfg, schedule, risk_reward_ratio=3)
+
+    assert (trade["exit_reason"], trade["raw_entry"], trade["qty"]) == (ExitReason.END, 99.2, 55.0)
+    assert (trade["gross_pnl"], trade["spread"], trade["financing"]) == pytest.approx((16.5, 33.0, financing))
+    assert trade["net_pnl"] == pytest.approx(net_pnl)
+
+
+def test_long_trailing_stop_on_bid_pays_funding_up_to_the_start_of_its_exit_bar(funding_cfg):
+    data = _bid_ask_bars({
+        "02 07:00": FLAT_BID_ASK,
+        "02 08:00": ([100.0, 101.8, 99.9, 101.6], [100.2, 102.0, 100.1, 101.8]),
+        "02 09:00": ([101.6, 101.6, 101.1, 101.1], [101.8, 101.8, 101.3, 101.3]),
+    })
+    schedule = _schedule(("02 09:00", 0.01, 0.0), ("02 09:30", 0.02, 0.0))
+
+    _, (trade,) = _run(data, {}, _bid_ask(funding_cfg), schedule, exit_mode="trailing", risk_reward_ratio=5)
+
+    assert (trade["exit_reason"], trade["raw_exit"]) == (ExitReason.STOP, 101.3)
+    assert (trade["gross_pnl"], trade["spread"], trade["financing"]) == pytest.approx((130.0, 20.0, 101.6))
+    assert trade["net_pnl"] == pytest.approx(8.4)
+
+
+def test_short_trailing_stop_on_ask_earns_swap_on_the_bid_open_of_its_exit_bar(write_policy_rates, swap_cfg):
+    cfg = _bid_ask(swap_cfg)
+    data = _bid_ask_bars({
+        "15 20:00": FLAT_BID_ASK,
+        "15 21:00": ([100.0, 100.1, 98.2, 98.4], [100.2, 100.3, 98.4, 98.6]),
+        "15 22:00": ([98.4, 98.9, 98.4, 98.9], [98.6, 99.1, 98.6, 99.1]),
+    })
+    schedule = _swap_for(write_policy_rates, cfg, data)
+
+    _, (trade,) = _run(data, {"side": "short", "stop": 101.0}, cfg, schedule, exit_mode="trailing", risk_reward_ratio=5)
+
+    assert (trade["exit_reason"], trade["raw_exit"]) == (ExitReason.STOP, pytest.approx(98.7))
+    assert (trade["gross_pnl"], trade["spread"], trade["financing"]) == pytest.approx((130.0, 20.0, -1.33446575))
+    assert trade["net_pnl"] == pytest.approx(111.33446575)
+
+
+def test_long_partial_exits_on_bid_pay_funding_between_them_on_the_size_still_open(funding_cfg):
+    data = _bid_ask_bars({
+        "02 07:00": FLAT_BID_ASK,
+        "02 08:00": ([100.0, 101.2, 99.9, 101.0], [100.2, 102.5, 100.1, 101.2]),
+        "02 09:00": ([101.0, 101.3, 100.8, 101.2], [101.2, 101.5, 101.0, 101.4]),
+        "02 10:00": ([101.4, 102.3, 101.2, 102.0], [101.6, 102.5, 101.4, 102.2]),
+    })
+    schedule = _schedule(
+        ("02 08:30", 0.01, 0.0), ("02 09:00", 0.02, 0.0), ("02 10:00", 0.04, 0.0), ("02 10:30", 0.08, 0.0)
+    )
+
+    _, (trade,) = _run(data, {}, _bid_ask(funding_cfg), schedule, exit_mode="partial", risk_reward_ratio=2)
+
+    first, second = trade["exits"]
+    assert [(fill["exit_reason"], fill["qty"], fill["raw_exit"]) for fill in (first, second)] == [
+        (ExitReason.TARGET, 50.0, 101.0), (ExitReason.TARGET, 50.0, 102.0)
+    ]
+    assert [fill["financing"] for fill in (first, second)] == pytest.approx([0.0, 353.8])
+    assert [fill["net_pnl"] for fill in (first, second)] == pytest.approx([40.0, -263.8])
+    assert (trade["spread"], trade["financing"], trade["net_pnl"]) == pytest.approx((20.0, 353.8, -223.8))
+
+
+def test_short_partial_exits_on_ask_earn_swap_between_them_on_the_size_still_open(write_policy_rates, swap_cfg):
+    cfg = _bid_ask(swap_cfg)
+    data = _bid_ask_bars({
+        "14 20:00": FLAT_BID_ASK,
+        "14 21:00": FLAT_BID_ASK,
+        "14 22:00": ([99.9, 100.1, 98.5, 98.9], [100.1, 100.3, 98.7, 99.1]),
+        "15 21:00": ([98.8, 98.9, 98.3, 98.5], [99.0, 99.1, 98.5, 98.7]),
+        "15 22:00": ([98.7, 98.9, 98.3, 98.5], [98.9, 99.1, 98.5, 98.7]),
+        "15 23:00": ([98.5, 98.5, 97.4, 97.6], [98.7, 98.7, 97.7, 97.9]),
+    })
+    schedule = _swap_for(write_policy_rates, cfg, data)
+
+    _, (trade,) = _run(data, {"side": "short", "stop": 101.0}, cfg, schedule, exit_mode="partial", risk_reward_ratio=2)
+
+    first, second = trade["exits"]
+    assert [(fill["exit_reason"], fill["qty"]) for fill in (first, second)] == [(ExitReason.TARGET, 50.0), (ExitReason.TARGET, 50.0)]
+    assert [fill["raw_exit"] for fill in (first, second)] == pytest.approx([98.8, 97.73])
+    assert [fill["spread"] for fill in (first, second)] == pytest.approx([10.0, 13.5])
+    assert [fill["financing"] for fill in (first, second)] == pytest.approx([-0.22580137, -0.89506849])
+    assert [fill["net_pnl"] for fill in (first, second)] == pytest.approx([50.22580137, 100.89506849])
+    assert (trade["financing"], trade["net_pnl"]) == pytest.approx((-1.12086986, 151.12086986))

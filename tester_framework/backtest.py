@@ -9,7 +9,7 @@ import pandas as pd
 
 from .analytics import classify_outcome, trade_stats
 from .costs import CostsPaid, Financing
-from .data import BAR_DURATIONS, bar_closes, market_session_starts, require_ask_columns, session_labels
+from .data import BAR_DURATIONS, bar_closes, market_session_starts, reject_ask_below_bid, require_ask_columns, session_labels
 from .financing import NO_FINANCING, BarFinancing, FinancingSchedule, OpenTradeFinancing
 from .models import OPERATIONS, AssetConfig, ExitReason, IntrabarRule, Side, StopDistanceLimits, TargetFill
 from .sessions import SessionSpec, session_exit_bars
@@ -117,16 +117,6 @@ def tick_price(price: float, tick_size: float, direction: int) -> float:
     return float(units.to_integral_value(rounding=rounding) * tick)
 
 
-def adjusted_entry(price: float, side: Side, cfg: AssetConfig, with_costs: bool) -> float:
-    extra = cfg.costs.spread_and_slippage_per_fill(price) if with_costs else 0.0
-    return price + extra if side == Side.LONG else price - extra
-
-
-def adjusted_exit(price: float, side: Side, cfg: AssetConfig, with_costs: bool, reason: ExitReason) -> float:
-    extra = cfg.costs.spread_and_slippage_per_fill(price) if with_costs and reason != ExitReason.TARGET else 0.0
-    return price - extra if side == Side.LONG else price + extra
-
-
 def partial_targets(qty: float, risk_reward_ratio: float, step: float, min_qty: float) -> list[tuple[float, float]]:
     stages = math.floor(risk_reward_ratio)
     if stages < 2:
@@ -157,7 +147,6 @@ def _prepare_trade(
     timeframe: str,
     strategy: str,
     entry_i: int,
-    with_costs: bool,
     stop_distance_limits: StopDistanceLimits | None,
 ) -> dict | None:
     side = Side(signal["side"])
@@ -167,7 +156,6 @@ def _prepare_trade(
         return None
     stop = tick_price(stop, asset_cfg.tick_size, -1 if side == Side.LONG else 1)
     ask = raw_entry + quoted_spread
-    net_entry = adjusted_entry(ask if side == Side.LONG else raw_entry, side, asset_cfg, with_costs)
     if (side == Side.LONG and stop >= raw_entry) or (side == Side.SHORT and stop <= raw_entry):
         return None
     if side == Side.SHORT and round((stop - ask) / asset_cfg.tick_size, 6) <= 0:
@@ -204,7 +192,6 @@ def _prepare_trade(
         "entry_time": entry_time,
         "side": side,
         "raw_entry": raw_entry,
-        "net_entry": net_entry,
         "entry": raw_entry,
         "stop": stop,
         "target": targets[-1]["price"],
@@ -299,7 +286,6 @@ class _OpenTrade:
         trade, cfg = self.trade, self.cfg
         fill_price = float(exit_price)
         raw_exit = fill_price - float(exit_spread)
-        net_exit = adjusted_exit(fill_price, trade["side"], cfg, self.with_costs, reason)
         entry_share = self._market_costs(self._entry_price, qty)
         exit_costs = self._target_costs(fill_price, qty) if reason == ExitReason.TARGET else self._market_costs(fill_price, qty)
         costs = entry_share + exit_costs + self._quoted_spread_costs(exit_spread, qty) + self._financing_costs(qty)
@@ -310,7 +296,6 @@ class _OpenTrade:
                 "exit_i": exit_i,
                 "exit_time": exit_time,
                 "raw_exit": raw_exit,
-                "net_exit": net_exit,
                 "exit": raw_exit,
                 "exit_reason": reason,
                 "qty": qty,
@@ -365,7 +350,7 @@ class _OpenTrade:
         last = exits[-1]
         realized_r = self._realized_r()
         closed = trade.copy()
-        closed.update({key: last[key] for key in ("exit_i", "exit_time", "raw_exit", "net_exit", "exit", "exit_reason")})
+        closed.update({key: last[key] for key in ("exit_i", "exit_time", "raw_exit", "exit", "exit_reason")})
         gross_pnl = sum(fill["gross_pnl"] for fill in exits)
         net_pnl = sum(fill["net_pnl"] for fill in exits)
         risk_value = trade["initial_risk"] * trade["qty"] * trade["point_value"]
@@ -526,6 +511,8 @@ def run_backtest(
         require_ask_columns(data, f"{asset} {timeframe}")
     bid_bars = _PriceBars.from_columns(data)
     ask_bars = _PriceBars.from_columns(data, "ask_") if uses_bid_ask else bid_bars
+    if uses_bid_ask:
+        reject_ask_below_bid(data)
     annualization_timeframe = low_timeframe or timeframe
     if annualization_timeframe not in asset_cfg.bars_per_year:
         raise ValueError(f"Missing bars_per_year for {asset} {annualization_timeframe}")
@@ -636,7 +623,7 @@ def run_backtest(
         quoted_spread = float(ask_at_fill - bid_at_fill)
         trade = _prepare_trade(
             signal, signal["entry"] if close_entry else bid_at_fill, quoted_spread, data.index[entry_i], asset_cfg, current_net, risk_pct,
-            risk_reward_ratio, exit_mode, asset, timeframe, strategy, entry_i, with_costs, stop_distance_limits,
+            risk_reward_ratio, exit_mode, asset, timeframe, strategy, entry_i, stop_distance_limits,
         )
         if trade is None:
             discarded_signals += 1
