@@ -7,8 +7,8 @@ import re
 
 import pandas as pd
 
-from .costs import Financing
-from .financing import FinancingSchedule, funding_schedule
+from .costs import Financing, Swap
+from .financing import FinancingSchedule, funding_schedule, swap_schedule
 from .models import AssetConfig
 from .settings import TIMEFRAMES, default_data_dir
 
@@ -169,25 +169,31 @@ def load_financing(
     data: pd.DataFrame,
     data_dir: Path | None = None,
 ) -> FinancingSchedule | None:
-    if asset_cfg.costs.financing != Financing.FUNDING:
+    financing = asset_cfg.costs.financing
+    if financing == Financing.NONE:
         return None
-    path = funding_csv_path(asset, data_dir or default_data_dir())
+    data_dir = data_dir or default_data_dir()
+    path = policy_rates_csv_path(asset, data_dir) if isinstance(financing, Swap) else funding_csv_path(asset, data_dir)
     try:
         data_end = bar_closes(data.index[-1:], timeframe, asset_cfg)[0]
-        return funding_schedule(read_funding_rates(path), data.index[0], data_end)
+        if isinstance(financing, Swap):
+            rates = read_rates(path, "date", [financing.base_currency, financing.quote_currency])
+            return swap_schedule(financing, rates, data.index[0], data_end)
+        return funding_schedule(read_rates(path, "timestamp", ["rate"])["rate"], data.index[0], data_end)
     except ValueError as exc:
         raise ValueError(f"{asset} {timeframe}: {exc}") from exc
 
 
-def read_funding_rates(path: Path) -> pd.Series:
+def read_rates(path: Path, time_column: str, rate_columns: list[str]) -> pd.DataFrame:
     df = pd.read_csv(path)
-    missing = [column for column in ("timestamp", "rate") if column not in df]
+    missing = [column for column in (time_column, *rate_columns) if column not in df]
     if missing:
         raise ValueError(f"{path} missing columns: {', '.join(missing)}")
-    if not df.empty and not pd.api.types.is_numeric_dtype(df["rate"]):
-        raise ValueError(f"{path} column rate is not numeric")
-    times = pd.DatetimeIndex(pd.to_datetime(df["timestamp"], utc=True)).tz_convert(None)
-    return pd.Series(df["rate"].to_numpy(dtype=float), index=times)
+    for column in rate_columns:
+        if not df.empty and not pd.api.types.is_numeric_dtype(df[column]):
+            raise ValueError(f"{path} column {column} is not numeric")
+    times = pd.DatetimeIndex(pd.to_datetime(df[time_column], utc=True)).tz_convert(None)
+    return df[rate_columns].astype(float).set_index(times)
 
 
 def local_csv_path(asset: str, data_dir: Path) -> Path:
@@ -196,6 +202,10 @@ def local_csv_path(asset: str, data_dir: Path) -> Path:
 
 def funding_csv_path(asset: str, data_dir: Path) -> Path:
     return _only_csv("funding", asset, data_dir, f"*/{asset.upper()}/funding/*.csv")
+
+
+def policy_rates_csv_path(asset: str, data_dir: Path) -> Path:
+    return _only_csv("policy rates", asset, data_dir, "forex/rates/*.csv")
 
 
 def _only_csv(kind: str, asset: str, data_dir: Path, pattern: str) -> Path:
