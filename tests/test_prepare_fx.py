@@ -120,7 +120,7 @@ def write_exness_for_first_old_minutes(raw: Path) -> None:
     ]
     first_by_year = {row[0][:4]: row for row in reversed(traded)}
     for year, row in first_by_year.items():
-        write_exness(raw, [exness_tick(row[0][:19], "1.1", "1.1")], int(year))
+        write_exness(raw, [exness_tick(row[0][:19], row[4], row[4])], int(year))
 
 
 def write_matching(raw: Path, times: list[pd.Timestamp], hours: int = 5) -> None:
@@ -484,8 +484,9 @@ def test_stretch_without_histdata_crosses_the_file_time_month_end(raw, prepare):
 
 def test_old_file_minutes_outside_the_months_of_the_zips_are_counted_apart(raw, prepare):
     january_end, february_start = minutes("2024-02-01 04:58", 2), minutes("2024-02-01 05:00", 3)
-    write_ticks(raw, minute_ticks(TEN))
-    write_old(raw, old_rows([*TEN, *january_end, *february_start]))
+    before = minutes("2024-02-01 04:48", 10)
+    write_ticks(raw, minute_ticks(before))
+    write_old(raw, old_rows([*before, *january_end, *february_start]))
     status, report = prepare()
     assert status == 0, report
     assert "0 only in the ticks, 2 only in old.csv" in report
@@ -856,7 +857,7 @@ def test_invalid_old_volume_fails(raw, staging, prepare, volume):
 def test_unsorted_old_file_fails(raw, staging, prepare):
     write_ticks(raw, minute_ticks(TEN))
     write_old(raw, old_rows([*TEN[:3], TEN[4], TEN[3], *TEN[5:]]))
-    assert_failed(prepare(), staging, "1 unsorted rows, first 2024-01-10T10:03:00.000Z")
+    assert_failed(prepare(), staging, "1 old.csv unsorted rows, first 2024-01-10T10:03:00.000Z")
 
 
 THREE_DAYS = minutes("2024-01-09 00:00", 3 * 24 * 60)
@@ -1051,8 +1052,9 @@ def test_exness_month_whose_best_hour_shift_is_not_zero_fails(raw, staging, prep
 
 def test_exness_month_as_close_to_the_old_file_at_other_shifts_fails(raw, staging, prepare):
     times = minutes("2024-01-10 10:00", 180)
-    write_ticks(raw, [tick(time, "1.1", "1.2") for time in times])
-    write_old(raw, [f"{iso(time)},1.1,1.1,1.1,1.1,1" for time in times])
+    bids = ["1.1" if time.minute == 0 else price_text(price_points(time)) for time in times]
+    write_ticks(raw, [tick(time, bid, "1.3") for time, bid in zip(times, bids)])
+    write_old(raw, [f"{iso(time)},{bid},{bid},{bid},{bid},1" for time, bid in zip(times, bids)])
     write_exness(raw, [exness_tick(time, "1.1", "1.2") for time in (times[0], times[60])])
     assert_failed(prepare(), staging, "Exness 2024-01: best hour shift is -1, 0, 1, 2, not 0")
 
