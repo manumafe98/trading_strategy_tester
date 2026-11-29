@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from tester_framework.backtest import run_backtest
-from tester_framework.costs import DataSpread, Financing
+from tester_framework.costs import DataSpread, Financing, Swap
 from tester_framework.data import load_financing
 from tester_framework.financing import FinancingSchedule
 from tester_framework.models import ExitReason
@@ -17,6 +17,11 @@ from tests.asset_costs import fixed_costs
 @pytest.fixture
 def funding_cfg(test_asset_cfg):
     return replace(test_asset_cfg, costs=replace(fixed_costs(), financing=Financing.FUNDING))
+
+
+@pytest.fixture
+def swap_cfg(test_asset_cfg):
+    return replace(test_asset_cfg, costs=replace(fixed_costs(), financing=Swap("EUR", "USD", 1.0)))
 
 
 def _bars(bars):
@@ -225,9 +230,14 @@ def test_run_without_costs_has_no_financing(funding_cfg, test_asset_cfg):
     assert trades == unfinanced_trades
 
 
-def test_run_with_costs_stops_when_a_financed_asset_has_no_schedule(funding_cfg):
+def test_run_with_costs_stops_when_a_funding_asset_has_no_schedule(funding_cfg):
     with pytest.raises(ValueError, match="TEST 1h: costs financing funding needs a financing schedule"):
         _run(_flat_hours(7, 8, 9), {}, funding_cfg, None)
+
+
+def test_run_with_costs_stops_when_a_swap_asset_has_no_schedule(swap_cfg):
+    with pytest.raises(ValueError, match="TEST 1h: costs financing Swap.* needs a financing schedule"):
+        _run(_flat_hours(7, 8, 9), {}, swap_cfg, None)
 
 
 def test_asset_without_financing_ignores_a_schedule(test_asset_cfg):
@@ -367,3 +377,169 @@ def test_missing_funding_file_names_the_asset_and_the_folder(tmp_path, funding_c
 def test_unusable_funding_file_fails(write_funding, funding_cfg, records, columns, message):
     with pytest.raises(ValueError, match=f"TEST 1h: .*{message}"):
         load_financing("TEST", funding_cfg, "1h", _hours("2025-01-02", "2025-01-02 07:00"), data_dir=write_funding(records, columns))
+
+
+@pytest.fixture
+def write_policy_rates(tmp_path):
+    def write(rows, columns="date,USD,EUR,GBP", name="rates.csv"):
+        folder = tmp_path / "forex" / "rates"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("\n".join([columns, *rows]) + "\n", encoding="utf-8")
+        return tmp_path
+
+    return write
+
+
+def _policy_rates(start, end, usd=4.65, eur=2.0, gbp=9.0):
+    return [f"{date:%Y-%m-%d},{usd},{eur},{gbp}" for date in pd.date_range(start, end)]
+
+
+def _swap_schedule(cfg, data_dir, start, end):
+    return load_financing("TEST", cfg, "1h", _hours(start, end), data_dir=data_dir)
+
+
+def test_swap_is_charged_at_17_new_york_on_weekdays_and_tripled_on_wednesday(write_policy_rates, swap_cfg):
+    folder = write_policy_rates(_policy_rates("2025-01-01", "2025-01-31"))
+
+    schedule = _swap_schedule(swap_cfg, folder, "2025-01-12 00:00", "2025-01-19 23:00")
+
+    assert list(schedule.times) == [pd.Timestamp(f"2025-01-{day} 22:00") for day in (13, 14, 15, 16, 17)]
+    assert list(schedule.long_rates) == pytest.approx([0.0001, 0.0001, 0.0003, 0.0001, 0.0001])
+
+
+@pytest.mark.parametrize(
+    ("friday", "times"),
+    [
+        ("2025-03-07", ["2025-03-07 22:00", "2025-03-10 21:00", "2025-03-11 21:00", "2025-03-12 21:00"]),
+        ("2025-10-31", ["2025-10-31 21:00", "2025-11-03 22:00", "2025-11-04 22:00", "2025-11-05 22:00"]),
+    ],
+)
+def test_swap_time_follows_new_york_daylight_saving_changes(write_policy_rates, swap_cfg, friday, times):
+    folder = write_policy_rates(_policy_rates("2025-01-01", "2025-12-31"))
+    start = pd.Timestamp(friday)
+
+    schedule = _swap_schedule(swap_cfg, folder, start, start + pd.Timedelta(days=5, hours=23))
+
+    assert list(schedule.times) == [pd.Timestamp(time) for time in times]
+    assert list(schedule.long_rates) == pytest.approx([0.0001, 0.0001, 0.0001, 0.0003])
+
+
+@pytest.mark.parametrize(
+    ("base", "usd", "eur", "gbp", "long_rate", "short_rate"),
+    [
+        ("EUR", 4.65, 2.0, 0.0, 0.0001, -0.0000452055),
+        ("EUR", 2.0, 4.65, 0.0, -0.0000452055, 0.0001),
+        ("EUR", 2.0, 2.0, 0.0, 0.0000273973, 0.0000273973),
+        ("EUR", 0.0, -0.5, 0.0, 0.0000410959, 0.0000136986),
+        ("GBP", 4.65, 9.0, 2.0, 0.0001, -0.0000452055),
+    ],
+)
+def test_swap_charges_the_rate_difference_plus_the_markup_on_each_side(
+    write_policy_rates, swap_cfg, base, usd, eur, gbp, long_rate, short_rate,
+):
+    cfg = replace(swap_cfg, costs=replace(swap_cfg.costs, financing=Swap(base, "USD", 1.0)))
+    folder = write_policy_rates(_policy_rates("2025-01-01", "2025-01-31", usd, eur, gbp))
+
+    schedule = _swap_schedule(cfg, folder, "2025-01-13 00:00", "2025-01-13 23:00")
+
+    assert list(schedule.long_rates) == pytest.approx([long_rate], rel=1e-5)
+    assert list(schedule.short_rates) == pytest.approx([short_rate], rel=1e-5)
+
+
+def test_swap_events_outside_the_data_need_no_rates(write_policy_rates, swap_cfg):
+    folder = write_policy_rates(_policy_rates("2025-01-14", "2025-01-15"))
+
+    schedule = _swap_schedule(swap_cfg, folder, "2025-01-13 23:00", "2025-01-16 21:00")
+
+    assert list(schedule.times) == [pd.Timestamp("2025-01-14 22:00"), pd.Timestamp("2025-01-15 22:00")]
+
+
+def test_swap_rate_is_the_latest_on_or_before_the_new_york_date(write_policy_rates, swap_cfg):
+    folder = write_policy_rates(["2025-01-10,4.65,2,9", "2025-01-14,8.3,2,9", "2025-01-15,11.95,2,9", "2025-01-16,99,2,9"])
+
+    schedule = _swap_schedule(swap_cfg, folder, "2025-01-13 00:00", "2025-01-15 23:00")
+
+    assert list(schedule.long_rates) == pytest.approx([0.0001, 0.0002, 0.0009])
+
+
+@pytest.mark.parametrize(
+    ("rows", "missing"),
+    [
+        (_policy_rates("2025-01-14", "2025-01-31"), "2025-01-13"),
+        (_policy_rates("2025-01-01", "2025-01-15"), "2025-01-16, 2025-01-17"),
+        (_policy_rates("2025-01-15", "2025-01-16"), "2025-01-13, 2025-01-14, 2025-01-17"),
+        (
+            ["2025-01-13,4,2,9", "2025-01-14,,2,9", "2025-01-15,4,,9", "2025-01-16,4,2,", "2025-01-17,4,2,9"],
+            "2025-01-14, 2025-01-15",
+        ),
+        ([], "2025-01-13, 2025-01-14, 2025-01-15, 2025-01-16, 2025-01-17"),
+    ],
+)
+def test_run_stops_with_the_new_york_dates_its_policy_rates_do_not_cover(write_policy_rates, swap_cfg, rows, missing):
+    with pytest.raises(ValueError, match=f"TEST 1h: missing policy rates on {missing}$"):
+        _swap_schedule(swap_cfg, write_policy_rates(rows), "2025-01-13 00:00", "2025-01-18 23:00")
+
+
+@pytest.mark.parametrize(
+    ("rows", "columns", "message"),
+    [
+        (["2025-01-01,4,2"], "date,USD,GBP", "missing columns: EUR"),
+        (["2025-01-01,4,2"], "day,USD,EUR", "missing columns: date"),
+        (["2025-01-01,4,x"], "date,USD,EUR", "column EUR is not numeric"),
+        (["2025-01-02,4,2", "2025-01-01,4,2"], "date,USD,EUR", "policy rate dates must increase"),
+        (["2025-01-01,4,2", "2025-01-01,5,2"], "date,USD,EUR", "policy rate dates must increase"),
+        (["2025-01-01,4,inf", "2025-01-31,4,inf"], "date,USD,EUR", "rates must be finite"),
+    ],
+)
+def test_unusable_policy_rates_file_fails(write_policy_rates, swap_cfg, rows, columns, message):
+    with pytest.raises(ValueError, match=f"TEST 1h: .*{message}"):
+        _swap_schedule(swap_cfg, write_policy_rates(rows, columns), "2025-01-13 00:00", "2025-01-13 23:00")
+
+
+def test_policy_rates_come_from_exactly_one_csv_directly_in_the_rates_folder(tmp_path, write_policy_rates, swap_cfg):
+    with pytest.raises(FileNotFoundError, match="No policy rates CSV for TEST under"):
+        _swap_schedule(swap_cfg, tmp_path, "2025-01-13 00:00", "2025-01-13 23:00")
+
+    write_policy_rates(_policy_rates("2025-01-01", "2025-01-31"))
+    raw = tmp_path / "forex" / "rates" / "raw"
+    raw.mkdir()
+    (raw / "bis_policy_rates.csv").write_text("raw", encoding="utf-8")
+    assert len(_swap_schedule(swap_cfg, tmp_path, "2025-01-13 00:00", "2025-01-13 23:00").times) == 1
+
+    write_policy_rates(_policy_rates("2025-01-01", "2025-01-31"), name="second.csv")
+    with pytest.raises(ValueError, match="Multiple policy rates CSVs for TEST"):
+        _swap_schedule(swap_cfg, tmp_path, "2025-01-13 00:00", "2025-01-13 23:00")
+
+
+@pytest.mark.parametrize(
+    ("side", "stop", "financing", "net_r", "net_return"),
+    [("long", 99.0, 3.0, -0.53, -0.53), ("short", 101.0, -1.356164, -0.486438, -0.49)],
+)
+def test_swap_is_charged_on_bid_in_net_and_the_trade_record_only(
+    write_policy_rates, swap_cfg, side, stop, financing, net_r, net_return,
+):
+    folder = write_policy_rates(_policy_rates("2025-01-01", "2025-01-31"))
+    cfg = replace(swap_cfg, costs=replace(swap_cfg.costs, spread=DataSpread.BID_ASK))
+    data = _bars({f"15 {hour}:00": [100.0] * 4 for hour in (20, 21, 22, 23)})
+    data = data.assign(**{f"ask_{column}": data[column] + 0.5 for column in data})
+    schedule = load_financing("TEST", cfg, "1h", data, data_dir=folder)
+
+    metrics, (trade,) = _run(data, {"side": side, "stop": stop}, cfg, schedule)
+    _, (free,) = _run(data, {"side": side, "stop": stop}, cfg, None, with_costs=False)
+
+    assert trade["financing"] == pytest.approx(financing)
+    assert (trade["gross_pnl"], trade["net_pnl"]) == (0.0, pytest.approx(-50.0 - financing))
+    assert (trade["realized_r"], trade["net_realized_r"]) == (0.0, pytest.approx(net_r))
+    assert (metrics["Gross"]["Return"], metrics["Net"]["Return"]) == (0.0, net_return)
+    assert (free["financing"], free["net_pnl"]) == (0.0, 0.0)
+
+
+def test_swap_accrues_in_net_equity_each_night_and_three_times_on_wednesday(write_policy_rates, swap_cfg):
+    folder = write_policy_rates(_policy_rates("2025-01-01", "2025-01-31"))
+    data = _hours("2025-01-13 12:00", "2025-01-17 12:00")
+    schedule = load_financing("TEST", swap_cfg, "1h", data, data_dir=folder)
+
+    metrics, (trade,) = _run(data, {}, swap_cfg, schedule, oos_cutoff=data.index.get_loc("2025-01-16 00:00"))
+
+    assert trade["financing"] == pytest.approx(6.0)
+    assert (metrics["Net"]["Return"], metrics["Gross"]["Return"]) == (-0.05, 0.0)

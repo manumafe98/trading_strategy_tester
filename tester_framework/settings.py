@@ -65,7 +65,6 @@ def load_assets() -> dict[str, AssetConfig]:
             if missing_bars:
                 raise ValueError(f"bars_per_year missing timeframes: {', '.join(missing_bars)}")
             costs = AssetCosts.from_config(raw["costs"])
-            costs.require_supported()
             assets[name.upper()] = AssetConfig(
                 point_value=float(raw["point_value"]),
                 tick_size=float(raw["tick_size"]),

@@ -6,10 +6,14 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from .costs import Swap
 from .models import Side
 
 
 LONGEST_FUNDING_STEP = pd.Timedelta(hours=8)
+NEW_YORK = "America/New_York"
+SWAP_TIME = pd.Timedelta(hours=17)
+WEDNESDAY = 2
 
 
 @dataclass(frozen=True, eq=False)
@@ -118,4 +122,38 @@ def funding_schedule(rates: pd.Series, start: pd.Timestamp, end: pd.Timestamp) -
     return schedule.between(start, end)
 
 
-__all__ = ["NO_FINANCING", "BarFinancing", "FinancingSchedule", "OpenTradeFinancing", "funding_schedule"]
+def _new_york_date(time: pd.Timestamp) -> pd.Timestamp:
+    return time.tz_localize("UTC").tz_convert(NEW_YORK).tz_localize(None).normalize()
+
+
+def _swap_dates_and_times(start: pd.Timestamp, end: pd.Timestamp) -> tuple[pd.DatetimeIndex, pd.DatetimeIndex]:
+    dates = pd.bdate_range(_new_york_date(start), _new_york_date(end))
+    times = (dates + SWAP_TIME).tz_localize(NEW_YORK).tz_convert("UTC").tz_localize(None)
+    inside = (times >= start) & (times < end)
+    return dates[inside], times[inside]
+
+
+def _latest_policy_rates(rates: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.DataFrame:
+    if not (rates.index.is_monotonic_increasing and rates.index.is_unique):
+        raise ValueError("policy rate dates must increase")
+    latest = rates.reindex(dates, method="ffill")
+    missing = latest.isna().any(axis=1) | (dates > rates.index.max())
+    if missing.any():
+        raise ValueError(f"missing policy rates on {', '.join(dates[missing].strftime('%Y-%m-%d'))}")
+    return latest
+
+
+def swap_schedule(swap: Swap, rates: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> FinancingSchedule:
+    dates, times = _swap_dates_and_times(start, end)
+    latest = _latest_policy_rates(rates[[swap.base_currency, swap.quote_currency]], dates)
+    base, quote = latest[swap.base_currency].to_numpy(), latest[swap.quote_currency].to_numpy()
+    days = np.where(dates.weekday == WEDNESDAY, 3, 1)
+    per_yearly_percent = days / 365 / 100
+    return FinancingSchedule(
+        times,
+        (quote - base + swap.annual_markup_percent) * per_yearly_percent,
+        (base - quote + swap.annual_markup_percent) * per_yearly_percent,
+    )
+
+
+__all__ = ["NO_FINANCING", "BarFinancing", "FinancingSchedule", "OpenTradeFinancing", "funding_schedule", "swap_schedule"]

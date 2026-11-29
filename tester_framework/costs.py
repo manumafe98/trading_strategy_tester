@@ -117,12 +117,6 @@ FORMS = {
     "commission": (CashPerUnit, TakerMakerPercent),
     "financing": (Financing.NONE, Swap, Financing.FUNDING),
 }
-SUPPORTED_FORMS = {
-    "spread": (Points, Percent, DataSpread.BID_ASK),
-    "slippage": (Points, Percent),
-    "commission": (CashPerUnit, TakerMakerPercent),
-    "financing": (Financing.NONE, Financing.FUNDING),
-}
 
 
 def _has_form(value: object, forms: tuple) -> bool:
@@ -179,12 +173,6 @@ class AssetCosts:
         if unknown:
             raise ValueError(f"costs unknown: {', '.join(unknown)}")
         return cls(**{cost: _parse_form(cost, raw[cost]) for cost in FORMS})
-
-    def require_supported(self) -> None:
-        for cost, forms in SUPPORTED_FORMS.items():
-            value = getattr(self, cost)
-            if not _has_form(value, forms):
-                raise ValueError(f"costs {cost} {value} is not supported yet")
 
     @property
     def uses_bid_ask(self) -> bool:

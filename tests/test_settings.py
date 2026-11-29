@@ -5,7 +5,7 @@ import json
 import pytest
 
 from tester_framework import settings
-from tester_framework.costs import AssetCosts, Financing, Percent, Points, TakerMakerPercent
+from tester_framework.costs import AssetCosts, Financing, Percent, Points, Swap, TakerMakerPercent
 from tester_framework.settings import TIMEFRAMES, load_assets
 from tests.asset_costs import fixed_costs, percent_costs
 
@@ -163,15 +163,8 @@ def test_load_assets_fails_on_invalid_swap_currencies(load_mnq_costs, base, quot
         load_mnq_costs(MNQ_COSTS | {"financing": SWAP | {"base_currency": base, "quote_currency": quote}})
 
 
-@pytest.mark.parametrize(
-    ("cost", "form"),
-    [
-        ("financing", SWAP),
-    ],
-)
-def test_load_assets_fails_on_a_cost_form_the_engine_does_not_support_yet(load_mnq_costs, cost, form):
-    with pytest.raises(ValueError, match=f"MNQ invalid asset config: costs {cost} .* is not supported yet"):
-        load_mnq_costs(MNQ_COSTS | {cost: form})
+def test_load_assets_accepts_swap(load_mnq_costs):
+    assert load_mnq_costs(MNQ_COSTS | {"financing": SWAP}).financing == Swap("EUR", "USD", 1)
 
 
 def test_load_assets_accepts_a_bid_ask_spread(load_mnq_costs):

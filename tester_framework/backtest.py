@@ -506,8 +506,6 @@ def run_backtest(
     if max_trades is not None and max_trades < 1:
         raise ValueError("--max_trades must be a positive integer")
     validate_calendar_filters(days, months)
-    if with_costs:
-        asset_cfg.costs.require_supported()
     financed = with_costs and asset_cfg.costs.financing != Financing.NONE
     if financed and financing is None:
         raise ValueError(f"{asset} {timeframe}: costs financing {asset_cfg.costs.financing} needs a financing schedule")
