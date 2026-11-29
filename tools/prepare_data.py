@@ -362,6 +362,28 @@ def check_fx_gaps(times: np.ndarray, accepted: Iterable[date], report: Report) -
         report.fail(f"Gaps over {MAX_FX_GAP_MINUTES} minutes on {describe_days(unaccepted)}")
 
 
+def report_old_file_comparison(bid: pd.DataFrame, path: Path, report: Report) -> None:
+    old = read_prices_or_fail(path, report)
+    if old is None:
+        return
+    minutes = traded_rows(bid).merge(
+        traded_rows(old), on="timestamp", how="outer", suffixes=("", "_old"), indicator="found_in"
+    )
+    shared = minutes[minutes["found_in"] == "both"]
+    old_prices = shared[[f"{price}_old" for price in PRICES]].to_numpy()
+    differences = np.abs(shared[PRICES].to_numpy() - old_prices).max(axis=1)
+    differing = shared["timestamp"].to_numpy()[~(differences == 0)]
+    report.add(
+        f"Comparison with {path.name}: {len(shared) - len(differing)} matching, {len(differing)} differing, "
+        f"{(minutes['found_in'] == 'left_only').sum()} only in the fresh bid, "
+        f"{(minutes['found_in'] == 'right_only').sum()} only in the old file"
+    )
+    if len(differing):
+        report.add(
+            f"  Largest difference {differences.max():.6g}, first differing minute {iso_utc(differing)[0]}"
+        )
+
+
 def prepare_fx_prices(args: argparse.Namespace, report: Report) -> Output | None:
     bid = read_side(args.raw, args.pair, "bid", report)
     ask = read_side(args.raw, args.pair, "ask", report)
@@ -372,6 +394,8 @@ def prepare_fx_prices(args: argparse.Namespace, report: Report) -> Output | None
         validate_minute_rows(times, report, label)
         validate_values(side, times, report, label)
     check_one_sided_minutes(bid, ask, report)
+    if args.old is not None:
+        report_old_file_comparison(bid, args.old, report)
     ask_prices = traded_rows(ask).drop(columns="volume").rename(columns=ASK_COLUMNS)
     rows = traded_rows(bid).merge(ask_prices, on="timestamp")
     report.add(f"Rows: {len(rows)}")
@@ -411,6 +435,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     prices.set_defaults(step=prepare_btcusdt_prices)
     fx = steps.add_parser("fx_prices", parents=[shared, accepting], help="merge Dukascopy bid and ask 1m CSVs")
     fx.add_argument("--pair", choices=FX_PAIRS, required=True)
+    fx.add_argument("--old", type=Path, help="earlier price CSV the fresh bid is compared with")
     fx.set_defaults(step=prepare_fx_prices)
     return parser.parse_args(argv)
 

@@ -370,3 +370,104 @@ def test_one_sided_minutes_form_a_gap(raw, staging, prepare):
     times = new_york_minutes("2024-10-08 20:00", "2024-10-09 19:59")
     write_sides(raw, times, times[:600] + times[661:])
     assert_failed(prepare(), staging, "61 minutes (not accepted)")
+
+
+@pytest.fixture
+def old_file(tmp_path) -> Path:
+    return tmp_path / "old.csv"
+
+
+def write_old(old_file: Path, lines: list[str]) -> None:
+    old_file.write_text("\n".join([HEADER, *lines]) + "\n")
+
+
+def test_comparison_counts_matching_differing_and_one_sided_minutes(raw, staging, old_file, prepare):
+    write_sides(raw, TEN[:9])
+    old = rows(TEN[1:], BID, "9")
+    old[2] = rows([TEN[3]], BID.replace("1.11863", "1.11843"))[0]
+    old[3] = rows([TEN[4]], BID.replace("1.11864", "1.11869"))[0]
+    write_old(old_file, old)
+
+    status, report = prepare("--old", str(old_file))
+
+    assert status == 0, report
+    assert "Comparison with old.csv: 6 matching, 2 differing, 1 only in the fresh bid, 1 only in the old file" in report
+    assert "Largest difference 0.0002, first differing minute 2024-01-10T10:03:00.000Z" in report
+    assert (staging / STAGED).exists()
+
+
+@pytest.mark.parametrize("column", [0, 1, 2, 3])
+def test_difference_in_any_bid_price_is_counted(raw, old_file, prepare, column):
+    prices = ["1.1", "1.3", "1.05", "1.2"]
+    write_side(raw, "bid", rows(TEN, ",".join(prices)))
+    write_side(raw, "ask", rows(TEN, "1.2,1.4,1.15,1.3"))
+    prices[column] = {0: "1.11", 1: "1.31", 2: "1.04", 3: "1.21"}[column]
+    write_old(old_file, rows(TEN, ",".join(prices)))
+    assert "0 matching, 10 differing" in prepare("--old", str(old_file))[1]
+
+
+def test_comparison_ignores_filler_in_either_file(raw, old_file, prepare):
+    write_side(raw, "bid", rows(TEN[:8], BID) + rows(TEN[8:], BID, "0"))
+    write_side(raw, "ask", rows(TEN, ASK))
+    write_old(old_file, rows(TEN[:2], BID, "0") + rows(TEN[2:], BID))
+    report = prepare("--old", str(old_file))[1]
+    assert "6 matching, 0 differing, 2 only in the fresh bid, 2 only in the old file" in report
+    assert "Largest difference" not in report
+
+
+def test_comparison_uses_bid_minutes_the_ask_side_lacks(raw, old_file, prepare):
+    write_sides(raw, TEN, TEN[:8])
+    write_old(old_file, rows(TEN, BID))
+    assert "10 matching, 0 differing, 0 only" in prepare("--old", str(old_file))[1]
+
+
+def test_comparison_is_reported_when_validation_fails(raw, staging, old_file, prepare):
+    write_sides(raw, TEN[:5], TEN[5:])
+    write_old(old_file, rows(TEN[:5], BID))
+    assert_failed(prepare("--old", str(old_file)), staging, "No minute has volume on both sides", "5 matching")
+
+
+def test_unreadable_old_file_fails(raw, staging, old_file, prepare):
+    write_sides(raw, TEN)
+    assert_failed(prepare("--old", str(old_file)), staging, "old.csv cannot be read")
+
+
+def test_staged_file_loads_as_the_pair_on_bid_prices(raw, staging, prepare):
+    write_sides(raw, TEN)
+    assert prepare()[0] == 0
+
+    data = load_local_data("EURUSD", "1m", "max", data_dir=staging)
+
+    assert len(data) == 10
+    assert data.iloc[0].to_dict() == {
+        "open": 1.11794, "high": 1.11864, "low": 1.11792, "close": 1.11863, "volume": 2.5
+    }
+
+
+def test_existing_output_is_never_overwritten(raw, staging, prepare):
+    write_sides(raw, TEN)
+    assert prepare()[0] == 0
+    (staging / STAGED).write_text("owner data")
+
+    status, report = prepare()
+
+    assert status != 0
+    assert "already exists" in report
+    assert "Rows: 10" in report
+    assert (staging / STAGED).read_text() == "owner data"
+
+
+def test_inputs_are_unchanged_after_passing_and_failing_runs(raw, old_file, prepare):
+    write_sides(raw, TEN)
+    write_old(old_file, rows(TEN, ASK))
+    paths = [*raw.iterdir(), old_file]
+    before = [hashlib.sha256(path.read_bytes()).digest() for path in paths]
+    assert prepare("--old", str(old_file))[0] == 0
+    assert prepare("--old", str(old_file))[0] != 0
+    assert [*raw.iterdir(), old_file] == paths
+    assert [hashlib.sha256(path.read_bytes()).digest() for path in paths] == before
+
+
+def test_unknown_pair_is_rejected(raw, staging):
+    with pytest.raises(SystemExit):
+        main(["fx_prices", "--pair", "USDJPY", "--raw", str(raw), "--staging", str(staging)])
