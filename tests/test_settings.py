@@ -5,7 +5,7 @@ import json
 import pytest
 
 from tester_framework import settings
-from tester_framework.costs import AssetCosts, Financing, Percent, Points, Swap, TakerMakerPercent
+from tester_framework.costs import AssetCosts, CashPerUnit, DataSpread, Financing, Percent, Points, Swap, TakerMakerPercent
 from tester_framework.settings import TIMEFRAMES, load_assets
 from tests.asset_costs import fixed_costs, percent_costs
 
@@ -60,8 +60,8 @@ def test_configured_assets_state_their_costs():
         "MNQ": fixed_costs(spread=0.25, slippage=0.25, commission=0.75),
         "MES": fixed_costs(spread=0.25, slippage=0.25, commission=0.75),
         "MGC": fixed_costs(spread=0.1, slippage=0.1, commission=1.15),
-        "EURUSD": fixed_costs(spread=0.0001, slippage=0.00005, commission=0.0),
-        "GBPUSD": fixed_costs(spread=0.0001, slippage=0.00005, commission=0.0),
+        "EURUSD": AssetCosts(DataSpread.BID_ASK, Points(0.00002), CashPerUnit(0.00005), Swap("EUR", "USD", 1)),
+        "GBPUSD": AssetCosts(DataSpread.BID_ASK, Points(0.00002), CashPerUnit(0.00005), Swap("GBP", "USD", 1)),
         "BTCUSDT": AssetCosts(Points(0.1), Percent(0.01), TakerMakerPercent(taker_percent=0.05, maker_percent=0.02), Financing.FUNDING),
     }
 
