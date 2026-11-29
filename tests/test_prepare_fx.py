@@ -338,6 +338,13 @@ def test_late_sunday_open_inside_the_daily_break_is_reported(raw, prepare):
     assert "2024-01-14T22:00:00.000Z to 2024-01-14T23:09:00.000Z, 70 minutes (daily break)" in report
 
 
+def test_gap_inside_the_daily_break_on_both_sides_of_a_weekend_passes(raw, prepare):
+    write_around_gap(raw, "2024-01-12 16:44", "2024-01-14 18:00")
+    status, report = prepare()
+    assert status == 0, report
+    assert "75 minutes (daily break)" in report
+
+
 def test_minutes_missing_around_a_weekend_count_as_one_gap(raw, staging, prepare):
     write_around_gap(raw, "2024-01-12 16:20", "2024-01-14 17:30")
     assert_failed(

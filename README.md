@@ -88,7 +88,7 @@ done
 The step reads the only `<pair>-m1-bid-*.csv` and the only `<pair>-m1-ask-*.csv` in `--raw`, with the header `timestamp,open,high,low,close,volume` and times like `2019-05-05T22:00:00.000Z`, and writes `timestamp,open,high,low,close,volume,ask_open,ask_high,ask_low,ask_close`. Unprefixed prices and volume are bid. Runs ignore the ask columns for now.
 
 - Only minutes with volume above zero on both sides are kept. Dropped minutes are counted per UTC day; a day fails when more than 5% of the minutes that traded on either side, and at least 30, are on one side only.
-- A gap of more than 60 missing minutes inside the FX week (Sunday 17:00 to Friday 17:00 New York, so a weekend only joins the minutes around it) fails unless it lies within one daily break (16:45-18:15 New York) or `--accept_dates` lists every UTC date its missing minutes fall on. All such gaps are reported. Minutes missing before the first or after the last kept row are not gaps; check the reported range.
+- A gap of more than 60 missing minutes inside the FX week (Sunday 17:00 to Friday 17:00 New York, so a weekend only joins the minutes around it) fails unless it lies within the daily break (16:45-18:15 New York) or `--accept_dates` lists every UTC date its missing minutes fall on. All such gaps are reported. Minutes missing before the first or after the last kept row are not gaps; check the reported range.
 - Ask below bid at an open or close fails, and so do duplicate, unsorted or invalid rows on either side.
 - `--old` compares the fresh bid with an earlier file wherever both have volume above zero, and reports matching, differing and one-sided minutes. Differences never fail the step; an unreadable old file does.
 

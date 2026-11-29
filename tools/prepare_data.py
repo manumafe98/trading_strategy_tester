@@ -324,10 +324,10 @@ def in_fx_week(local: pd.DatetimeIndex) -> np.ndarray:
     return ~closed
 
 
-def in_one_daily_break(local: pd.DatetimeIndex) -> bool:
+def in_daily_break(local: pd.DatetimeIndex) -> bool:
     minute = minute_of_day(local)
     inside = (minute >= DAILY_BREAK_START_MINUTE) & (minute < DAILY_BREAK_END_MINUTE)
-    return bool(inside.all()) and local.normalize().nunique() == 1
+    return bool(inside.all())
 
 
 def fx_week_gaps(times: np.ndarray) -> list[np.ndarray]:
@@ -349,7 +349,7 @@ def check_fx_gaps(times: np.ndarray, accepted: Iterable[date], report: Report) -
     report.add(f"Gaps over {MAX_FX_GAP_MINUTES} minutes: {len(gaps)}")
     for gap in gaps:
         days = utc_days(gap)
-        if in_one_daily_break(new_york(gap)):
+        if in_daily_break(new_york(gap)):
             status = "daily break"
         elif np.isin(days, accepted_days).all():
             status = "accepted"
