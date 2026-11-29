@@ -13,9 +13,14 @@ from .models import AssetConfig
 from .settings import TIMEFRAMES, default_data_dir
 
 
-__all__ = ["BAR_DURATIONS", "bar_closes", "load_data", "load_financing", "market_session_starts", "normalize_data", "session_labels", "time_period_args"]
+__all__ = [
+    "ASK_COLUMNS", "BAR_DURATIONS", "bar_closes", "load_data", "load_financing", "market_session_starts", "normalize_data",
+    "require_ask_columns", "session_labels", "time_period_args",
+]
 OHLCV = ["open", "high", "low", "close", "volume"]
+ASK_COLUMNS = ["ask_open", "ask_high", "ask_low", "ask_close"]
 RESAMPLE_AGG = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+OPTIONAL_RESAMPLE_AGG = {"contract": "last", "ask_open": "first", "ask_high": "max", "ask_low": "min", "ask_close": "last"}
 BAR_DURATIONS = {
     timeframe: pd.Timedelta(minutes=minutes)
     for timeframe, minutes in {"1m": 1, "2m": 2, "5m": 5, "10m": 10, "15m": 15, "30m": 30, "1h": 60, "1d": 1440}.items()
@@ -44,6 +49,18 @@ def time_period_args(period: str) -> dict[str, str]:
     raise ValueError(SUPPORTED_PERIODS)
 
 
+def require_ask_columns(df: pd.DataFrame, asset: str) -> None:
+    missing = [column for column in ASK_COLUMNS if column not in df]
+    if missing:
+        raise ValueError(f"{asset} costs spread bid_ask needs ask prices; data missing columns: {', '.join(missing)}")
+
+
+def _has_invalid_ranges(df: pd.DataFrame, prefix: str = "") -> bool:
+    opened, high, low, close = (f"{prefix}{price}" for price in ("open", "high", "low", "close"))
+    invalid = (df[high] < df[[opened, low, close]].max(axis=1)) | (df[low] > df[[opened, high, close]].min(axis=1))
+    return bool(invalid.any())
+
+
 def normalize_data(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
     df.columns = [str(c).lower().replace(" ", "_") for c in df.columns]
@@ -53,15 +70,17 @@ def normalize_data(df: pd.DataFrame) -> pd.DataFrame:
     if missing:
         raise ValueError(f"Data missing columns: {', '.join(missing)}")
     idx = pd.to_datetime(df.index, utc=True).tz_convert(None)
-    df = df[OHLCV + (["contract"] if "contract" in df else [])]
+    df = df[OHLCV + [column for column in ("contract", *ASK_COLUMNS) if column in df]]
     df.index = idx
     df.index.name = "time"
     df = df.dropna(subset=["open", "high", "low", "close"]).sort_index()
-    invalid = (df["high"] < df[["open", "low", "close"]].max(axis=1)) | (
-        df["low"] > df[["open", "high", "close"]].min(axis=1)
-    )
-    if invalid.any():
+    if _has_invalid_ranges(df):
         raise ValueError("Data contains invalid OHLC ranges")
+    ask_columns = [column for column in ASK_COLUMNS if column in df]
+    if df[ask_columns].isna().any(axis=None):
+        raise ValueError("Data has rows without ask prices")
+    if ask_columns == ASK_COLUMNS and _has_invalid_ranges(df, "ask_"):
+        raise ValueError("Data contains invalid ask OHLC ranges")
     return df
 
 
@@ -93,7 +112,7 @@ def bar_closes(starts: pd.DatetimeIndex, timeframe: str, asset_cfg: AssetConfig)
 
 def resample_data(df: pd.DataFrame, rule: str | None, asset_cfg: AssetConfig | None = None) -> pd.DataFrame:
     if rule:
-        agg = RESAMPLE_AGG | ({"contract": "last"} if "contract" in df else {})
+        agg = RESAMPLE_AGG | {column: how for column, how in OPTIONAL_RESAMPLE_AGG.items() if column in df}
         if rule == "1D" and asset_cfg is not None:
             df = df.copy()
             offset = _session_offset(asset_cfg.session_start)
@@ -219,18 +238,19 @@ def read_local_csv(path: Path, session_timezone: str = "UTC", session_start: str
     if missing:
         raise ValueError(f"{path} missing columns: {', '.join(missing)}")
     symbol_column = original.get("symbol")
-    usecols = [time_column] + [original[column] for column in OHLCV]
+    price_columns = OHLCV + [column for column in ASK_COLUMNS if column in original]
+    usecols = [time_column] + [original[column] for column in price_columns]
     if symbol_column is not None:
         usecols.append(symbol_column)
     try:
         df = pd.read_csv(path, usecols=usecols, index_col=time_column)
     except pd.errors.ParserError as exc:
         raise ValueError(f"{path} is not a valid CSV: {exc}") from exc
-    renames = {original[column]: column for column in OHLCV}
+    renames = {original[column]: column for column in price_columns}
     if symbol_column is not None:
         renames[symbol_column] = "symbol"
     df = df.rename(columns=renames)
-    for column in OHLCV:
+    for column in price_columns:
         if not pd.api.types.is_numeric_dtype(df[column]):
             raise ValueError(f"{path} column {original[column]} is not numeric")
     if symbol_column is not None:

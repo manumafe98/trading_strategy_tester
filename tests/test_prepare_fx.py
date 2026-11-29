@@ -439,7 +439,7 @@ def test_unreadable_old_file_fails(raw, staging, old_file, prepare):
     assert_failed(prepare("--old", str(old_file)), staging, "old.csv cannot be read")
 
 
-def test_staged_file_loads_as_the_pair_on_bid_prices(raw, staging, prepare):
+def test_staged_file_loads_as_the_pair_with_bid_and_ask_prices(raw, staging, prepare):
     write_sides(raw, TEN)
     assert prepare()[0] == 0
 
@@ -447,7 +447,8 @@ def test_staged_file_loads_as_the_pair_on_bid_prices(raw, staging, prepare):
 
     assert len(data) == 10
     assert data.iloc[0].to_dict() == {
-        "open": 1.11794, "high": 1.11864, "low": 1.11792, "close": 1.11863, "volume": 2.5
+        "open": 1.11794, "high": 1.11864, "low": 1.11792, "close": 1.11863, "volume": 2.5,
+        "ask_open": 1.11799, "ask_high": 1.11869, "ask_low": 1.11797, "ask_close": 1.11868,
     }
 
 

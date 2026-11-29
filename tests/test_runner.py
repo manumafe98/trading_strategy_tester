@@ -12,6 +12,7 @@ import tester_framework.reports as reports
 import tester_framework.runner as runner
 from tester_framework.analytics import decode_analytics
 from tester_framework.cli import RunConfig
+from tester_framework.costs import DataSpread
 from tester_framework.models import StopDistanceLimits
 from tester_framework.runner import cache_data
 from tester_framework.sessions import parse_sessions
@@ -629,3 +630,37 @@ def test_strategy_hooks_receive_the_asset_pip_size(monkeypatch, tmp_path, base_d
     runner.run_variants(_task(base_data, tmp_path, replace(test_asset_cfg, pip_size=0.5)))
 
     assert received == [0.5, 0.5]
+
+
+def test_ask_prices_reach_the_engine_through_the_cache_and_stay_hidden_from_the_strategy(monkeypatch, tmp_path, test_asset_cfg):
+    cfg = replace(test_asset_cfg, costs=replace(test_asset_cfg.costs, spread=DataSpread.BID_ASK))
+    index = pd.date_range("2025-01-02 08:00", periods=2, freq="1h", unit="ns")
+    data = pd.DataFrame(
+        {
+            "ask_open": [100.2, 100.2], "ask_high": [100.2, 101.0], "open": [100.0, 100.0], "high": [100.0, 100.4],
+            "low": [100.0, 99.0], "close": [100.0, 99.5], "volume": [0, 0], "ask_low": [100.2, 99.2], "ask_close": [100.2, 99.7],
+            "contract": ["A", "A"],
+        },
+        index=index,
+    )
+    seen = {}
+
+    def record(name):
+        return lambda frame, *_args, **_kwargs: seen.setdefault(name, frame.copy())
+
+    def generate_signals(frame, **_kwargs):
+        record("signals")(frame)
+        return pd.DataFrame([{"time": index[0], "side": "short", "stop": 100.8}])
+
+    monkeypatch.setattr(runner, "load_strategy", lambda _name: SimpleNamespace(generate_signals=generate_signals))
+    monkeypatch.setattr(runner, "write_trade_html", lambda frame, *_args: record("chart")(frame) is None or "chart.html")
+    monkeypatch.setattr(runner, "strategy_metrics", lambda _strategy, frame, *_args: record("metrics")(frame) is None or {})
+
+    (row,) = runner.run_variants(_task(data, tmp_path, cfg, with_costs=True, trade_html=None))
+
+    assert row["L"] == (1, 1)
+    assert row["Return"] == (-0.38, -1.0)
+    expected = data.assign(contract=0)[["open", "high", "low", "close", "volume", "contract"]].astype(float)
+    for frame in seen.values():
+        pd.testing.assert_frame_equal(frame, expected, check_names=False, check_freq=False)
+    assert set(seen) == {"signals", "chart", "metrics"}

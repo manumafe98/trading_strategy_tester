@@ -18,7 +18,7 @@ from tester_framework.backtest import (
     risk_for,
     run_backtest,
 )
-from tester_framework.costs import DataSpread, Swap
+from tester_framework.costs import Swap
 from tester_framework.models import ExitReason, Side, StopDistanceLimits
 from tester_framework.sessions import parse_sessions
 from tester_framework.split import walk_forward_efficiency
@@ -561,7 +561,6 @@ def test_empty_signals(base_data, test_asset_cfg):
 @pytest.mark.parametrize(
     ("cost", "form"),
     [
-        ("spread", DataSpread.BID_ASK),
         ("financing", Swap("EUR", "USD", 1.0)),
     ],
 )
