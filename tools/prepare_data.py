@@ -661,10 +661,12 @@ def report_stretches_without_histdata(times: np.ndarray, sources: np.ndarray, re
 
 def report_ask_sources(times: np.ndarray, sources: np.ndarray, report: Report) -> None:
     report.add("Minutes per ask source:")
-    months = times.astype("datetime64[ms]").astype("datetime64[M]")
-    for periods in (np.full(len(times), "all"), months.astype("datetime64[Y]").astype(str), months.astype(str)):
-        counts = pd.crosstab(periods, sources).reindex(columns=ASK_SOURCES, fill_value=0)
-        for period, row in counts.iterrows():
+    months, month_codes = np.unique(times.astype("datetime64[ms]").astype("datetime64[M]"), return_inverse=True)
+    counts = pd.DataFrame({
+        source: np.bincount(month_codes[sources == source], minlength=len(months)) for source in ASK_SOURCES
+    })
+    for periods in (np.full(len(months), "all"), months.astype("datetime64[Y]").astype(str), months.astype(str)):
+        for period, row in counts.groupby(periods).sum().iterrows():
             report.add(f"  {period}: {', '.join(f'{count} {source}' for source, count in row.items())}")
 
 
