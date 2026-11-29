@@ -36,6 +36,8 @@ Tick/point values, trading-session boundaries, annualization factors, and cost a
 
 Every run reads one CSV per asset from `data/<any folder>/<ASSET>/*.csv` in the checkout, or under the folder the `TESTER_DATA_DIR` environment variable names, such as the main checkout's `data/` from a linked worktree.
 
+`BTCUSDT` is the Binance USDS-M perpetual and needs its own price file, and a run that includes it stops without one; the old `BTCUSD` spot file is not read. Results treat 1 USDT as 1 USD. Its tick size is 0.10 for the whole period, although Binance prices were quoted to 0.01 until 15 February 2022.
+
 ## Data Preparation
 
 `tools/prepare_data.py` turns raw downloads into the files a run reads, one step per dataset. Downloading is separate, so preparing works offline. Every step:
@@ -48,7 +50,10 @@ Moving a staged file into the data folder is done by hand.
 
 ```text
 crypto/BTCUSDT/<one price CSV>
+crypto/BTCUSDT/funding/<one funding CSV>
 crypto/Binance/            raw zips and checksums
+forex/rates/<one policy-rate CSV>
+forex/rates/raw/           raw BIS and ECB downloads
 forex/<PAIR>/<one bid and ask CSV>
 forex/Dukascopy/           raw bid and ask downloads
 ```
@@ -69,6 +74,42 @@ done
 
 The step reads every `BTCUSDT-1m-YYYY-MM.zip` in `--raw`, with or without a header row. Each zip must match its `.CHECKSUM` file, and every `open_time` must be a whole minute inside its file's month when read as milliseconds. Duplicate, unsorted or invalid rows fail. Minutes missing between the start of the first month and the end of the last fail unless `--accept_dates 2020-02-10,2020-02-11` lists every UTC date they fall on; the report lists each gap. Zero-volume rows are kept and counted.
 
+Funding rates come from the monthly funding zips of the same site, downloaded into the same folder:
+
+```bash
+BASE=https://data.binance.vision/data/futures/um/monthly/fundingRate/BTCUSDT
+for month in {2020..2025}-{01..12} 2026-{01..10}; do
+  for file in "BTCUSDT-fundingRate-$month.zip" "BTCUSDT-fundingRate-$month.zip.CHECKSUM"; do
+    [ -e "$RAW/$file" ] || curl -fsS -o "$RAW/$file" "$BASE/$file"
+  done
+done
+"$PY" tools/prepare_data.py btcusdt_funding --raw "$RAW" --staging /path/to/staging
+```
+
+All 82 funding files from 2020-01 to 2026-10 have the header `calc_time,funding_interval_hours,last_funding_rate`. `calc_time` is in milliseconds, and 3363 of the 7488 records are less than 100 ms past a whole minute. The step writes `timestamp,rate` with one row per record: a time past a whole minute is rounded down to it, and a whole-minute time is kept even when it is off the 8-hour schedule. `rate` is the recorded fraction, so 0.0001 is 0.01%. `funding_interval_hours` is checked to be a number but not used; intervals come from the records. Checksum, month, duplicate and order rules match the price step, applied to the rounded times, and a rate that is not a finite number fails. The report lists every step longer than 8 hours between records, which does not fail the run. The price loader ignores the `funding` folder.
+
+Policy rates, for estimating swap, are written as `date,USD,EUR,GBP` in percent per year with one row per calendar day:
+
+```bash
+RAW=/path/to/data/forex/rates/raw
+mkdir -p "$RAW"
+curl -fsS -o "$RAW/bis_policy_rates.csv" "https://stats.bis.org/api/v1/data/WS_CBPOL/D.US+GB?startPeriod=2019-05-01&endPeriod=2026-06-30&format=csv"
+curl -fsS -o "$RAW/ecb_deposit_rate.csv" "https://data-api.ecb.europa.eu/service/data/FM/D.U2.EUR.4F.KR.DFR.LEV?startPeriod=2019-05-01&endPeriod=2026-06-30&format=csvdata"
+"$PY" tools/prepare_data.py policy_rates --raw "$RAW" --staging /path/to/staging --start 2019-05-01 --end 2026-06-30
+```
+
+If Git Bash's `curl` rejects the ECB certificate, use `/c/Windows/System32/curl.exe`, which verifies it against the Windows certificate store.
+
+The step fills weekends and holidays forward and never backward. A currency fails without a rate on or before `--start`, with more than ten days between two rates in the range, or when its last rate is more than ten days before `--end`. Duplicate dates and values that are not numbers fail.
+
+| Currency | Rate | Source | Terms |
+|---|---|---|---|
+| USD | Middle of the Federal Reserve target range | BIS, [Central bank policy rates](https://data.bis.org/topics/CBPOL) (`WS_CBPOL`, `D.US`), from the Federal Reserve | [BIS terms](https://data.bis.org/help/legal): cite the BIS as the source |
+| GBP | Bank of England official bank rate | BIS, same dataset (`D.GB`), from the Bank of England | as above |
+| EUR | ECB deposit facility rate | ECB Data Portal, [`FM.D.U2.EUR.4F.KR.DFR.LEV`](https://data.ecb.europa.eu/data/datasets/FM/FM.D.U2.EUR.4F.KR.DFR.LEV) | [ECB terms](https://www.ecb.europa.eu/services/using-our-site/disclaimer/html/index.en.html): cite the ECB as the source and state modifications |
+
+The EUR rate is not the BIS euro series, which is the main refinancing rate before September 2024. The only changes made to the sources are the choice of series and the forward fill.
+
 FX prices come from [dukascopy-node](https://www.dukascopy-node.app/config/cli), a third-party tool. Download both sides of both pairs together with identical options: 1-minute, volumes on, filler off (no `--flats`), ISO UTC times. `-to` is exclusive. Do not add `--no-fail-after-retries`, which skips periods that fail. Try one day into another folder first, such as `FROM=2026-06-16 TO=2026-06-17`:
 
 ```bash
@@ -77,7 +118,8 @@ FROM=2019-05-05T22:00Z
 TO=2026-06-18T00:00Z
 for pair in eurusd gbpusd; do
   for side in bid ask; do
-    npx dukascopy-node -i "$pair" -from "$FROM" -to "$TO" -t m1 -p "$side" -f csv -v -df iso -r 5       -dir "$RAW" -fn "$pair-m1-$side-2019-05-05-2026-06-17"
+    npx dukascopy-node -i "$pair" -from "$FROM" -to "$TO" -t m1 -p "$side" -f csv -v -df iso -r 5 \
+      -dir "$RAW" -fn "$pair-m1-$side-2019-05-05-2026-06-17"
   done
 done
 for pair in EURUSD GBPUSD; do
@@ -136,7 +178,7 @@ Risk can be global or per asset:
 
 Sizing is fixed-fractional: the risk percentage is applied to current net equity, so wins and losses compound. It measures entry-to-stop price risk; costs are reported separately and can make the net loss exceed the configured percentage. Only one position can be open per asset/timeframe, so overlapping signals are discarded.
 
-Every asset in `config/assets.json` must define `min_risk_ticks` (4 for MNQ, MES and MGC; 1 for EURUSD, GBPUSD and BTCUSD); a missing value fails at config load. For every strategy, a signal whose entry-to-stop distance, after the stop is rounded to the tick, is below `min_risk_ticks` × tick size is discarded and counted in `Discarded`. A distance exactly at the minimum is traded. This stops one-tick stops from producing huge positions and absurd R.
+Every asset in `config/assets.json` must define `min_risk_ticks` (4 for MNQ, MES and MGC; 1 for EURUSD, GBPUSD and BTCUSDT); a missing value fails at config load. For every strategy, a signal whose entry-to-stop distance, after the stop is rounded to the tick, is below `min_risk_ticks` × tick size is discarded and counted in `Discarded`. A distance exactly at the minimum is traded. This stops one-tick stops from producing huge positions and absurd R.
 
 `--stop_distance` sets stop distance limits for any strategy: the smallest and largest R a variant accepts. It takes a comma list of ranges with the unit written on each one, and each range runs as its own variant next to RR and exit mode:
 
