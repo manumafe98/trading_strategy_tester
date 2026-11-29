@@ -8,6 +8,7 @@ import pandas as pd
 
 from .analytics import analyze_trades, encode_analytics, strategy_metrics
 from .backtest import add_trade_counts, run_backtest
+from .data import ASK_COLUMNS
 from .models import StopDistanceLimits
 from .reports import write_trade_html
 from .sessions import filter_signals, session_label
@@ -20,9 +21,16 @@ from .utils import variant_parts
 CHARTS_PER_PLOTLY_GC = 100
 
 
+def strategy_columns(columns) -> list[str]:
+    return [column for column in columns if column not in ASK_COLUMNS]
+
+
 def cache_data(data: pd.DataFrame, cache_dir: str, cache_id: int) -> tuple[str, str, tuple[str, ...]]:
     if "contract" in data:
         data = data.assign(contract=pd.factorize(data["contract"])[0])
+    columns = strategy_columns(data.columns) + [column for column in data.columns if column in ASK_COLUMNS]
+    if columns != list(data.columns):
+        data = data[columns]
     values_path = Path(cache_dir) / f"{cache_id}_values.npy"
     index_path = Path(cache_dir) / f"{cache_id}_index.npy"
     values = np.lib.format.open_memmap(values_path, mode="w+", dtype="float64", shape=data.shape)
@@ -54,6 +62,7 @@ def strategy_hook_params(task: VariantBatchTask) -> dict[str, object]:
 def _run_variant(
     task: VariantBatchTask,
     data: pd.DataFrame,
+    strategy_data: pd.DataFrame,
     strategy,
     signals: pd.DataFrame,
     risk_reward_ratio: float,
@@ -95,7 +104,7 @@ def _run_variant(
         "with_costs": task["with_costs"],
         "time_period": task["time_period"],
     }
-    custom_metrics = strategy_metrics(strategy, data, signals, trades, task["asset"], task["timeframe"], params)
+    custom_metrics = strategy_metrics(strategy, strategy_data, signals, trades, task["asset"], task["timeframe"], params)
     charted = 0
     try:
         for chart_number, trade in enumerate(trades, 1):
@@ -107,7 +116,7 @@ def _run_variant(
                 trade["session"] = session
             if task["trade_html"] is None or chart_number <= task["trade_html"]:
                 charted += 1
-                trade["chart_path"] = write_trade_html(data, trade, strategy, task["strategy_params"])
+                trade["chart_path"] = write_trade_html(strategy_data, trade, strategy, task["strategy_params"])
                 if charted % CHARTS_PER_PLOTLY_GC == 0:
                     gc.collect()
             else:
@@ -142,7 +151,7 @@ def _run_variant(
 
 
 def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
-    values = index_values = data = signals = None
+    values = index_values = data = strategy_data = signals = None
     label = batch_label(task)
     hook_params = strategy_hook_params(task)
     try:
@@ -152,9 +161,10 @@ def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
             index_values = np.load(index_path, mmap_mode="r", allow_pickle=False)
             index = pd.DatetimeIndex(index_values, copy=False, name="time")
             data = pd.DataFrame(values, index=index, columns=columns, copy=False)
+            strategy_data = data.iloc[:, : len(strategy_columns(columns))]
             strategy = load_strategy(task["strategy"])
             signals = strategy.generate_signals(
-                data,
+                strategy_data,
                 asset=task["asset"],
                 timeframe=task["timeframe"],
                 params=hook_params,
@@ -170,7 +180,9 @@ def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
             variant = f"{label} {risk_reward_ratio:g}R {exit_mode}" + ("" if stop_distance_limits is None else f" {stop_distance_limits}")
             try:
                 rows.append(
-                    _run_variant(task, data, strategy, signals, risk_reward_ratio, exit_mode, stop_distance_limits, hook_params)
+                    _run_variant(
+                        task, data, strategy_data, strategy, signals, risk_reward_ratio, exit_mode, stop_distance_limits, hook_params
+                    )
                 )
             except MemoryError as exc:
                 raise RuntimeError(f"{variant}: insufficient memory; retry with fewer --workers") from exc
@@ -179,7 +191,7 @@ def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
                 raise RuntimeError(f"{variant}: {detail}") from exc
         return rows
     finally:
-        values = index_values = data = signals = None
+        values = index_values = data = strategy_data = signals = None
 
 
 __all__ = ["batch_label", "cache_data", "run_variants"]
