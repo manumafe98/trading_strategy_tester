@@ -24,7 +24,9 @@ from .sessions import SessionSpec, parse_sessions
 from .split import (
     SELECT_BY, Split, oos_cutoff, rank_variants, selection_tags, split_tags, validate_selection_args, validate_split_args,
 )
-from .settings import DEFAULT_MAX_VARIANTS, DEFAULT_SELECT_BY, DEFAULT_SELECT_TOP, DEFAULT_TIMEFRAMES, TIMEFRAMES, load_assets
+from .settings import (
+    DEFAULT_MAX_VARIANTS, DEFAULT_SELECT_BY, DEFAULT_SELECT_TOP, DEFAULT_TIMEFRAMES, ESTIMATED_ASK_COLUMN, TIMEFRAMES, load_assets,
+)
 from .strategy_loader import load_strategy
 from .strategy_params import combination_count, expand_strategy_params, params_label, strategy_param_values
 from .types import VariantBatchTask
@@ -448,6 +450,7 @@ def run(config: RunConfig) -> None:
             include_params=include_params,
             include_stop_distance=include_stop_distance,
             with_costs=config.with_costs,
+            include_estimated_ask=ESTIMATED_ASK_COLUMN in table,
         )
         if not table.empty:
             strategy_order = {name: i for i, name in enumerate(strategies)}

@@ -462,10 +462,12 @@ def test_split_row_counts_in_sample_trades_by_entry_and_pairs_oos_metrics(monkey
     assert decode_analytics(row["_analytics"])["outcomes"][0]["Trades"] == 3
 
 
-def _trade_gaining_half_r(monkeypatch, cache_dir, asset_cfg, *, signals=1, **overrides):
+def _trade_gaining_half_r(monkeypatch, cache_dir, asset_cfg, *, signals=1, estimated=None, **overrides):
     data = _target_bars([100.0, 100.0, 100.5]).astype(float)
     data.iloc[-1, data.columns.get_loc("close")] = 100.5
     ask = {f"ask_{price}": data[price] + 0.2 for price in ("open", "high", "low", "close")}
+    if estimated is not None:
+        ask["ask_estimated"] = [float(value) for value in estimated]
     entries = pd.DataFrame([{"time": data.index[0], "side": "long", "stop": 99.0}]).head(signals)
     monkeypatch.setattr(runner, "load_strategy", _strategy(entries))
     return runner.run_variants(_task(data.assign(**ask), cache_dir, asset_cfg, **{"with_costs": True, **overrides}))[0]
@@ -506,6 +508,30 @@ def test_break_even_cost_multiplier_is_not_available_without_trades(monkeypatch,
 
 def test_rows_without_costs_have_no_break_even_cost_multiplier(monkeypatch, tmp_path, cost_asset_cfg):
     assert "Break-even Cost Multiplier" not in _trade_gaining_half_r(monkeypatch, tmp_path, cost_asset_cfg, with_costs=False)
+
+
+@pytest.mark.parametrize(("estimated", "count"), [((0, 0, 0), 0), ((0, 1, 0), 1), ((1, 0, 0), 0), ((0, 0, 1), 1)])
+def test_trades_entering_or_exiting_on_an_estimated_ask_are_counted(monkeypatch, tmp_path, test_asset_cfg, estimated, count):
+    costs = replace(fixed_costs(slippage=0.1), spread=DataSpread.BID_ASK)
+
+    row = _trade_gaining_half_r(monkeypatch, tmp_path, replace(test_asset_cfg, costs=costs), estimated=estimated)
+
+    assert row["Estimated Ask Trades"] == count
+
+
+def test_estimated_ask_trades_need_an_ask_source_costs_and_a_bid_ask_spread(monkeypatch, tmp_path, test_asset_cfg, cost_asset_cfg):
+    bid_ask = replace(test_asset_cfg, costs=replace(fixed_costs(slippage=0.1), spread=DataSpread.BID_ASK))
+    estimated = (1, 1, 1)
+    rows = [
+        _trade_gaining_half_r(monkeypatch, tmp_path, bid_ask),
+        _trade_gaining_half_r(monkeypatch, tmp_path, bid_ask, estimated=estimated, with_costs=False),
+        _trade_gaining_half_r(monkeypatch, tmp_path, cost_asset_cfg, estimated=estimated),
+    ]
+    assert not any("Estimated Ask Trades" in row for row in rows)
+
+
+def test_strategies_never_see_whether_an_ask_is_estimated():
+    assert runner.strategy_columns(["open", "ask_open", "ask_estimated"]) == ["open"]
 
 
 def test_split_row_takes_the_break_even_cost_multiplier_from_in_sample_trades(monkeypatch, tmp_path, cost_asset_cfg):

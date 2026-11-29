@@ -755,7 +755,7 @@ def test_friday_holiday_running_into_the_weekend_fails_until_accepted(raw, stagi
     assert prepare("--accept_dates", "2020-12-31,2021-01-01")[0] == 0
 
 
-def test_staged_file_loads_as_the_pair_without_its_ask_source(raw, staging, prepare, test_asset_cfg):
+def test_staged_file_loads_as_the_pair(raw, staging, prepare, test_asset_cfg):
     write_ticks(raw, [tick(TEN[0], "1.11794", "1.11799"), tick(TEN[0], "1.11864", "1.11869")])
     write_old(raw, [f"{iso(TEN[0])},1.11794,1.11864,1.11794,1.11864,1"])
     assert prepare()[0] == 0
@@ -765,7 +765,7 @@ def test_staged_file_loads_as_the_pair_without_its_ask_source(raw, staging, prep
     assert len(data) == 1
     assert data.iloc[0].to_dict() == {
         "open": 1.11794, "high": 1.11864, "low": 1.11794, "close": 1.11864, "volume": 1,
-        "ask_open": 1.11799, "ask_high": 1.11869, "ask_low": 1.11799, "ask_close": 1.11869,
+        "ask_open": 1.11799, "ask_high": 1.11869, "ask_low": 1.11799, "ask_close": 1.11869, "ask_estimated": 0,
     }
 
 

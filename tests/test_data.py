@@ -279,6 +279,23 @@ def test_broken_ask_rows_fail_to_load(tmp_path, row, message, test_asset_cfg):
         load_data("TEST", test_asset_cfg, "1m", "max", data_dir=tmp_path)
 
 
+@pytest.mark.parametrize(("timeframe", "estimated"), [("1m", [0, 1, 0, 1]), ("2m", [1, 1])])
+def test_asks_from_any_other_source_than_histdata_are_estimated(tmp_path, test_asset_cfg, timeframe, estimated):
+    directory = tmp_path / "forex" / "TEST"
+    directory.mkdir(parents=True)
+    rows = [
+        f"2025-01-01T00:0{minute}:00.000Z,1,1,1,1,1,1,1,1,1,{source}"
+        for minute, source in enumerate(("histdata", "typical", "histdata", ""))
+    ]
+    header = "timestamp,open,high,low,close,volume,ask_open,ask_high,ask_low,ask_close,ask_source"
+    (directory / "test.csv").write_text("\n".join([header, *rows]))
+
+    data = load_data("TEST", test_asset_cfg, timeframe, "max", tmp_path)
+
+    assert list(data.columns[-5:]) == ["ask_open", "ask_high", "ask_low", "ask_close", "ask_estimated"]
+    assert data["ask_estimated"].tolist() == estimated
+
+
 def test_ask_equal_to_bid_loads(tmp_path, test_asset_cfg):
     _write_ask_csv(tmp_path, [*ASK_CSV_ROWS, "2025-01-01T00:03:00.000Z,10.8,11,11.5,10.8,11.2,1,11,11.5,11.2"])
 

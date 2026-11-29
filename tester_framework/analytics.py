@@ -5,6 +5,7 @@ import pickle
 from statistics import mean, median
 import zlib
 
+import numpy as np
 import pandas as pd
 
 from .models import ExitReason, Side
@@ -87,6 +88,12 @@ def break_even_cost_multiplier(trades: list[dict], scales_spread: bool) -> float
     return 1 + mean(trade["net_realized_r"] for trade in trades) / mean_scaled_r
 
 
+def estimated_ask_trades(trades: list[dict], ask_estimated: np.ndarray) -> int:
+    return sum(
+        any(ask_estimated[bar] for bar in (trade["entry_i"], *(fill["exit_i"] for fill in trade["exits"]))) for trade in trades
+    )
+
+
 def period_stats(trades: list[dict], period: str) -> list[dict]:
     labels = WEEKDAYS if period == "weekday" else MONTHS if period == "month" else ()
     if period not in {"weekday", "month", "year"}:
@@ -146,4 +153,7 @@ def strategy_metrics(strategy, data, signals, trades, asset: str, timeframe: str
     return metrics
 
 
-__all__ = ["analyze_trades", "break_even_cost_multiplier", "classify_outcome", "format_duration", "strategy_metrics", "trade_stats"]
+__all__ = [
+    "analyze_trades", "break_even_cost_multiplier", "classify_outcome", "estimated_ask_trades", "format_duration",
+    "strategy_metrics", "trade_stats",
+]

@@ -143,7 +143,7 @@ The step writes `timestamp,open,high,low,close,volume,ask_open,ask_high,ask_low,
 1. `histdata`: the HistData ask bar, when the HistData bid bar of the minute equals the bid CSV on all four prices.
 2. `typical`: the bid plus the typical HistData spread.
 
-`ask_source` records the choice and is ignored by the loader. Strategies see only the bid columns, and the engine reads ask only with costs on and spread `"bid_ask"`. A row with a blank ask price, an invalid ask range or an ask price below its bid price fails to load.
+`ask_source` records the choice; the engine uses it only to count Estimated Ask Trades (see Metrics). Strategies see only the bid columns, and the engine reads ask only with costs on and spread `"bid_ask"`. A row with a blank ask price, an invalid ask range or an ask price below its bid price fails to load.
 
 HistData:
 
@@ -296,6 +296,7 @@ The series is not back-adjusted, so prices match TradingView's default continuou
 - **MFE R** is the position-weighted peak trade value: banked partial fills plus the remaining position's favorable value.
 - **Giveback R** is favorable peak profit not retained at exit; straight losses that were never profitable have zero giveback.
 - **Break-even Cost Multiplier**, shown only with `--with_costs`, is how far the scaled costs could rise before average net R reaches zero: `1 + mean net R / mean scaled cost R`. A trade's cost R is the cost divided by its initial risk value (risk points x size x point value). Scaled cost is spread plus slippage, or slippage only with a `"bid_ask"` spread, because scaling a real spread could change which trades trigger; commission and financing stay fixed. At `1.50x`, scaled costs 50% higher would bring average net R to zero. Below `1x` the variant already loses on average, and a negative value means it would lose even with no scaled cost. It is `N/A` with no trades or no scaled cost. With a split it uses the in-sample trades, like the other trade statistics. Its limits: it describes the variant's own trades at an average net R of zero, not compounded return; each trade counts equally, whatever its size; it doesn't retest, so fills, exits and sizes stay those of 1x costs; and assets with a `"bid_ask"` spread are not comparable with the others, because less of their cost is scaled. It adds no variants and is never used for ranking or selection.
+- **Estimated Ask Trades**, shown only with `--with_costs` when an asset with a `"bid_ask"` spread has an `ask_source` column, counts the trades whose entry or any exit fell on a low timeframe bar holding at least one minute whose `ask_source` is not `histdata`. It shows how much a result leans on estimated spreads. With a split it uses the in-sample trades. Other assets in the same run show `N/A`.
 
 Undefined Sharpe and Return/DD values display as `N/A`. With `--with_costs`, outcome and financial columns show Gross / Net pairs.
 
