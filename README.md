@@ -36,7 +36,38 @@ Tick/point values, trading-session boundaries, annualization factors, and cost a
 
 Every run reads one CSV per asset from `data/<any folder>/<ASSET>/*.csv` in the checkout, or under the folder the `TESTER_DATA_DIR` environment variable names, such as the main checkout's `data/` from a linked worktree.
 
-`BTCUSDT` is the Binance USDS-M perpetual and needs its own price file; the old `BTCUSD` spot file is not read. Results treat 1 USDT as 1 USD. Its tick size is 0.10 for the whole period, although Binance prices were quoted to 0.01 until 15 February 2022.
+`BTCUSDT` is the Binance USDS-M perpetual and needs its own price file, and a run that includes it stops without one; the old `BTCUSD` spot file is not read. Results treat 1 USDT as 1 USD. Its tick size is 0.10 for the whole period, although Binance prices were quoted to 0.01 until 15 February 2022.
+
+## Data Preparation
+
+`tools/prepare_data.py` turns raw downloads into the files a run reads, one step per dataset. Downloading is separate, so preparing works offline. Every step:
+
+- prints a report, also when it fails;
+- writes one file under `--staging`, in the folders it belongs to below the data folder, and only when validation passes;
+- never overwrites or deletes a file, and exits with a non-zero status on failure or when the output already exists. A `.partial` file is left by an interrupted write; remove it before running the step again.
+
+Moving a staged file into the data folder is done by hand.
+
+```text
+crypto/BTCUSDT/<one price CSV>
+crypto/Binance/            raw zips and checksums
+```
+
+Binance BTCUSDT prices come from the monthly USDS-M perpetual 1-minute zips on `data.binance.vision`. Download each with its checksum:
+
+```bash
+RAW=/path/to/data/crypto/Binance
+BASE=https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1m
+mkdir -p "$RAW"
+for month in {2020..2025}-{01..12} 2026-{01..10}; do
+  for file in "BTCUSDT-1m-$month.zip" "BTCUSDT-1m-$month.zip.CHECKSUM"; do
+    [ -e "$RAW/$file" ] || curl -fsS -o "$RAW/$file" "$BASE/$file"
+  done
+done
+"$PY" tools/prepare_data.py btcusdt_prices --raw "$RAW" --staging /path/to/staging
+```
+
+The step reads every `BTCUSDT-1m-YYYY-MM.zip` in `--raw`, with or without a header row. Each zip must match its `.CHECKSUM` file, and every `open_time` must be a whole minute inside its file's month when read as milliseconds. Duplicate, unsorted or invalid rows fail. Minutes missing between the start of the first month and the end of the last fail unless `--accept_dates 2020-02-10,2020-02-11` lists every UTC date they fall on; the report lists each gap. Zero-volume rows are kept and counted.
 
 ## Command Examples
 
