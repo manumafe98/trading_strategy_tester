@@ -121,12 +121,12 @@ def tick_price(price: float, tick_size: float, direction: int) -> float:
 
 
 def adjusted_entry(price: float, side: Side, cfg: AssetConfig, with_costs: bool) -> float:
-    extra = cfg.costs.spread_and_slippage_per_fill() if with_costs else 0.0
+    extra = cfg.costs.spread_and_slippage_per_fill(price) if with_costs else 0.0
     return price + extra if side == Side.LONG else price - extra
 
 
 def adjusted_exit(price: float, side: Side, cfg: AssetConfig, with_costs: bool, reason: ExitReason) -> float:
-    extra = cfg.costs.spread_and_slippage_per_fill() if with_costs and reason != ExitReason.TARGET else 0.0
+    extra = cfg.costs.spread_and_slippage_per_fill(price) if with_costs and reason != ExitReason.TARGET else 0.0
     return price - extra if side == Side.LONG else price + extra
 
 
@@ -276,18 +276,19 @@ class _OpenTrade:
         favor, adverse = (highest, lowest) if self.direction > 0 else (lowest, highest)
         return self.stop_between(start, adverse) and self.target_between(start, favor)
 
-    def _market_costs(self, qty: float) -> CostsPaid:
-        return self.cfg.costs.market_costs(qty, self.cfg.point_value) if self.with_costs else CostsPaid()
+    def _market_costs(self, price: float, qty: float) -> CostsPaid:
+        return self.cfg.costs.market_costs(price, qty, self.cfg.point_value) if self.with_costs else CostsPaid()
 
-    def _target_costs(self, qty: float) -> CostsPaid:
-        return self.cfg.costs.target_costs(qty) if self.with_costs else CostsPaid()
+    def _target_costs(self, price: float, qty: float) -> CostsPaid:
+        return self.cfg.costs.target_costs(price, qty, self.cfg.point_value) if self.with_costs else CostsPaid()
 
     def _fill(self, qty: float, raw_exit_price: float, exit_i: int, exit_time, reason: ExitReason, target_r, gap_exit: bool) -> None:
         trade, cfg = self.trade, self.cfg
         raw_exit = float(raw_exit_price)
         net_exit = adjusted_exit(raw_exit, trade["side"], cfg, self.with_costs, reason)
-        entry_share = self._market_costs(qty)
-        costs = entry_share + (self._target_costs(qty) if reason == ExitReason.TARGET else self._market_costs(qty))
+        entry_share = self._market_costs(trade["raw_entry"], qty)
+        exit_costs = self._target_costs(raw_exit, qty) if reason == ExitReason.TARGET else self._market_costs(raw_exit, qty)
+        costs = entry_share + exit_costs
         gross_pnl = (raw_exit - trade["raw_entry"]) * self.direction * qty * cfg.point_value
         realized_r = (raw_exit - trade["raw_entry"]) * self.direction / trade["initial_risk"]
         self.exits.append(
@@ -337,8 +338,9 @@ class _OpenTrade:
         realized_gross = sum(fill["gross_pnl"] for fill in self.exits)
         realized_net = sum(fill["net_pnl"] for fill in self.exits)
         gross_mtm = (price - trade["raw_entry"]) * self.direction * self.remaining_qty * cfg.point_value
-        entry_and_exit_costs = 2 * self._market_costs(self.remaining_qty).total
-        net_mtm = gross_mtm - entry_and_exit_costs
+        entry_costs = self._market_costs(trade["raw_entry"], self.remaining_qty)
+        exit_costs = self._market_costs(price, self.remaining_qty)
+        net_mtm = gross_mtm - (entry_costs + exit_costs).total
         return gross_cash + realized_gross + gross_mtm, net_cash + realized_net + net_mtm
 
     def finalize(self) -> dict:

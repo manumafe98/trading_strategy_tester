@@ -5,8 +5,9 @@ import json
 import pytest
 
 from tester_framework import settings
+from tester_framework.costs import AssetCosts, Financing, Percent, Points, TakerMakerPercent
 from tester_framework.settings import TIMEFRAMES, load_assets
-from tests.asset_costs import fixed_costs
+from tests.asset_costs import fixed_costs, percent_costs
 
 
 def test_configured_assets_have_complete_annualization():
@@ -61,7 +62,7 @@ def test_configured_assets_state_their_costs():
         "MGC": fixed_costs(spread=0.1, slippage=0.1, commission=1.15),
         "EURUSD": fixed_costs(spread=0.0001, slippage=0.00005, commission=0.0),
         "GBPUSD": fixed_costs(spread=0.0001, slippage=0.00005, commission=0.0),
-        "BTCUSDT": fixed_costs(spread=5.0, slippage=1.0, commission=0.0),
+        "BTCUSDT": AssetCosts(Points(0.1), Percent(0.01), TakerMakerPercent(taker_percent=0.05, maker_percent=0.02), Financing.NONE),
     }
 
 
@@ -122,6 +123,17 @@ def test_load_assets_fails_when_a_cost_is_not_in_exactly_one_form(load_mnq_costs
         load_mnq_costs(MNQ_COSTS | {cost: form})
 
 
+def test_load_assets_accepts_percentage_costs(load_mnq_costs):
+    costs = {
+        "spread": {"percent": 0.4},
+        "slippage": {"percent": 0.1},
+        "commission": {"taker_percent": 1.0, "maker_percent": 0.5},
+        "financing": "none",
+    }
+
+    assert load_mnq_costs(costs) == percent_costs(spread=0.4, slippage=0.1, taker=1.0, maker=0.5)
+
+
 @pytest.mark.parametrize("value", [-0.1, float("nan"), float("inf"), True, "0.25", None])
 @pytest.mark.parametrize(
     ("cost", "form", "field"),
@@ -150,10 +162,7 @@ def test_load_assets_fails_on_invalid_swap_currencies(load_mnq_costs, base, quot
 @pytest.mark.parametrize(
     ("cost", "form"),
     [
-        ("spread", {"percent": 0.01}),
         ("spread", "bid_ask"),
-        ("slippage", {"percent": 0.01}),
-        ("commission", {"taker_percent": 0.05, "maker_percent": 0.02}),
         ("financing", SWAP),
         ("financing", "funding"),
     ],
