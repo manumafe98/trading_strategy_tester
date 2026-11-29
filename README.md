@@ -36,6 +36,10 @@ Tick/point values, trading-session boundaries, annualization factors, and cost a
 
 Each asset's `costs` object states its spread, slippage per side, commission per side and financing, each in exactly one form. A missing cost, a cost with two units, a negative or non-finite value, or a form the engine does not support yet fails at config load. The engine supports a spread and slippage in `points`, a commission in `cash_per_unit`, and financing `"none"`.
 
+With `--with_costs`, every fill pays commission. Entries, stops, session exits, roll exits and end exits also pay half the spread plus slippage; a target, filled as a limit order, pays neither, also when it is gapped. Each exit books the entry costs of the size it closes. Net equity values an open trade with slippage, spread and both commissions, as if it closed at the market. Each trade, and each of its exits, records `commission`, `spread`, `slippage` and `financing` in account currency; net PnL is gross PnL minus the four, which are 0 without `--with_costs`.
+
+Futures commission per side is $0.75 for MNQ and MES and $1.15 for MGC, rounded averages of published all-in fees from three firms; their spread and slippage per side are one tick each.
+
 Every run reads one CSV per asset from `data/<any folder>/<ASSET>/*.csv` in the checkout, or under the folder the `TESTER_DATA_DIR` environment variable names, such as the main checkout's `data/` from a linked worktree.
 
 `BTCUSDT` is the Binance USDS-M perpetual and needs its own price file, and a run that includes it stops without one; the old `BTCUSD` spot file is not read. Results treat 1 USDT as 1 USD. Its tick size is 0.10 for the whole period, although Binance prices were quoted to 0.01 until 15 February 2022.
@@ -178,7 +182,7 @@ Risk can be global or per asset:
 "$PY" -m tester_framework --strategies ema50 --asset MGC,MNQ --risk MGC=1,MNQ=0.5
 ```
 
-Sizing is fixed-fractional: the risk percentage is applied to current net equity, so wins and losses compound. It measures entry-to-stop price risk; costs are reported separately and can make the net loss exceed the configured percentage. Only one position can be open per asset/timeframe, so overlapping signals are discarded.
+Sizing is fixed-fractional: the risk percentage is applied to current net equity, so wins and losses compound. It measures entry-to-stop price risk; costs are recorded separately on each trade and can make the net loss exceed the configured percentage. Only one position can be open per asset/timeframe, so overlapping signals are discarded.
 
 Every asset in `config/assets.json` must define `min_risk_ticks` (4 for MNQ, MES and MGC; 1 for EURUSD, GBPUSD and BTCUSDT); a missing value fails at config load. For every strategy, a signal whose entry-to-stop distance, after the stop is rounded to the tick, is below `min_risk_ticks` × tick size is discarded and counted in `Discarded`. A distance exactly at the minimum is traded. This stops one-tick stops from producing huge positions and absurd R.
 

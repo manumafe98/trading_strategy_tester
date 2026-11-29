@@ -56,9 +56,9 @@ def raw_assets():
 
 def test_configured_assets_state_their_costs():
     assert {name: asset.costs for name, asset in load_assets().items()} == {
-        "MNQ": fixed_costs(spread=0.25, slippage=0.25, commission=1.25),
-        "MES": fixed_costs(spread=0.25, slippage=0.25, commission=1.25),
-        "MGC": fixed_costs(spread=0.1, slippage=0.1, commission=1.25),
+        "MNQ": fixed_costs(spread=0.25, slippage=0.25, commission=0.75),
+        "MES": fixed_costs(spread=0.25, slippage=0.25, commission=0.75),
+        "MGC": fixed_costs(spread=0.1, slippage=0.1, commission=1.15),
         "EURUSD": fixed_costs(spread=0.0001, slippage=0.00005, commission=0.0),
         "GBPUSD": fixed_costs(spread=0.0001, slippage=0.00005, commission=0.0),
         "BTCUSDT": fixed_costs(spread=5.0, slippage=1.0, commission=0.0),

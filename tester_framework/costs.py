@@ -70,6 +70,26 @@ class Swap:
         _require_non_negative(self, "annual_markup_percent")
 
 
+@dataclass(frozen=True)
+class CostsPaid:
+    commission: float = 0.0
+    spread: float = 0.0
+    slippage: float = 0.0
+    financing: float = 0.0
+
+    @property
+    def total(self) -> float:
+        return self.commission + self.spread + self.slippage + self.financing
+
+    def __add__(self, other: CostsPaid) -> CostsPaid:
+        return CostsPaid(
+            self.commission + other.commission,
+            self.spread + other.spread,
+            self.slippage + other.slippage,
+            self.financing + other.financing,
+        )
+
+
 FORMS = {
     "spread": (Points, Percent, DataSpread.BID_ASK),
     "slippage": (Points, Percent),
@@ -148,8 +168,15 @@ class AssetCosts:
     def spread_and_slippage_per_fill(self) -> float:
         return self.spread.points / 2 + self.slippage.points
 
-    def commission_per_side(self, qty: float) -> float:
-        return self.commission.cash_per_unit * qty
+    def market_costs(self, qty: float, point_value: float) -> CostsPaid:
+        return CostsPaid(
+            commission=self.commission.cash_per_unit * qty,
+            spread=self.spread.points / 2 * qty * point_value,
+            slippage=self.slippage.points * qty * point_value,
+        )
+
+    def target_costs(self, qty: float) -> CostsPaid:
+        return CostsPaid(commission=self.commission.cash_per_unit * qty)
 
 
-__all__ = ["AssetCosts", "CashPerUnit", "DataSpread", "Financing", "Percent", "Points", "Swap", "TakerMakerPercent"]
+__all__ = ["AssetCosts", "CashPerUnit", "CostsPaid", "DataSpread", "Financing", "Percent", "Points", "Swap", "TakerMakerPercent"]

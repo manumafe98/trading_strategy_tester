@@ -58,7 +58,7 @@
     "costs": {
       "spread": {"points": 0.25},
       "slippage": {"points": 0.25},
-      "commission": {"cash_per_unit": 1.25},
+      "commission": {"cash_per_unit": 0.75},
       "financing": "none"
     },
     "session_timezone": "America/New_York",
@@ -74,7 +74,7 @@
     "costs": {
       "spread": {"points": 0.1},
       "slippage": {"points": 0.1},
-      "commission": {"cash_per_unit": 1.25},
+      "commission": {"cash_per_unit": 1.15},
       "financing": "none"
     },
     "session_timezone": "America/New_York",
@@ -90,7 +90,7 @@
     "costs": {
       "spread": {"points": 0.25},
       "slippage": {"points": 0.25},
-      "commission": {"cash_per_unit": 1.25},
+      "commission": {"cash_per_unit": 0.75},
       "financing": "none"
     },
     "session_timezone": "America/New_York",

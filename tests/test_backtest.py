@@ -22,6 +22,7 @@ from tester_framework.costs import DataSpread, Financing, Percent, TakerMakerPer
 from tester_framework.models import ExitReason, Side, StopDistanceLimits
 from tester_framework.sessions import parse_sessions
 from tester_framework.split import walk_forward_efficiency
+from tests.asset_costs import fixed_costs
 
 
 def test_risk_reward_ratios_rejects_non_numeric():
@@ -241,6 +242,132 @@ def test_partial_stop_aggregation(test_asset_cfg):
     assert [fill["qty"] for fill in partial_stop["exits"]] == [33.0, 67.0]
 
 
+def _recorded_costs(record):
+    return {cost: record[cost] for cost in ("commission", "spread", "slippage", "financing")}
+
+
+def _long_to_target(cfg, **overrides):
+    data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 101.5, 99.5, 101.0])
+    _, (trade,) = _run(data, [{"time": data.index[0], "side": "long", "entry": 100.0, "stop": 99.0}], cfg, **overrides)
+    return trade
+
+
+def test_target_exit_pays_commission_but_no_spread_or_slippage(cost_asset_cfg):
+    trade = _long_to_target(cost_asset_cfg, with_costs=True)
+
+    assert trade["exit_reason"] == ExitReason.TARGET
+    assert (trade["net_entry"], trade["net_exit"]) == (pytest.approx(100.2), 101.0)
+    assert trade["net_pnl"] == pytest.approx(100.0 - 20.0 - 20.0)
+
+
+def test_gapped_target_pays_commission_but_no_spread_or_slippage(cost_asset_cfg):
+    data = _bars([100.0, 100.0, 100.0, 100.0], [102.0, 102.0, 102.0, 102.0])
+    signals = [{"time": data.index[0], "side": "long", "entry": 100.0, "stop": 99.0}]
+
+    _, (trade,) = _run(data, signals, cost_asset_cfg, with_costs=True, target_fill="touch")
+
+    assert (trade["exit"], trade["net_exit"], trade["exits"][0]["gap_exit"]) == (102.0, 102.0, True)
+    assert trade["net_pnl"] == pytest.approx(200.0 - 20.0 - 20.0)
+
+
+@pytest.mark.parametrize(
+    ("bar", "exit_price", "gap_exit"),
+    [([100.0, 100.2, 98.5, 99.0], 99.0, False), ([98.5, 98.6, 98.0, 98.5], 98.5, True)],
+)
+def test_stop_exit_pays_half_the_spread_and_slippage(cost_asset_cfg, bar, exit_price, gap_exit):
+    data = _bars([100.0, 100.0, 100.0, 100.0], bar, [98.5] * 4)
+
+    _, (trade,) = _run(data, [{"time": data.index[0], "side": "long", "entry": 100.0, "stop": 99.0}], cost_asset_cfg, with_costs=True)
+
+    assert (trade["exit_reason"], trade["exit"], trade["exits"][0]["gap_exit"]) == (ExitReason.STOP, exit_price, gap_exit)
+    assert trade["net_exit"] == pytest.approx(exit_price - 0.2)
+    assert _recorded_costs(trade) == pytest.approx({"commission": 20.0, "spread": 20.0, "slippage": 20.0, "financing": 0.0})
+
+
+@pytest.mark.parametrize("reason", [ExitReason.SESSION, ExitReason.ROLL, ExitReason.END])
+def test_forced_exit_pays_half_the_spread_and_slippage(cost_asset_cfg, reason):
+    data = _timed_bars({
+        "2025-01-02 13:00": FLAT, "2025-01-02 14:00": FLAT, "2025-01-02 15:00": (100.0, 100.5, 99.8, 100.4),
+        "2025-01-03 14:00": (100.4, 100.5, 100.0, 100.4),
+    })
+    if reason == ExitReason.END:
+        data = data.iloc[:3]
+    if reason == ExitReason.ROLL:
+        data["contract"] = ["FUTZ4"] * 3 + ["FUTH5"]
+    session_exit = NY_MORNING if reason == ExitReason.SESSION else None
+
+    _, (trade,) = _run(
+        data, [{"time": data.index[0], "side": "long", "stop": 99.0}], cost_asset_cfg, with_costs=True, session_exit=session_exit,
+    )
+
+    assert (trade["exit_reason"], trade["exit"], trade["net_exit"]) == (reason, 100.4, pytest.approx(100.2))
+    assert _recorded_costs(trade) == pytest.approx({"commission": 20.0, "spread": 20.0, "slippage": 20.0, "financing": 0.0})
+
+
+@pytest.mark.parametrize(
+    ("entry_prices", "bar"),
+    [
+        ({"entry": 100.0}, [100.0, 100.0, 100.0, 100.0]),
+        ({}, [100.0, 100.0, 100.0, 100.0]),
+        ({"stop_entry": 100.0}, [99.9, 100.0, 99.9, 100.0]),
+    ],
+)
+def test_every_kind_of_entry_pays_half_the_spread_and_slippage(cost_asset_cfg, entry_prices, bar):
+    data = _bars(bar, [100.0, 101.5, 99.5, 101.0])
+
+    _, (trade,) = _run(data, [{"time": data.index[0], "side": "long", "stop": 99.0, **entry_prices}], cost_asset_cfg, with_costs=True)
+
+    assert (trade["exit_reason"], trade["entry"], trade["net_entry"]) == (ExitReason.TARGET, 100.0, pytest.approx(100.2))
+    assert _recorded_costs(trade) == pytest.approx({"commission": 20.0, "spread": 10.0, "slippage": 10.0, "financing": 0.0})
+
+
+@pytest.mark.parametrize("point_value", [1.0, 10.0])
+def test_trade_records_each_cost_in_account_currency(cost_asset_cfg, point_value):
+    cfg = replace(cost_asset_cfg, point_value=point_value, costs=fixed_costs(spread=0.4, slippage=0.1, commission=0.1))
+
+    trade = _long_to_target(cfg, with_costs=True, capital=10000 * point_value)
+
+    assert trade["qty"] == 100.0
+    assert _recorded_costs(trade) == pytest.approx(
+        {"commission": 20.0, "spread": 20.0 * point_value, "slippage": 10.0 * point_value, "financing": 0.0}
+    )
+    assert trade["net_pnl"] == pytest.approx(70.0 * point_value - 20.0)
+
+
+def test_trade_without_costs_records_zero_for_each_cost(cost_asset_cfg):
+    trade = _long_to_target(cost_asset_cfg)
+
+    assert _recorded_costs(trade) == {"commission": 0.0, "spread": 0.0, "slippage": 0.0, "financing": 0.0}
+    assert trade["net_pnl"] == trade["gross_pnl"] == 100.0
+
+
+def test_each_exit_books_its_share_of_the_entry_costs_and_its_own_exit_costs(cost_asset_cfg):
+    data = _bars([100.0] * 4, [100.0, 101.1, 99.5, 100.5], [100.5, 100.5, 98.5, 99.0])
+    signals = [{"time": data.index[0], "side": "long", "entry": 100.0, "stop": 99.0}]
+
+    metrics, (trade,) = _run(data, signals, cost_asset_cfg, with_costs=True, exit_mode="partial", risk_reward_ratio=3)
+
+    target, stop = trade["exits"]
+    assert (target["exit_reason"], target["qty"], stop["exit_reason"], stop["qty"]) == (ExitReason.TARGET, 33.0, ExitReason.STOP, 67.0)
+    assert _recorded_costs(target) == pytest.approx({"commission": 6.6, "spread": 3.3, "slippage": 3.3, "financing": 0.0})
+    assert _recorded_costs(stop) == pytest.approx({"commission": 13.4, "spread": 13.4, "slippage": 13.4, "financing": 0.0})
+    assert _recorded_costs(trade) == pytest.approx({"commission": 20.0, "spread": 16.7, "slippage": 16.7, "financing": 0.0})
+    assert (target["net_pnl"], stop["net_pnl"], trade["net_pnl"]) == pytest.approx((19.8, -107.2, -87.4))
+    assert (metrics["Gross"]["Return"], metrics["Net"]["Return"]) == (-0.34, -0.87)
+
+
+def test_open_trade_is_valued_with_exit_spread_and_slippage_and_both_commissions(cost_asset_cfg):
+    data = _bars([100.0] * 4, [100.0, 101.1, 99.5, 100.6], [100.6] * 4, [100.6] * 4)
+    signals = [{"time": data.index[0], "side": "long", "entry": 100.0, "stop": 99.0}]
+
+    metrics, (trade,) = _run(
+        data, signals, cost_asset_cfg, with_costs=True, exit_mode="partial", risk_reward_ratio=3, oos_cutoff=2,
+    )
+
+    assert [fill["qty"] for fill in trade["exits"]] == [33.0, 67.0]
+    assert (metrics["Gross"]["Return"], metrics["Net"]["Return"]) == (0.73, 0.2)
+
+
 def test_costs_keep_raw_execution_and_size_from_net_equity(cost_asset_cfg):
     data = _bars(
         [100.0, 100.0, 100.0, 100.0], [100.0, 101.1, 99.5, 100.0], [100.0, 100.0, 100.0, 100.0],
@@ -256,19 +383,19 @@ def test_costs_keep_raw_execution_and_size_from_net_equity(cost_asset_cfg):
     assert [(t["raw_exit"], t["realized_r"], t["qty"]) for t in gross_trades] == [(101.0, 1.0, 100.0), (101.0, 1.0, 101.0)]
     assert [(t["raw_exit"], t["realized_r"], t["qty"]) for t in net_trades] == [(101.0, 1.0, 100.0), (101.0, 1.0, 100.0)]
     assert [t["gross_pnl"] for t in net_trades] == [100.0, 100.0]
-    assert [t["net_pnl"] for t in net_trades] == pytest.approx([40.0, 40.0])
+    assert [t["net_pnl"] for t in net_trades] == pytest.approx([60.0, 60.0])
     assert gross_metrics["Return"] == 2.01
-    assert (net_metrics["Gross"]["Return"], net_metrics["Net"]["Return"], net_metrics["Return"]) == (2.0, 0.8, 0.8)
+    assert (net_metrics["Gross"]["Return"], net_metrics["Net"]["Return"], net_metrics["Return"]) == (2.0, 1.2, 1.2)
 
 
 @pytest.mark.parametrize(
     ("side", "stop", "move_bar", "net_entry", "net_exit"),
     [
-        ("long", 99.0, [100.0, 101.5, 99.5, 101.0], 100.2, 100.8),
-        ("short", 101.0, [100.0, 100.5, 98.5, 99.0], 99.8, 99.2),
+        ("long", 99.0, [100.0, 101.5, 99.5, 101.0], 100.2, 101.0),
+        ("short", 101.0, [100.0, 100.5, 98.5, 99.0], 99.8, 99.0),
     ],
 )
-def test_cost_amounts_are_half_spread_plus_slippage_per_side_and_commission_both_sides(
+def test_target_trade_pays_entry_spread_and_slippage_and_commission_both_sides(
     cost_asset_cfg, side, stop, move_bar, net_entry, net_exit
 ):
     data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 99.5, 100.0], move_bar)
@@ -276,10 +403,10 @@ def test_cost_amounts_are_half_spread_plus_slippage_per_side_and_commission_both
     trade = trades[0]
     assert (trade["net_entry"], trade["net_exit"]) == pytest.approx((net_entry, net_exit))
     assert trade["gross_pnl"] == 100.0
-    assert trade["net_pnl"] == pytest.approx(40.0)
-    assert trade["net_realized_r"] == pytest.approx(0.4)
+    assert trade["net_pnl"] == pytest.approx(60.0)
+    assert trade["net_realized_r"] == pytest.approx(0.6)
     assert (metrics["Gross"]["Return"], metrics["Gross"]["Max DD"]) == (1.0, 0.0)
-    assert (metrics["Net"]["Return"], metrics["Net"]["Max DD"]) == (0.4, 0.6)
+    assert (metrics["Net"]["Return"], metrics["Net"]["Max DD"]) == (0.6, 0.6)
 
 
 def test_partial_cost_accounting(test_asset_cfg, cost_asset_cfg):
@@ -324,9 +451,9 @@ def test_partial_cost_accounting(test_asset_cfg, cost_asset_cfg):
         asset_cfg=cost_asset_cfg,
     )
     assert net_partial_trades[0]["realized_r"] == gross_partial_trades[0]["realized_r"]
-    assert [fill["net_pnl"] for fill in net_partial_trades[0]["exits"]] == pytest.approx([13.2, 46.2, 81.6])
+    assert [fill["net_pnl"] for fill in net_partial_trades[0]["exits"]] == pytest.approx([19.8, 52.8, 88.4])
     assert net_partial_trades[0]["gross_pnl"] == 201.0
-    assert net_partial_trades[0]["net_pnl"] == pytest.approx(141.0)
+    assert net_partial_trades[0]["net_pnl"] == pytest.approx(161.0)
 
 
 def test_empty_signals(base_data, test_asset_cfg):
@@ -630,8 +757,8 @@ def test_cost_outcomes_are_paired(cost_asset_cfg):
         strategy="test", asset="TEST", timeframe="1h", risk_reward_ratio=1, exit_mode="fixed", operation="all",
         risk_pct=1, capital=10000, with_costs=True, asset_cfg=cost_asset_cfg,
     )
-    assert trades[0]["net_pnl"] == pytest.approx(-500.0)
-    assert trades[0]["net_realized_r"] == pytest.approx(-5.0)
+    assert trades[0]["net_pnl"] == pytest.approx(-300.0)
+    assert trades[0]["net_realized_r"] == pytest.approx(-3.0)
     row = add_trade_counts(metrics, trades, "all", with_costs=True)
     assert row["W"] == (1, 0)
     assert row["L"] == (0, 1)
@@ -1140,8 +1267,8 @@ def _split_run(cfg, **overrides):
 def test_split_metrics_are_the_curve_metrics_of_each_slice_gross_and_net(cost_asset_cfg):
     metrics, trades = _split_run(cost_asset_cfg, with_costs=True, oos_cutoff=4)
 
-    gross = [10000, 10000, 10100, 10100, 10050, 10200, 10200, 10100, 10100]
-    net = [10000, 10000, 10040, 10040, 9930, 10080, 10080, 9920, 9920]
+    gross = [10000, 10000, 10100, 10100, 10050, 10200, 10200, 10099, 10099]
+    net = [10000, 10000, 10060, 10060, 9950, 10120, 10120, 9958.4, 9958.4]
     assert len(trades) == 3
     def curve_metrics(curve):
         return {**_curve_metrics(np.array(curve, dtype=float), np.array([], dtype=int), 252), "Sharpe Ratio": None}
@@ -1152,14 +1279,14 @@ def test_split_metrics_are_the_curve_metrics_of_each_slice_gross_and_net(cost_as
     assert {**metrics["Net"], "Sharpe Ratio": None} == curve_metrics(net[:5])
     assert {**metrics["OOS Gross"], "Sharpe Ratio": None} == curve_metrics(gross[4:])
     assert {**metrics["OOS Net"], "Sharpe Ratio": None} == curve_metrics(net[4:])
-    assert metrics["Return"] == metrics["Net"]["Return"] == -0.7
+    assert metrics["Return"] == metrics["Net"]["Return"] == -0.5
     assert metrics["OOS Return"] == metrics["OOS Net"]["Return"]
 
 
 def test_split_metrics_carry_walk_forward_efficiency_gross_and_net(cost_asset_cfg):
     metrics, _ = _split_run(cost_asset_cfg, with_costs=True, oos_cutoff=4)
 
-    gross = np.array([10000, 10000, 10100, 10100, 10050, 10200, 10200, 10100, 10100], dtype=float)
+    gross = np.array([10000, 10000, 10100, 10100, 10050, 10200, 10200, 10099, 10099], dtype=float)
     gross_wfe, net_wfe = metrics["WFE"]
     assert gross_wfe == walk_forward_efficiency(gross, 4, 1716) > 0
     assert math.isnan(net_wfe)
@@ -1446,8 +1573,8 @@ def test_daily_sharpe_uses_the_net_curve_for_the_net_column(cost_asset_cfg):
     metrics, trades = _daily_sharpe_run(cost_asset_cfg, with_costs=True)
 
     first, second = (trade["net_pnl"] for trade in trades)
-    assert (first, second) == pytest.approx((40.0, 70.0))
-    assert metrics["Net"]["Sharpe Ratio"] == 16.59
+    assert (first, second) == pytest.approx((60.0, 80.0))
+    assert metrics["Net"]["Sharpe Ratio"] == 17.81
     assert metrics["Gross"]["Sharpe Ratio"] != metrics["Net"]["Sharpe Ratio"]
 
 
