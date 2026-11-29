@@ -7,7 +7,7 @@ import pytest
 
 from tests.test_prepare_data import FEBRUARY_ROWS, assert_failed, february, file_hashes, write_checksum
 from tests.test_prepare_data import write_month as write_price_month
-from tester_framework.data import load_local_data
+from tester_framework.data import load_data
 from tools.prepare_data import main
 
 HEADER = "calc_time,funding_interval_hours,last_funding_rate"
@@ -219,10 +219,10 @@ def test_inputs_are_unchanged_after_passing_and_failing_runs(raw, prepare):
     assert file_hashes(raw) == before
 
 
-def test_prices_and_funding_prepared_from_one_raw_folder_load_as_one_price_csv(raw, staging, prepare):
+def test_prices_and_funding_prepared_from_one_raw_folder_load_as_one_price_csv(raw, staging, prepare, test_asset_cfg):
     write_price_month(raw, "2020-02", february())
     write_month(raw, "2020-02", two_days())
     assert main(["btcusdt_prices", "--raw", str(raw), "--staging", str(staging)]) == 0
     assert prepare()[0] == 0
 
-    assert len(load_local_data("BTCUSDT", "1m", "max", data_dir=staging)) == FEBRUARY_ROWS
+    assert len(load_data("BTCUSDT", test_asset_cfg, "1m", "max", data_dir=staging)) == FEBRUARY_ROWS

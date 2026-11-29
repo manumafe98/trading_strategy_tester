@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from tester_framework.data import load_local_data
+from tester_framework.data import load_data
 from tools.prepare_data import main
 
 HEADER = "timestamp,open,high,low,close,volume"
@@ -447,11 +447,11 @@ def test_unreadable_old_file_fails(raw, staging, old_file, prepare):
     assert_failed(prepare("--old", str(old_file)), staging, "old.csv cannot be read")
 
 
-def test_staged_file_loads_as_the_pair_with_bid_and_ask_prices(raw, staging, prepare):
+def test_staged_file_loads_as_the_pair_with_bid_and_ask_prices(raw, staging, prepare, test_asset_cfg):
     write_sides(raw, TEN)
     assert prepare()[0] == 0
 
-    data = load_local_data("EURUSD", "1m", "max", data_dir=staging)
+    data = load_data("EURUSD", test_asset_cfg, "1m", "max", data_dir=staging)
 
     assert len(data) == 10
     assert data.iloc[0].to_dict() == {
