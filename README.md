@@ -34,9 +34,11 @@ When `--operation all` is used, results include total, long, and short trade cou
 
 Tick/point values, trading-session boundaries, annualization factors, and cost assumptions live in `config/assets.json`. Every configured asset must provide every supported timeframe's `bars_per_year`; there are no cross-market fallbacks.
 
-Each asset's `costs` object states its spread, slippage per side, commission per side and financing, each in exactly one form. A missing cost, a cost with two units, a negative or non-finite value, or a form the engine does not support yet fails at config load. The engine supports a spread and slippage in `points`, a commission in `cash_per_unit`, and financing `"none"`.
+Each asset's `costs` object states its spread, slippage per side, commission per side and financing, each in exactly one form. A missing cost, a cost with two units, a negative or non-finite value, or a form the engine does not support yet fails at config load. The engine supports a spread in `points` or as `"bid_ask"`, slippage in `points`, a commission in `cash_per_unit`, and financing `"none"`. No configured asset uses `"bid_ask"` yet.
 
 With `--with_costs`, every fill pays commission. Entries, stops, session exits, roll exits and end exits also pay half the spread plus slippage; a target, filled as a limit order, pays neither, also when it is gapped. Each exit books the entry costs of the size it closes. Net equity values an open trade with slippage, spread and both commissions, as if it closed at the market. Each trade, and each of its exits, records `commission`, `spread`, `slippage` and `financing` in account currency; net PnL is gross PnL minus the four, which are 0 without `--with_costs`.
+
+An asset with spread `"bid_ask"` trades on the bid and ask prices in its CSV when costs are on (see Bid and ask under Execution Model). Its fills pay no half spread: the spread each trade records is the real one at its fills, and slippage is added on top for market and stop fills. Its data must have `ask_open`, `ask_high`, `ask_low` and `ask_close`, or the run stops. Trailing and partial exits and stop entries are not supported yet for such an asset and fail with costs on.
 
 Futures commission per side is $0.75 for MNQ and MES and $1.15 for MGC, rounded averages of published all-in fees from three firms; their spread and slippage per side are one tick each.
 
@@ -133,7 +135,7 @@ for pair in EURUSD GBPUSD; do
 done
 ```
 
-The step reads the only `<pair>-m1-bid-*.csv` and the only `<pair>-m1-ask-*.csv` in `--raw`, with the header `timestamp,open,high,low,close,volume` and times like `2019-05-05T22:00:00.000Z`, and writes `timestamp,open,high,low,close,volume,ask_open,ask_high,ask_low,ask_close`. Unprefixed prices and volume are bid. Runs ignore the ask columns for now.
+The step reads the only `<pair>-m1-bid-*.csv` and the only `<pair>-m1-ask-*.csv` in `--raw`, with the header `timestamp,open,high,low,close,volume` and times like `2019-05-05T22:00:00.000Z`, and writes `timestamp,open,high,low,close,volume,ask_open,ask_high,ask_low,ask_close`. Unprefixed prices and volume are bid. Both sides resample the same way; strategies see only the bid columns, and the engine reads ask only with costs on and spread `"bid_ask"`. A row with a blank ask price or an invalid ask range fails to load.
 
 - Only minutes with volume above zero on both sides are kept. Dropped minutes are counted per UTC day; a day fails when more than 5% of the minutes that traded on either side, and at least 30, are on one side only.
 - A gap of more than 60 missing minutes inside the FX week (Sunday 17:00 to Friday 17:00 New York, so a weekend only joins the minutes around it) fails unless it lies within the daily break (16:45-18:15 New York) or `--accept_dates` lists every UTC date its missing minutes fall on. All such gaps are reported. Minutes missing before the first or after the last kept row are not gaps; check the reported range.
@@ -239,6 +241,20 @@ Historical OHLC bars do not reveal their intrabar price order. The runner uses t
 - With `--intrabar stop_first`, a bar that can reach both the stop and the next target exits at the stop instead of following the path.
 
 A signal with a `stop_entry` price is a stop entry, like a resting stop order that lives for its own bar. Its `time` must be a bar's start. A long fills at `max(open, stop_entry)` once the bar's high reaches the level, a short at `min(open, stop_entry)` once the low does; spread and slippage apply as for any entry. A bar that never reaches the level discards the signal, and so does a stop on the wrong side of the level (a long needs `stop < stop_entry`, a short `stop > stop_entry`). The rest of the fill bar is then checked for the stop and targets. A bar that opens beyond the level fills at the open and follows its whole path. Otherwise the fill is the first point on the path that reaches the level, and the remainder is the rest of that leg from the fill price plus every later leg: on an open → high → low → close bar a long fills on the open → high leg and continues fill → high → low → close, a short fills on the high → low leg and continues fill → low → close. Prices before the fill never trigger an exit. `--intrabar stop_first` looks only at the remainder's extremes, and a trailing stop starts tracking from the fill price. The fill time used for duration, the session window and the roll checks is the bar's start, as for a next-open entry. The level must be knowable before the bar opens, i.e. computed only from earlier bars; the engine cannot check this. A signal that sets both `entry` and `stop_entry` is an error.
+
+### Bid and ask
+
+With `--with_costs` and spread `"bid_ask"`, a long enters on ask and exits on bid, and a short enters on bid and exits on ask. This holds for close and next-open entries, stops, fixed targets, gaps, and session, roll and end exits; target fill and intrabar rules apply to the exit side's prices (see `docs/adr/0007-fx-trades-trigger-on-bid-and-ask.md`).
+
+- Inside a bar both sides follow the bid bar's path order, each through its own open, high, low and close. When one side reaches a level partway along a leg, the other side is taken at the same fraction of its own leg.
+- R, targets, size and stop distance limits use the bid at the fill: the open, or the given price of a close entry, whose ask is that price plus its bar's closing spread.
+- A short whose stop is at or below ask at the fill is discarded and counted in `Discarded`.
+- Gross uses the bid at the same point as each fill, so it excludes spread. A target gap filled at its target price takes the spread at that bar's open.
+- Net equity values an open trade at the exit side's close.
+
+Without costs the engine uses bid only.
+
+### Rounding and continuous series
 
 Stops, targets, and trailing stops are rounded conservatively to the asset's tick size. Trailing mode activates after 1R of favorable movement and stays 0.5R behind the favorable extreme. Partial targets and trailing changes are applied in path order.
 
