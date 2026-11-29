@@ -14,7 +14,7 @@ import tester_framework.reports as reports
 import tester_framework.runner as runner
 from tester_framework.__main__ import EXIT_MODES, exit_mode_variants, status_lines, worker_count
 from tester_framework.cli import RunConfig
-from tester_framework.costs import DataSpread
+from tester_framework.costs import DataSpread, Financing
 
 
 def test_exit_mode_variants():
@@ -1013,6 +1013,46 @@ def test_run_without_split_keeps_return_sort_and_adds_no_rank_columns(monkeypatc
     assert "IS Rank" not in table and "IS Rank" not in columns and "WFE" not in columns
 
 
+@pytest.mark.parametrize(
+    ("split", "expected_order"),
+    [({}, ["1", "3", "2"]), ({"oos_start": "2025-01-02", "select_top": 1}, ["2", "3", "1"])],
+)
+def test_run_with_costs_prints_the_break_even_cost_multiplier_without_ranking_by_it(
+    monkeypatch, tmp_path, capsys, test_asset_cfg, split, expected_order
+):
+    written = []
+    monkeypatch.setattr(cli, "load_assets", lambda: {"TEST": test_asset_cfg})
+    monkeypatch.setattr(cli, "load_strategy", lambda _name: SimpleNamespace(generate_signals=lambda *_args, **_kwargs: None))
+    monkeypatch.setattr(cli, "load_data", lambda *_args: _two_day_data())
+    monkeypatch.setattr(cli, "reset_output_dirs", lambda: None)
+    monkeypatch.setattr(cli, "ProcessPoolExecutor", _InlineExecutor)
+    monkeypatch.setattr(cli, "wait", lambda futures, **_kwargs: (set(futures), set()))
+    monkeypatch.setattr(cli, "write_results_html", lambda *args: written.append(args) or tmp_path / "results.html")
+    _ranked_rows(monkeypatch, [(3.0, 1.0, 2.0), (1.0, 3.0, 1.0), (2.0, 2.0, 3.0)])
+    run_variants = cli.run_variants
+    multipliers = (0.5, -7.25, 9.0)
+    monkeypatch.setattr(
+        cli, "run_variants",
+        lambda task: [{**row, "Break-even Cost Multiplier": value} for row, value in zip(run_variants(task), multipliers)],
+    )
+
+    cli.run(_config(risk_reward_ratio="1,2,3", with_costs=True, max_variants=3, **split))
+
+    table, _config_arg, columns, _splits = written[0]
+    assert list(table["RR"]) == expected_order
+    assert "Break-even Cost Multiplier" in columns
+    out = capsys.readouterr().out
+    assert "Break-even Cost Multiplier" in out
+    assert "-7.25x" in out
+    if split:
+        assert list(table["Selected"]) == [True, False, False]
+
+    cli.run(_config(risk_reward_ratio="1,2,3", max_variants=3, **split))
+
+    assert "Break-even Cost Multiplier" not in written[1][2]
+    assert "Break-even" not in capsys.readouterr().out
+
+
 def test_stop_distance_flag_defaults_off_and_maps_to_config(monkeypatch):
     assert cli.parser().parse_args([]).stop_distance is None
     configs = []
@@ -1206,3 +1246,44 @@ def test_bid_ask_asset_without_ask_columns_fails_before_outputs_are_cleared(monk
 
     with pytest.raises(ValueError, match="TEST 1h costs spread bid_ask needs ask prices; data missing columns: ask_open"):
         cli.run(_config(with_costs=True))
+
+
+def _funding_cfg(asset_cfg):
+    return replace(asset_cfg, costs=replace(asset_cfg.costs, financing=Financing.FUNDING))
+
+
+def _write_funding(monkeypatch, tmp_path, *times):
+    folder = tmp_path / "crypto" / "TEST" / "funding"
+    folder.mkdir(parents=True)
+    rows = [f"2025-01-{time}:00Z,0.001" for time in times]
+    (folder / "TEST-FUNDING.csv").write_text("\n".join(["timestamp,rate", *rows]), encoding="utf-8")
+    monkeypatch.setenv("TESTER_DATA_DIR", str(tmp_path))
+
+
+def test_run_with_costs_charges_the_funding_file_rates_in_net_only(monkeypatch, tmp_path, test_asset_cfg):
+    _write_funding(monkeypatch, tmp_path, "01T00:00", "01T08:00", "01T16:00", "02T00:00", "02T08:00", "02T16:00")
+
+    _, _, (table, *_) = _stop_distance_run(monkeypatch, tmp_path, _funding_cfg(test_asset_cfg), with_costs=True)
+
+    assert table["Return"].tolist() == [(0.0, -1.0)]
+    assert table["Expectancy R"].tolist() == [(0.0, pytest.approx(-1.0))]
+
+
+def test_run_with_costs_stops_before_clearing_outputs_when_funding_rates_are_missing(monkeypatch, tmp_path, test_asset_cfg):
+    _write_funding(monkeypatch, tmp_path, "01T08:00", "01T16:00")
+    monkeypatch.setattr(cli, "load_assets", lambda: {"TEST": _funding_cfg(test_asset_cfg)})
+    monkeypatch.setattr(cli, "load_strategy", lambda _name: SimpleNamespace(generate_signals=None))
+    monkeypatch.setattr(cli, "load_data", lambda *_args: _two_day_data())
+    monkeypatch.setattr(cli, "reset_output_dirs", lambda: pytest.fail("outputs must not be cleared"))
+    monkeypatch.setattr(cli, "ProcessPoolExecutor", _InlineExecutor)
+
+    with pytest.raises(ValueError, match="TEST 1h: missing funding rates on 2025-01-02$"):
+        cli.run(_config(with_costs=True))
+
+
+def test_run_without_costs_needs_no_funding_file(monkeypatch, tmp_path, test_asset_cfg):
+    monkeypatch.setenv("TESTER_DATA_DIR", str(tmp_path))
+
+    _, _, (table, *_) = _stop_distance_run(monkeypatch, tmp_path, _funding_cfg(test_asset_cfg))
+
+    assert table["Return"].tolist() == [0.0]

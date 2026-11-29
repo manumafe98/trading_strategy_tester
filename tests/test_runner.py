@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -12,10 +13,11 @@ import tester_framework.reports as reports
 import tester_framework.runner as runner
 from tester_framework.analytics import decode_analytics
 from tester_framework.cli import RunConfig
-from tester_framework.costs import DataSpread
+from tester_framework.costs import DataSpread, Points
 from tester_framework.models import StopDistanceLimits
 from tester_framework.runner import cache_data
 from tester_framework.sessions import parse_sessions
+from tests.asset_costs import fixed_costs
 
 
 def _task(data, cache_dir, asset_cfg, **overrides):
@@ -25,6 +27,7 @@ def _task(data, cache_dir, asset_cfg, **overrides):
         "variants": ((1, "fixed", None),),
         "asset": "TEST",
         "asset_cfg": asset_cfg,
+        "financing": None,
         "timeframe": "1h",
         "low_timeframe": "1h",
         "operation": "all",
@@ -459,6 +462,63 @@ def test_split_row_counts_in_sample_trades_by_entry_and_pairs_oos_metrics(monkey
     assert decode_analytics(row["_analytics"])["outcomes"][0]["Trades"] == 3
 
 
+def _trade_gaining_half_r(monkeypatch, cache_dir, asset_cfg, *, signals=1, **overrides):
+    data = _target_bars([100.0, 100.0, 100.5]).astype(float)
+    data.iloc[-1, data.columns.get_loc("close")] = 100.5
+    ask = {f"ask_{price}": data[price] + 0.2 for price in ("open", "high", "low", "close")}
+    entries = pd.DataFrame([{"time": data.index[0], "side": "long", "stop": 99.0}]).head(signals)
+    monkeypatch.setattr(runner, "load_strategy", _strategy(entries))
+    return runner.run_variants(_task(data.assign(**ask), cache_dir, asset_cfg, **{"with_costs": True, **overrides}))[0]
+
+
+def test_break_even_cost_multiplier_scales_spread_and_slippage_but_not_commission(monkeypatch, tmp_path, cost_asset_cfg):
+    row = _trade_gaining_half_r(monkeypatch, tmp_path, cost_asset_cfg)
+
+    assert row["Trades"] == 1
+    assert row["Break-even Cost Multiplier"] == pytest.approx(0.75)
+
+
+@pytest.mark.parametrize(("commission", "expected"), [(0.1, 0.5), (0.3, -1.5)])
+def test_break_even_cost_multiplier_of_a_bid_ask_asset_scales_slippage_only(monkeypatch, tmp_path, test_asset_cfg, commission, expected):
+    costs = replace(fixed_costs(slippage=0.1, commission=commission), spread=DataSpread.BID_ASK)
+
+    row = _trade_gaining_half_r(monkeypatch, tmp_path, replace(test_asset_cfg, costs=costs))
+
+    assert row["Break-even Cost Multiplier"] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("spread", [Points(0.0), DataSpread.BID_ASK])
+def test_break_even_cost_multiplier_is_not_available_without_scaled_cost(monkeypatch, tmp_path, test_asset_cfg, spread):
+    costs = replace(fixed_costs(commission=0.1), spread=spread)
+
+    row = _trade_gaining_half_r(monkeypatch, tmp_path, replace(test_asset_cfg, costs=costs))
+
+    assert row["Trades"] == 1
+    assert math.isnan(row["Break-even Cost Multiplier"])
+
+
+def test_break_even_cost_multiplier_is_not_available_without_trades(monkeypatch, tmp_path, cost_asset_cfg):
+    row = _trade_gaining_half_r(monkeypatch, tmp_path, cost_asset_cfg, signals=0)
+
+    assert row["Trades"] == 0
+    assert math.isnan(row["Break-even Cost Multiplier"])
+
+
+def test_rows_without_costs_have_no_break_even_cost_multiplier(monkeypatch, tmp_path, cost_asset_cfg):
+    assert "Break-even Cost Multiplier" not in _trade_gaining_half_r(monkeypatch, tmp_path, cost_asset_cfg, with_costs=False)
+
+
+def test_split_row_takes_the_break_even_cost_multiplier_from_in_sample_trades(monkeypatch, tmp_path, cost_asset_cfg):
+    data = _target_bars([100.0, 102.0, 100.0, 102.0, 100.0, 100.0])
+    signals = pd.DataFrame([{"time": data.index[i], "side": "long", "stop": 99.0} for i in (0, 2, 4)])
+    monkeypatch.setattr(runner, "load_strategy", _strategy(signals))
+
+    row = runner.run_variants(_task(data, tmp_path, cost_asset_cfg, with_costs=True, oos_cutoff=3))[0]
+
+    assert (row["Trades"], row["OOS Trades"]) == (1, 2)
+    assert row["Break-even Cost Multiplier"] == pytest.approx(4.0)
+
+
 @pytest.mark.parametrize("exit_mode", ["fixed", "trailing"])
 @pytest.mark.parametrize("oos_cutoff", [3, None])
 def test_variant_page_trade_rows_show_period_by_entry_bar_only_in_split_mode(
@@ -557,6 +617,7 @@ def test_failing_runner_test_reports_its_assertion_instead_of_crashing(pytester)
                 "variants": ((1, "fixed", None),),
                 "asset": "TEST",
                 "asset_cfg": asset_cfg,
+                "financing": None,
                 "timeframe": "1h",
                 "low_timeframe": "1h",
                 "operation": "all",

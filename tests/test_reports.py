@@ -144,7 +144,7 @@ def test_gap_exits_are_marked_in_exit_cell_and_counted_per_variant(monkeypatch, 
     rows = runner.run_variants(
         {
             "strategy": "ema50", "data_cache": cache_data(data, str(tmp_path), 0),
-            "variants": ((3, "fixed", None), (3, "trailing", None)), "asset": "TEST", "asset_cfg": test_asset_cfg,
+            "variants": ((3, "fixed", None), (3, "trailing", None)), "asset": "TEST", "asset_cfg": test_asset_cfg, "financing": None,
             "timeframe": "1h", "low_timeframe": "1h", "operation": "all", "risk_pct": 1, "capital": 10_000,
             "with_costs": False, "time_period": "1d", "max_trades": None, "trade_html": 0,
             "session": None, "days": (), "months": (), "session_exit": False, "oos_cutoff": None,
@@ -180,7 +180,7 @@ def test_trade_chart_marks_gap_exit(monkeypatch, tmp_path, test_asset_cfg):
     runner.run_variants(
         {
             "strategy": "ema50", "data_cache": cache_data(data, str(tmp_path), 0),
-            "variants": ((3, "fixed", None),), "asset": "TEST", "asset_cfg": test_asset_cfg,
+            "variants": ((3, "fixed", None),), "asset": "TEST", "asset_cfg": test_asset_cfg, "financing": None,
             "timeframe": "1h", "low_timeframe": "1h", "operation": "all", "risk_pct": 1, "capital": 10_000,
             "with_costs": False, "time_period": "1d", "max_trades": None, "trade_html": 1,
             "session": None, "days": (), "months": (), "session_exit": False, "oos_cutoff": None,
@@ -492,6 +492,23 @@ def test_results_page_shows_split_columns_and_period_ranges_only_in_split_mode(m
     assert "ema50 MGC: Tried 1, OOS profitable 0/1 (0.0%), Equal-weight OOS -4.50%" in html
     assert "Tried" not in plain and "Equal-weight" not in plain
     assert "OOS" not in plain and "in-sample" not in plain and "selected per strategy" not in plain
+
+
+def test_results_page_shows_the_break_even_cost_multiplier_unpaired_and_unsorted_only_with_costs(monkeypatch, tmp_path):
+    monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
+    config = RunConfig(("ema50",), "MGC", "1h", None, "2021", "all", "1", "fixed", "1", 10_000, True, None)
+    table = _split_table().assign(**{"Break-even Cost Multiplier": 1.5})
+
+    html = reports.write_results_html(table, config, result_columns("all", with_costs=True)).read_text(encoding="utf-8")
+    missing = reports.write_results_html(
+        table.assign(**{"Break-even Cost Multiplier": math.nan}), config, result_columns("all", with_costs=True)
+    ).read_text(encoding="utf-8")
+    without_costs = reports.write_results_html(table, config, result_columns("all")).read_text(encoding="utf-8")
+
+    assert "<th>Break-even Cost Multiplier</th>" in html
+    assert '<td class="c"><span class="pill plain">1.50x</span></td>' in html
+    assert '<td class="c"><span class="pill plain">N/A</span></td>' in missing
+    assert "Break-even" not in without_costs
 
 
 def test_results_page_header_names_the_chosen_ranking_metric_and_top_n(monkeypatch, tmp_path):

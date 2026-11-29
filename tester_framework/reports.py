@@ -15,7 +15,8 @@ from .analytics import decode_analytics
 from .cli import DAY_NAMES, MONTH_NAMES, RunConfig
 from .models import ExitReason, IntrabarRule, Side, TargetFill
 from .settings import (
-    COST_PAIR_COLUMNS, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, RESULTS_DIR, ROOT, SPLIT_COLUMNS, TIMEFRAMES, TRADES_DIR,
+    BREAK_EVEN_COLUMN, COST_PAIR_COLUMNS, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, RESULTS_DIR, ROOT, SPLIT_COLUMNS, TIMEFRAMES,
+    TRADES_DIR,
 )
 from .split import SELECT_BY, Split, entered_in_sample, selection_tags, split_tags
 from .strategy_params import format_param_value
@@ -145,6 +146,8 @@ def format_metric(column: str, value: MetricValue) -> str:
         return f"{prefix}{float(value):.2f}%"
     if column in {"Return / DD", "Sharpe Ratio"}:
         return f"{float(value):.2f}"
+    if column == BREAK_EVEN_COLUMN:
+        return f"{float(value):.2f}x"
     if column == "Win Rate":
         return f"{float(value):.2f}%"
     if column.endswith(" R"):
@@ -460,7 +463,7 @@ def write_results_html(
     columns = columns or [column for column in table.columns if not column.startswith("_") and column not in {"Gross", "Net"}]
     shown = (
         "Strategy", "Asset", "High TF", "Low TF", "Session", "Params", "RR", "Exit Mode", "Stop Distance", *FINANCIAL_COLUMNS,
-        *SPLIT_COLUMNS,
+        BREAK_EVEN_COLUMN, *SPLIT_COLUMNS,
     )
     columns = [column for column in shown if column in columns]
     generated = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

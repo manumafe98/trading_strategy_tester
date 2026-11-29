@@ -14,9 +14,9 @@ from time import perf_counter
 import pandas as pd
 
 from .analytics import format_duration
-from .backtest import BAR_DURATIONS, INTRABAR_RULES, TARGET_FILLS, result_columns, risk_for, risk_reward_ratios, validate_calendar_filters
+from .backtest import INTRABAR_RULES, TARGET_FILLS, result_columns, risk_for, risk_reward_ratios, validate_calendar_filters
 from .cli import RunConfig, days_arg, months_arg
-from .data import load_data, read_local_csv, require_ask_columns, time_period_args
+from .data import BAR_DURATIONS, load_data, load_financing, read_local_csv, require_ask_columns, time_period_args
 from .models import OPERATIONS, IntrabarRule, StopDistanceLimits, TargetFill
 from .reports import fill_rule_tags, format_metric, reset_output_dirs, write_results_html
 from .runner import batch_label, cache_data, run_variants
@@ -355,6 +355,7 @@ def run(config: RunConfig) -> None:
                     data = load_data(asset, asset_cfg, data_timeframe, config.time_period)
                     if config.with_costs and asset_cfg.costs.uses_bid_ask:
                         require_ask_columns(data, f"{asset} {data_timeframe}")
+                    financing = load_financing(asset, asset_cfg, data_timeframe, data) if config.with_costs else None
                     cutoff = None
                     if split_mode:
                         try:
@@ -379,6 +380,7 @@ def run(config: RunConfig) -> None:
                                     variants=asset_variants[asset],
                                     asset=asset,
                                     asset_cfg=asset_cfg,
+                                    financing=financing,
                                     timeframe=timeframe,
                                     low_timeframe=data_timeframe,
                                     operation=config.operation,
@@ -445,6 +447,7 @@ def run(config: RunConfig) -> None:
             split=split_mode,
             include_params=include_params,
             include_stop_distance=include_stop_distance,
+            with_costs=config.with_costs,
         )
         if not table.empty:
             strategy_order = {name: i for i, name in enumerate(strategies)}
