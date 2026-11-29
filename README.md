@@ -52,7 +52,10 @@ Moving a staged file into the data folder is done by hand.
 
 ```text
 crypto/BTCUSDT/<one price CSV>
+crypto/BTCUSDT/funding/<one funding CSV>
 crypto/Binance/            raw zips and checksums
+forex/rates/<one policy-rate CSV>
+forex/rates/raw/           raw BIS and ECB downloads
 ```
 
 Binance BTCUSDT prices come from the monthly USDS-M perpetual 1-minute zips on `data.binance.vision`. Download each with its checksum:
@@ -70,6 +73,42 @@ done
 ```
 
 The step reads every `BTCUSDT-1m-YYYY-MM.zip` in `--raw`, with or without a header row. Each zip must match its `.CHECKSUM` file, and every `open_time` must be a whole minute inside its file's month when read as milliseconds. Duplicate, unsorted or invalid rows fail. Minutes missing between the start of the first month and the end of the last fail unless `--accept_dates 2020-02-10,2020-02-11` lists every UTC date they fall on; the report lists each gap. Zero-volume rows are kept and counted.
+
+Funding rates come from the monthly funding zips of the same site, downloaded into the same folder:
+
+```bash
+BASE=https://data.binance.vision/data/futures/um/monthly/fundingRate/BTCUSDT
+for month in {2020..2025}-{01..12} 2026-{01..10}; do
+  for file in "BTCUSDT-fundingRate-$month.zip" "BTCUSDT-fundingRate-$month.zip.CHECKSUM"; do
+    [ -e "$RAW/$file" ] || curl -fsS -o "$RAW/$file" "$BASE/$file"
+  done
+done
+"$PY" tools/prepare_data.py btcusdt_funding --raw "$RAW" --staging /path/to/staging
+```
+
+All 82 funding files from 2020-01 to 2026-10 have the header `calc_time,funding_interval_hours,last_funding_rate`. `calc_time` is in milliseconds, and 3363 of the 7488 records are less than 100 ms past a whole minute. The step writes `timestamp,rate` with one row per record: a time past a whole minute is rounded down to it, and a whole-minute time is kept even when it is off the 8-hour schedule. `rate` is the recorded fraction, so 0.0001 is 0.01%. `funding_interval_hours` is checked to be a number but not used; intervals come from the records. Checksum, month, duplicate and order rules match the price step, applied to the rounded times, and a rate that is not a finite number fails. The report lists every step longer than 8 hours between records, which does not fail the run. The price loader ignores the `funding` folder.
+
+Policy rates, for estimating swap, are written as `date,USD,EUR,GBP` in percent per year with one row per calendar day:
+
+```bash
+RAW=/path/to/data/forex/rates/raw
+mkdir -p "$RAW"
+curl -fsS -o "$RAW/bis_policy_rates.csv" "https://stats.bis.org/api/v1/data/WS_CBPOL/D.US+GB?startPeriod=2019-05-01&endPeriod=2026-06-30&format=csv"
+curl -fsS -o "$RAW/ecb_deposit_rate.csv" "https://data-api.ecb.europa.eu/service/data/FM/D.U2.EUR.4F.KR.DFR.LEV?startPeriod=2019-05-01&endPeriod=2026-06-30&format=csvdata"
+"$PY" tools/prepare_data.py policy_rates --raw "$RAW" --staging /path/to/staging --start 2019-05-01 --end 2026-06-30
+```
+
+If Git Bash's `curl` rejects the ECB certificate, use `/c/Windows/System32/curl.exe`, which verifies it against the Windows certificate store.
+
+The step fills weekends and holidays forward and never backward. A currency fails without a rate on or before `--start`, with more than ten days between two rates in the range, or when its last rate is more than ten days before `--end`. Duplicate dates and values that are not numbers fail.
+
+| Currency | Rate | Source | Terms |
+|---|---|---|---|
+| USD | Middle of the Federal Reserve target range | BIS, [Central bank policy rates](https://data.bis.org/topics/CBPOL) (`WS_CBPOL`, `D.US`), from the Federal Reserve | [BIS terms](https://data.bis.org/help/legal): cite the BIS as the source |
+| GBP | Bank of England official bank rate | BIS, same dataset (`D.GB`), from the Bank of England | as above |
+| EUR | ECB deposit facility rate | ECB Data Portal, [`FM.D.U2.EUR.4F.KR.DFR.LEV`](https://data.ecb.europa.eu/data/datasets/FM/FM.D.U2.EUR.4F.KR.DFR.LEV) | [ECB terms](https://www.ecb.europa.eu/services/using-our-site/disclaimer/html/index.en.html): cite the ECB as the source and state modifications |
+
+The EUR rate is not the BIS euro series, which is the main refinancing rate before September 2024. The only changes made to the sources are the choice of series and the forward fill.
 
 ## Command Examples
 
