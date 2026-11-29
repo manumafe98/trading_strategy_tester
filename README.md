@@ -71,7 +71,7 @@ crypto/Binance/            raw zips and checksums
 forex/rates/<one policy-rate CSV>
 forex/rates/raw/           raw BIS and ECB downloads
 forex/<PAIR>/<one bid and ask CSV>
-forex/Dukascopy/           raw bid and ask downloads
+forex/HistData/            raw monthly HistData tick zips
 ```
 
 Binance BTCUSDT prices come from the monthly USDS-M perpetual 1-minute zips on `data.binance.vision`. Download each with its checksum:
@@ -126,29 +126,45 @@ The step fills weekends and holidays forward and never backward. A currency fail
 
 The EUR rate is not the BIS euro series, which is the main refinancing rate before September 2024. The EUR series was confirmed to have a value for every calendar day from 2019-05-01 to 2026-06-30, so it needs no forward fill in that range. The only changes made to the sources are the choice of series and the forward fill.
 
-FX prices come from [dukascopy-node](https://www.dukascopy-node.app/config/cli), a third-party tool. Download both sides of both pairs together with identical options: 1-minute, volumes on, filler off (no `--flats`), ISO UTC times. `-to` is exclusive. Do not add `--no-fail-after-retries`, which skips periods that fail. Try one day into another folder first, such as `FROM=2026-06-16 TO=2026-06-17`:
+FX prices are an older bid CSV with ask prices added from HistData ticks:
+
+- The bid CSV, 1-minute rows of `timestamp,open,high,low,close,volume` in ISO UTC.
+- [HistData](https://www.histdata.com/download-free-forex-data/?/ascii/tick-data-quotes) monthly "ASCII / Tick Data Quotes" zips, one per pair and month in one folder, named like `HISTDATA_COM_ASCII_EURUSD_T201906.zip`. Each holds `DAT_ASCII_EURUSD_T_201906.csv`, with rows of `YYYYMMDD HHMMSSmmm,bid,ask,0` and no header, and a text status file that the step does not read.
 
 ```bash
-RAW=/path/to/data/forex/Dukascopy
-FROM=2019-05-05T22:00Z
-TO=2026-06-18T00:00Z
-for pair in eurusd gbpusd; do
-  for side in bid ask; do
-    npx dukascopy-node -i "$pair" -from "$FROM" -to "$TO" -t m1 -p "$side" -f csv -v -df iso -r 5 \
-      -dir "$RAW" -fn "$pair-m1-$side-2019-05-05-2026-06-17"
-  done
-done
+FOREX=/path/to/data/forex
 for pair in EURUSD GBPUSD; do
-  "$PY" tools/prepare_data.py fx_prices --pair "$pair" --raw "$RAW" --staging /path/to/staging --old "/path/to/old/$pair.csv"
+  "$PY" tools/prepare_data.py fx_prices --pair "$pair" --raw "$FOREX/HistData" --staging /path/to/staging --old "/path/to/old/$pair.csv"
 done
 ```
 
-The step reads the only `<pair>-m1-bid-*.csv` and the only `<pair>-m1-ask-*.csv` in `--raw`, with the header `timestamp,open,high,low,close,volume` and times like `2019-05-05T22:00:00.000Z`, and writes `timestamp,open,high,low,close,volume,ask_open,ask_high,ask_low,ask_close`. Unprefixed prices and volume are bid. Both sides resample the same way; strategies see only the bid columns, and the engine reads ask only with costs on and spread `"bid_ask"`. A row with a blank ask price, an invalid ask range or an ask price below its bid price fails to load.
+The step writes `timestamp,open,high,low,close,volume,ask_open,ask_high,ask_low,ask_close,ask_source` with one row for every row of the bid CSV whose volume is above zero. Bid prices and `volume` are copied unchanged, so `volume` means what it means in the bid CSV, not a tick count. Each minute's ask is the first of:
 
-- Only minutes with volume above zero on both sides are kept. Dropped minutes are counted per UTC day; a day fails when more than 5% of the minutes that traded on either side, and at least 30, are on one side only.
-- A gap of more than 60 missing minutes inside the FX week (Sunday 17:00 to Friday 17:00 New York, so a weekend only joins the minutes around it) fails unless it lies within the daily break (16:45-18:15 New York) or `--accept_dates` lists every UTC date its missing minutes fall on. All such gaps are reported. Minutes missing before the first or after the last kept row are not gaps; check the reported range.
-- Ask below bid at an open, high, low or close fails, and so do duplicate, unsorted or invalid rows on either side.
-- `--old` compares the fresh bid with an earlier file wherever both have volume above zero, and reports matching, differing and one-sided minutes. Differences never fail the step; an unreadable old file does.
+1. `histdata`: the HistData ask bar, when the HistData bid bar of the minute equals the bid CSV on all four prices.
+2. `typical`: the bid plus the typical HistData spread.
+
+`ask_source` records the choice and is ignored by the loader. Strategies see only the bid columns, and the engine reads ask only with costs on and spread `"bid_ask"`. A row with a blank ask price, an invalid ask range or an ask price below its bid price fails to load.
+
+HistData:
+
+- A month missing between the first and last zip, an unreadable zip, a wrong file name inside, a wrong column count, an unreadable tick and a tick outside the month of its zip fail. Months are in file time.
+- Ticks are sorted by time, those with equal times staying in file order, and exact duplicate rows are dropped. Both counts are reported per month.
+- HistData documents its times as EST without daylight saving. The files instead follow European daylight saving: 5 hours behind UTC in winter and 4 in summer. The step therefore takes the hours from the bid CSV, whose zero-volume rows it ignores. Each file day gets the only whole number of hours at which more than half of its minutes inside the bid CSV's range match it on all four bid prices. A day with none or several is ambiguous and fails. The report gives the hours and the days they change.
+- Ticks outside the bid CSV's range, its first to last row with zero-volume rows included, are dropped and counted. A day without certain hours is placed, only to judge it, at the hours of the nearest days before and after it: it is dropped when it lies outside the range. Inside the range, a day the bid CSV has no minutes for fails unless `--accept_dates` lists every UTC date it touches; its ticks are then dropped and counted.
+- A month fails when fewer than 99.9% of the minutes it shares with the bid CSV match on all four bid prices. Minutes on one side only are counted and do not fail. Bid CSV minutes outside the months of the zips are counted apart.
+
+Typical spread:
+
+- A minute's spread is the mean of ask minus bid at the open, high, low and close, in points of 0.00001. The typical spread is the median over the `histdata` minutes of one New York calendar month and 15-minute New York slot. With fewer than 30 minutes there, it is the slot's median over all months; with fewer than 30 there too, it is the median of all minutes.
+- It is added to all four bid prices, never narrower than one point, the smallest spread in the sampled HistData ticks, and rounded to 0.00001. It has no spikes, so an estimated ask is too low in fast markets.
+- A held-out test hides one in ten of the UTC hours whose rows are all `histdata`, with a fixed seed, and leaves them out of every median. The report gives the median, 95%, 99% and mean error of the estimated ask in pips, for normal hours and for the daily break (16:45-18:15 New York).
+- Exness yearly ticks were tried as a second source and dropped: scaled to HistData's level, their ask had a larger mean and 99% held-out error than the typical spread on both pairs.
+
+The output:
+
+- The report gives the minutes per ask source in all, per UTC year and per UTC month, and lists stretches of 30 or more rows without `histdata`, with no `histdata` row in between.
+- A gap of more than 60 missing minutes inside the FX week (Sunday 17:00 to Friday 17:00 New York, so a weekend only joins the minutes around it) fails unless it lies within the daily break or `--accept_dates` lists every UTC date its missing minutes fall on. All such gaps are reported. Minutes missing before the first or after the last row are not gaps; check the reported range.
+- Ask below bid at an open, high, low or close fails, and so do duplicate, unsorted or invalid rows.
 
 ## Command Examples
 
