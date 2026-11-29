@@ -247,3 +247,126 @@ def test_two_downloads_of_one_side_fail(raw, staging, prepare):
     write_sides(raw, TEN)
     (raw / "eurusd-m1-ask-2023.csv").write_text(HEADER + "\n")
     assert_failed(prepare(), staging, "Expected 1 eurusd-m1-ask-*.csv file", "found 2")
+
+
+def new_york_minutes(first: str, last: str) -> list[str]:
+    start, end = (pd.Timestamp(text, tz="America/New_York").tz_convert("UTC") for text in (first, last))
+    return minutes(start.strftime("%Y-%m-%d %H:%M"), int((end - start) / pd.Timedelta(minutes=1)) + 1)
+
+
+def write_around_gap(raw: Path, last_before: str, first_after: str) -> None:
+    before = pd.Timestamp(last_before) - pd.Timedelta(minutes=5)
+    after = pd.Timestamp(first_after) + pd.Timedelta(minutes=5)
+    write_sides(raw, new_york_minutes(str(before), last_before) + new_york_minutes(first_after, str(after)))
+
+
+def test_weekday_gap_fails_until_its_date_is_accepted(raw, staging, prepare):
+    write_around_gap(raw, "2024-10-09 12:00", "2024-10-09 13:02")
+    gap = "2024-10-09T16:01:00.000Z to 2024-10-09T17:01:00.000Z, 61 minutes"
+
+    assert_failed(prepare(), staging, f"{gap} (not accepted)", "Gaps over 60 minutes on 2024-10-09")
+    assert_failed(prepare("--accept_dates", "2024-10-08"), staging, f"{gap} (not accepted)")
+    status, report = prepare("--accept_dates", "2024-10-09")
+
+    assert status == 0
+    assert f"{gap} (accepted)" in report
+    assert "Accepted dates: 2024-10-09" in report
+
+
+def test_every_utc_date_a_gap_touches_must_be_accepted(raw, staging, prepare):
+    write_around_gap(raw, "2019-12-31 16:59", "2020-01-01 17:02")
+    assert_failed(
+        prepare("--accept_dates", "2020-01-01"),
+        staging,
+        "2019-12-31T22:00:00.000Z to 2020-01-01T22:01:00.000Z, 1442 minutes (not accepted)",
+        "Gaps over 60 minutes on 2019-12-31",
+    )
+    assert prepare("--accept_dates", "2019-12-31,2020-01-01")[0] == 0
+
+
+def test_gap_of_60_minutes_passes(raw, prepare):
+    write_around_gap(raw, "2024-10-09 12:00", "2024-10-09 13:01")
+    status, report = prepare()
+    assert status == 0, report
+    assert "Gaps over 60 minutes: 0" in report
+
+
+def test_short_gaps_do_not_add_up(raw, prepare):
+    times = new_york_minutes("2024-10-09 08:00", "2024-10-09 12:00")
+    write_sides(raw, times[:50] + times[90:110] + times[150:])
+    status, report = prepare()
+    assert status == 0, report
+
+
+@pytest.mark.parametrize(("last_before", "first_after"), [
+    ("2024-10-09 16:44", "2024-10-09 18:15"),
+    ("2024-01-10 16:44", "2024-01-10 18:15"),
+])
+def test_gap_filling_the_daily_break_passes_and_is_reported(raw, prepare, last_before, first_after):
+    write_around_gap(raw, last_before, first_after)
+    status, report = prepare()
+    assert status == 0, report
+    assert "90 minutes (daily break)" in report
+
+
+@pytest.mark.parametrize(("last_before", "first_after"), [
+    ("2024-10-09 16:43", "2024-10-09 18:15"),
+    ("2024-10-09 16:44", "2024-10-09 18:16"),
+])
+def test_gap_reaching_outside_the_daily_break_fails(raw, staging, prepare, last_before, first_after):
+    write_around_gap(raw, last_before, first_after)
+    assert_failed(prepare(), staging, "91 minutes (not accepted)")
+
+
+@pytest.mark.parametrize(("friday", "sunday"), [
+    ("2024-01-12 16:59", "2024-01-14 17:00"),
+    ("2024-07-12 16:30", "2024-07-14 17:30"),
+    ("2024-03-08 16:59", "2024-03-10 17:00"),
+    ("2024-11-01 16:59", "2024-11-03 17:00"),
+])
+def test_weekend_is_not_a_gap(raw, prepare, friday, sunday):
+    write_around_gap(raw, friday, sunday)
+    status, report = prepare()
+    assert status == 0, report
+    assert "Gaps over 60 minutes: 0" in report
+
+
+def test_late_sunday_open_inside_the_daily_break_is_reported(raw, prepare):
+    write_around_gap(raw, "2024-01-12 16:59", "2024-01-14 18:10")
+    status, report = prepare()
+    assert status == 0, report
+    assert "2024-01-14T22:00:00.000Z to 2024-01-14T23:09:00.000Z, 70 minutes (daily break)" in report
+
+
+def test_minutes_missing_around_a_weekend_count_as_one_gap(raw, staging, prepare):
+    write_around_gap(raw, "2024-01-12 16:20", "2024-01-14 17:30")
+    assert_failed(
+        prepare(),
+        staging,
+        "2024-01-12T21:21:00.000Z to 2024-01-14T22:29:00.000Z, 69 minutes (not accepted)",
+        "Gaps over 60 minutes on 2024-01-12, 2024-01-14",
+    )
+
+
+def test_friday_holiday_running_into_the_weekend_fails_until_accepted(raw, staging, prepare):
+    write_around_gap(raw, "2020-12-31 16:59", "2021-01-03 17:00")
+    assert_failed(
+        prepare(),
+        staging,
+        "2020-12-31T22:00:00.000Z to 2021-01-01T21:59:00.000Z, 1440 minutes (not accepted)",
+        "Gaps over 60 minutes on 2020-12-31 to 2021-01-01",
+    )
+    assert prepare("--accept_dates", "2020-12-31,2021-01-01")[0] == 0
+
+
+def test_filler_does_not_hide_a_gap(raw, staging, prepare):
+    times = new_york_minutes("2024-10-09 08:00", "2024-10-09 12:00")
+    for side, prices in (("bid", BID), ("ask", ASK)):
+        write_side(raw, side, rows(times[:50], prices) + rows(times[50:120], prices, "0") + rows(times[120:], prices))
+    assert_failed(prepare(), staging, "70 minutes (not accepted)")
+
+
+def test_one_sided_minutes_form_a_gap(raw, staging, prepare):
+    times = new_york_minutes("2024-10-08 20:00", "2024-10-09 19:59")
+    write_sides(raw, times, times[:600] + times[661:])
+    assert_failed(prepare(), staging, "61 minutes (not accepted)")

@@ -22,10 +22,13 @@ KLINE_DTYPES = {"open_time": "int64", **dict.fromkeys([*PRICES, "volume"], "floa
 KLINE_FILE_WIDTH = 12
 PRICE_ZIP_PREFIX = "BTCUSDT-1m"
 FX_PAIRS = ["EURUSD", "GBPUSD"]
-FX_TIMEZONE = "America/New_York"
 FX_COLUMNS = ["timestamp", *PRICES, "volume"]
 FX_DTYPES = {"timestamp": "str", **dict.fromkeys([*PRICES, "volume"], "float64")}
 FX_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
+FX_WEEK_MINUTE = 17 * 60
+DAILY_BREAK_START_MINUTE = 16 * 60 + 45
+DAILY_BREAK_END_MINUTE = 18 * 60 + 15
+MAX_FX_GAP_MINUTES = 60
 MAX_ONE_SIDED_PERCENT = 5
 MIN_ONE_SIDED_MINUTES = 30
 ASK_COLUMNS = {price: f"ask_{price}" for price in PRICES}
@@ -222,6 +225,10 @@ def utc_days(milliseconds: np.ndarray) -> np.ndarray:
     return milliseconds.astype("datetime64[ms]").astype("datetime64[D]")
 
 
+def accepted_dates_line(accepted: Iterable[date]) -> str:
+    return f"Accepted dates: {', '.join(map(str, sorted(accepted))) or 'none'}"
+
+
 def prepare_btcusdt_prices(args: argparse.Namespace, report: Report) -> Output | None:
     files = verified_monthly_files(args.raw, PRICE_ZIP_PREFIX, report)
     months = [rows for file in files if (rows := klines_in_month(file, report)) is not None]
@@ -235,7 +242,7 @@ def prepare_btcusdt_prices(args: argparse.Namespace, report: Report) -> Output |
     first, last = iso_utc(np.array([times.min(), times.max()]))
     report.add(f"Range: {first} to {last}")
     report.add(f"Zero-volume rows: {(rows['volume'] == 0).sum()}")
-    report.add(f"Accepted dates: {', '.join(map(str, sorted(args.accept_dates))) or 'none'}")
+    report.add(accepted_dates_line(args.accept_dates))
     validate_minute_rows(times, report)
     validate_values(rows, times, report)
     start, end = month_bounds_ms(files[0].month, files[-1].month)
@@ -306,6 +313,55 @@ def traded_rows(rows: pd.DataFrame) -> pd.DataFrame:
     return rows[rows["volume"] > 0]
 
 
+def minute_of_day(local: pd.DatetimeIndex) -> pd.Index:
+    return local.hour * 60 + local.minute
+
+
+def in_fx_week(local: pd.DatetimeIndex) -> np.ndarray:
+    minute = minute_of_day(local)
+    friday, saturday, sunday = (local.dayofweek == day for day in (4, 5, 6))
+    closed = saturday | (friday & (minute >= FX_WEEK_MINUTE)) | (sunday & (minute < FX_WEEK_MINUTE))
+    return ~closed
+
+
+def in_one_daily_break(local: pd.DatetimeIndex) -> bool:
+    minute = minute_of_day(local)
+    inside = (minute >= DAILY_BREAK_START_MINUTE) & (minute < DAILY_BREAK_END_MINUTE)
+    return bool(inside.all()) and local.normalize().nunique() == 1
+
+
+def fx_week_gaps(times: np.ndarray) -> list[np.ndarray]:
+    missing = np.setdiff1d(np.arange(times.min(), times.max(), MINUTE_MS), times)
+    missing = missing[in_fx_week(new_york(missing))]
+    previous_row = np.searchsorted(np.unique(times), missing)
+    gaps = np.split(missing, np.flatnonzero(np.diff(previous_row)) + 1)
+    return [gap for gap in gaps if len(gap) > MAX_FX_GAP_MINUTES]
+
+
+def new_york(milliseconds: np.ndarray) -> pd.DatetimeIndex:
+    return pd.DatetimeIndex(milliseconds.astype("datetime64[ms]"), tz="UTC").tz_convert("America/New_York")
+
+
+def check_fx_gaps(times: np.ndarray, accepted: Iterable[date], report: Report) -> None:
+    gaps = fx_week_gaps(times)
+    accepted_days = np.array(sorted(accepted), dtype="datetime64[D]")
+    unaccepted = np.array([], dtype="datetime64[D]")
+    report.add(f"Gaps over {MAX_FX_GAP_MINUTES} minutes: {len(gaps)}")
+    for gap in gaps:
+        days = utc_days(gap)
+        if in_one_daily_break(new_york(gap)):
+            status = "daily break"
+        elif np.isin(days, accepted_days).all():
+            status = "accepted"
+        else:
+            status = "not accepted"
+            unaccepted = np.union1d(unaccepted, np.setdiff1d(days, accepted_days))
+        first, last = iso_utc(gap[[0, -1]])
+        report.add(f"  {first} to {last}, {len(gap)} minutes ({status})")
+    if len(unaccepted):
+        report.fail(f"Gaps over {MAX_FX_GAP_MINUTES} minutes on {describe_days(unaccepted)}")
+
+
 def prepare_fx_prices(args: argparse.Namespace, report: Report) -> Output | None:
     bid = read_side(args.raw, args.pair, "bid", report)
     ask = read_side(args.raw, args.pair, "ask", report)
@@ -327,6 +383,8 @@ def prepare_fx_prices(args: argparse.Namespace, report: Report) -> Output | None
     ask_below_bid = (rows["ask_open"] < rows["open"]) | (rows["ask_close"] < rows["close"])
     report.fail_rows(times[ask_below_bid], "rows with ask below bid")
     report.add(f"Range: {first} to {last}")
+    report.add(accepted_dates_line(args.accept_dates))
+    check_fx_gaps(times, args.accept_dates, report)
     path = Path("forex", args.pair, f"{args.pair}-{first[:10]}-{last[:10]}-BID-ASK-OHLC-1M.csv")
     return Output(path, rows.assign(timestamp=iso_utc(times)))
 
