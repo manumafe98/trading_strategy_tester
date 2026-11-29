@@ -160,7 +160,7 @@ _Avoid_: report
 A value before and after trading costs (spread, slippage, commission, financing).
 
 **Break-even cost multiplier**:
-How many times its spread and slippage (slippage only where the spread is the real bid/ask) a variant's trades could pay before average net R reaches zero, with commission and financing fixed.
+How many times over a variant's trades could pay their spread and slippage (slippage only where the spread is the real bid/ask) before average net R reaches zero, with commission and financing fixed.
 _Avoid_: cost tolerance, breakeven
 
 **Financing**:
@@ -168,7 +168,7 @@ The charge or credit for keeping a trade open over time: swap on FX, funding on 
 _Avoid_: carry, interest, overnight fee
 
 **Swap**:
-Financing on an FX trade open through 17:00 New York, from the interest-rate difference between its two currencies and a broker markup.
+Financing on an FX trade open through 17:00 New York, from the policy-rate difference between its two currencies and a broker markup.
 _Avoid_: rollover, overnight fee
 
 **Funding**:
