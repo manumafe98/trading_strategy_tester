@@ -178,9 +178,6 @@ class AssetCosts:
     def uses_bid_ask(self) -> bool:
         return self.spread is DataSpread.BID_ASK
 
-    def spread_and_slippage_per_fill(self, price: float) -> float:
-        return self.spread.at(price) / 2 + self.slippage.at(price)
-
     def market_costs(self, price: float, qty: float, point_value: float) -> CostsPaid:
         return CostsPaid(
             commission=self.commission.market_commission(price, qty, point_value),
