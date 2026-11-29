@@ -38,7 +38,7 @@ Every run reads one CSV per asset from `data/<any folder>/<ASSET>/*.csv` in the 
 
 ## Data Preparation
 
-`tools/prepare_data.py` turns raw downloads into the files `--data_source local` reads, one step per dataset. Downloading is separate, so preparing works offline. Every step:
+`tools/prepare_data.py` turns raw downloads into the files a run reads, one step per dataset. Downloading is separate, so preparing works offline. Every step:
 
 - prints a report, also when it fails;
 - writes one file under `--staging`, in the folders it belongs to below the data folder, and only when validation passes;
