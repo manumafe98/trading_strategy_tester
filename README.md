@@ -34,11 +34,13 @@ When `--operation all` is used, results include total, long, and short trade cou
 
 Tick/point values, trading-session boundaries, annualization factors, and cost assumptions live in `config/assets.json`. Every configured asset must provide every supported timeframe's `bars_per_year`; there are no cross-market fallbacks.
 
-Each asset's `costs` object states its spread, slippage per side, commission per side and financing, each in exactly one form. A missing cost, a cost with two units, a negative or non-finite value, or a form the engine does not support yet fails at config load. The engine supports a spread and slippage in `points`, a commission in `cash_per_unit`, and financing `"none"`.
+Each asset's `costs` object states its spread, slippage per side, commission per side and financing, each in exactly one form. A missing cost, a cost with two units, a negative or non-finite value, or a form the engine does not support yet fails at config load. The engine supports a spread and slippage in `points` or `percent`, a commission in `cash_per_unit` or as `taker_percent` and `maker_percent`, and financing `"none"`. A percentage is a percentage of that fill's price before spread and slippage, written as a number of percent: 0.05 means 0.05%.
 
-With `--with_costs`, every fill pays commission. Entries, stops, session exits, roll exits and end exits also pay half the spread plus slippage; a target, filled as a limit order, pays neither, also when it is gapped. Each exit books the entry costs of the size it closes. Net equity values an open trade with slippage, spread and both commissions, as if it closed at the market. Each trade, and each of its exits, records `commission`, `spread`, `slippage` and `financing` in account currency; net PnL is gross PnL minus the four, which are 0 without `--with_costs`.
+With `--with_costs`, every fill pays commission: where an asset has both rates, targets pay the maker rate and every other fill the taker rate. Entries, stops, session exits, roll exits and end exits also pay half the spread plus slippage; a target, filled as a limit order, pays neither, also when it is gapped. Each exit books the entry costs of the size it closes, at the entry price, and its own costs at its exit price. Net equity values an open trade with slippage, spread and both commissions, as if it closed at the market at the taker rate. Each trade, and each of its exits, records `commission`, `spread`, `slippage` and `financing` in account currency; net PnL is gross PnL minus the four, which are 0 without `--with_costs`.
 
 Futures commission per side is $0.75 for MNQ and MES and $1.15 for MGC, rounded averages of published all-in fees from three firms; their spread and slippage per side are one tick each.
+
+`BTCUSDT` pays a 0.10-point spread, 0.01% slippage per side, and 0.05% taker and 0.02% maker commission; its spread and slippage are assumptions. Its funding is not charged yet.
 
 Every run reads one CSV per asset from `data/<any folder>/<ASSET>/*.csv` in the checkout, or under the folder the `TESTER_DATA_DIR` environment variable names, such as the main checkout's `data/` from a linked worktree.
 
