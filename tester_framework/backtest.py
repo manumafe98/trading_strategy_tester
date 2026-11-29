@@ -277,10 +277,10 @@ class _OpenTrade:
         return self.stop_between(start, adverse) and self.target_between(start, favor)
 
     def _market_costs(self, qty: float) -> CostsPaid:
-        return self.cfg.costs.market_fill(qty, self.cfg.point_value) if self.with_costs else CostsPaid()
+        return self.cfg.costs.market_costs(qty, self.cfg.point_value) if self.with_costs else CostsPaid()
 
     def _target_costs(self, qty: float) -> CostsPaid:
-        return self.cfg.costs.target_fill(qty) if self.with_costs else CostsPaid()
+        return self.cfg.costs.target_costs(qty) if self.with_costs else CostsPaid()
 
     def _fill(self, qty: float, raw_exit_price: float, exit_i: int, exit_time, reason: ExitReason, target_r, gap_exit: bool) -> None:
         trade, cfg = self.trade, self.cfg

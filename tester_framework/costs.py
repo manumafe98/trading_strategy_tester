@@ -168,14 +168,14 @@ class AssetCosts:
     def spread_and_slippage_per_fill(self) -> float:
         return self.spread.points / 2 + self.slippage.points
 
-    def market_fill(self, qty: float, point_value: float) -> CostsPaid:
+    def market_costs(self, qty: float, point_value: float) -> CostsPaid:
         return CostsPaid(
             commission=self.commission.cash_per_unit * qty,
             spread=self.spread.points / 2 * qty * point_value,
             slippage=self.slippage.points * qty * point_value,
         )
 
-    def target_fill(self, qty: float) -> CostsPaid:
+    def target_costs(self, qty: float) -> CostsPaid:
         return CostsPaid(commission=self.commission.cash_per_unit * qty)
 
 
