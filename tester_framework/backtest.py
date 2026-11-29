@@ -121,12 +121,12 @@ def tick_price(price: float, tick_size: float, direction: int) -> float:
 
 
 def adjusted_entry(price: float, side: Side, cfg: AssetConfig, with_costs: bool) -> float:
-    extra = cfg.costs.spread_and_slippage_per_fill() if with_costs else 0.0
+    extra = cfg.costs.spread_and_slippage_per_fill(price) if with_costs else 0.0
     return price + extra if side == Side.LONG else price - extra
 
 
 def adjusted_exit(price: float, side: Side, cfg: AssetConfig, with_costs: bool, reason: ExitReason) -> float:
-    extra = cfg.costs.spread_and_slippage_per_fill() if with_costs and reason != ExitReason.TARGET else 0.0
+    extra = cfg.costs.spread_and_slippage_per_fill(price) if with_costs and reason != ExitReason.TARGET else 0.0
     return price - extra if side == Side.LONG else price + extra
 
 
@@ -252,6 +252,10 @@ class _OpenTrade:
         targets = self.trade["targets"]
         return targets[self.next_target] if self.next_target < len(targets) else None
 
+    @property
+    def _entry_price(self) -> float:
+        return self.trade["raw_entry"] + self.entry_spread
+
     def stop_gapped(self, opened: float) -> bool:
         return opened * self.direction <= self.stop * self.direction
 
@@ -281,22 +285,23 @@ class _OpenTrade:
         favor, adverse = (highest, lowest) if self.direction > 0 else (lowest, highest)
         return self.stop_between(start, adverse) and self.target_between(start, favor)
 
-    def _market_costs(self, qty: float) -> CostsPaid:
-        return self.cfg.costs.market_costs(qty, self.cfg.point_value) if self.with_costs else CostsPaid()
+    def _market_costs(self, price: float, qty: float) -> CostsPaid:
+        return self.cfg.costs.market_costs(price, qty, self.cfg.point_value) if self.with_costs else CostsPaid()
 
-    def _target_costs(self, qty: float) -> CostsPaid:
-        return self.cfg.costs.target_costs(qty) if self.with_costs else CostsPaid()
+    def _target_costs(self, price: float, qty: float) -> CostsPaid:
+        return self.cfg.costs.target_costs(price, qty, self.cfg.point_value) if self.with_costs else CostsPaid()
 
     def _quoted_spread_costs(self, exit_spread: float, qty: float) -> CostsPaid:
         return CostsPaid(spread=(self.entry_spread + float(exit_spread)) * qty * self.cfg.point_value)
 
     def _fill(self, qty: float, exit_price: float, exit_spread: float, exit_i: int, exit_time, reason: ExitReason, target_r, gap_exit: bool) -> None:
         trade, cfg = self.trade, self.cfg
-        raw_exit = float(exit_price) - float(exit_spread)
-        net_exit = adjusted_exit(float(exit_price), trade["side"], cfg, self.with_costs, reason)
-        entry_share = self._market_costs(qty)
-        costs = entry_share + (self._target_costs(qty) if reason == ExitReason.TARGET else self._market_costs(qty))
-        costs += self._quoted_spread_costs(exit_spread, qty)
+        fill_price = float(exit_price)
+        raw_exit = fill_price - float(exit_spread)
+        net_exit = adjusted_exit(fill_price, trade["side"], cfg, self.with_costs, reason)
+        entry_share = self._market_costs(self._entry_price, qty)
+        exit_costs = self._target_costs(fill_price, qty) if reason == ExitReason.TARGET else self._market_costs(fill_price, qty)
+        costs = entry_share + exit_costs + self._quoted_spread_costs(exit_spread, qty)
         gross_pnl = (raw_exit - trade["raw_entry"]) * self.direction * qty * cfg.point_value
         realized_r = (raw_exit - trade["raw_entry"]) * self.direction / trade["initial_risk"]
         self.exits.append(
@@ -346,8 +351,10 @@ class _OpenTrade:
         realized_gross = sum(fill["gross_pnl"] for fill in self.exits)
         realized_net = sum(fill["net_pnl"] for fill in self.exits)
         gross_mtm = (price - trade["raw_entry"]) * self.direction * self.remaining_qty * cfg.point_value
-        entry_and_exit_costs = 2 * self._market_costs(self.remaining_qty).total
-        net_mtm = gross_mtm - entry_and_exit_costs - self._quoted_spread_costs(exit_spread, self.remaining_qty).total
+        entry_costs = self._market_costs(self._entry_price, self.remaining_qty)
+        exit_costs = self._market_costs(price + exit_spread, self.remaining_qty)
+        quoted_spread_costs = self._quoted_spread_costs(exit_spread, self.remaining_qty)
+        net_mtm = gross_mtm - (entry_costs + exit_costs + quoted_spread_costs).total
         return gross_cash + realized_gross + gross_mtm, net_cash + realized_net + net_mtm
 
     def finalize(self) -> dict:

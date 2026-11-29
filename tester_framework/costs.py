@@ -19,6 +19,9 @@ class Points:
     def __post_init__(self) -> None:
         _require_non_negative(self, "points")
 
+    def at(self, price: float) -> float:
+        return self.points
+
 
 @dataclass(frozen=True)
 class Percent:
@@ -27,12 +30,14 @@ class Percent:
     def __post_init__(self) -> None:
         _require_non_negative(self, "percent")
 
+    def at(self, price: float) -> float:
+        return price * self.percent / 100
+
 
 class DataSpread(StrEnum):
     BID_ASK = "bid_ask"
 
-    @property
-    def points(self) -> float:
+    def at(self, price: float) -> float:
         return 0.0
 
 
@@ -43,6 +48,12 @@ class CashPerUnit:
     def __post_init__(self) -> None:
         _require_non_negative(self, "cash_per_unit")
 
+    def market_commission(self, price: float, qty: float, point_value: float) -> float:
+        return self.cash_per_unit * qty
+
+    def target_commission(self, price: float, qty: float, point_value: float) -> float:
+        return self.cash_per_unit * qty
+
 
 @dataclass(frozen=True)
 class TakerMakerPercent:
@@ -51,6 +62,12 @@ class TakerMakerPercent:
 
     def __post_init__(self) -> None:
         _require_non_negative(self, "taker_percent", "maker_percent")
+
+    def market_commission(self, price: float, qty: float, point_value: float) -> float:
+        return price * qty * point_value * self.taker_percent / 100
+
+    def target_commission(self, price: float, qty: float, point_value: float) -> float:
+        return price * qty * point_value * self.maker_percent / 100
 
 
 class Financing(StrEnum):
@@ -101,9 +118,9 @@ FORMS = {
     "financing": (Financing.NONE, Swap, Financing.FUNDING),
 }
 SUPPORTED_FORMS = {
-    "spread": (Points, DataSpread.BID_ASK),
-    "slippage": (Points,),
-    "commission": (CashPerUnit,),
+    "spread": (Points, Percent, DataSpread.BID_ASK),
+    "slippage": (Points, Percent),
+    "commission": (CashPerUnit, TakerMakerPercent),
     "financing": (Financing.NONE,),
 }
 
@@ -173,18 +190,18 @@ class AssetCosts:
     def uses_bid_ask(self) -> bool:
         return self.spread is DataSpread.BID_ASK
 
-    def spread_and_slippage_per_fill(self) -> float:
-        return self.spread.points / 2 + self.slippage.points
+    def spread_and_slippage_per_fill(self, price: float) -> float:
+        return self.spread.at(price) / 2 + self.slippage.at(price)
 
-    def market_costs(self, qty: float, point_value: float) -> CostsPaid:
+    def market_costs(self, price: float, qty: float, point_value: float) -> CostsPaid:
         return CostsPaid(
-            commission=self.commission.cash_per_unit * qty,
-            spread=self.spread.points / 2 * qty * point_value,
-            slippage=self.slippage.points * qty * point_value,
+            commission=self.commission.market_commission(price, qty, point_value),
+            spread=self.spread.at(price) / 2 * qty * point_value,
+            slippage=self.slippage.at(price) * qty * point_value,
         )
 
-    def target_costs(self, qty: float) -> CostsPaid:
-        return CostsPaid(commission=self.commission.cash_per_unit * qty)
+    def target_costs(self, price: float, qty: float, point_value: float) -> CostsPaid:
+        return CostsPaid(commission=self.commission.target_commission(price, qty, point_value))
 
 
 __all__ = ["AssetCosts", "CashPerUnit", "CostsPaid", "DataSpread", "Financing", "Percent", "Points", "Swap", "TakerMakerPercent"]

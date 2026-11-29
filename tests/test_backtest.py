@@ -18,11 +18,11 @@ from tester_framework.backtest import (
     risk_for,
     run_backtest,
 )
-from tester_framework.costs import Financing, Percent, TakerMakerPercent
+from tester_framework.costs import Financing
 from tester_framework.models import ExitReason, Side, StopDistanceLimits
 from tester_framework.sessions import parse_sessions
 from tester_framework.split import walk_forward_efficiency
-from tests.asset_costs import fixed_costs
+from tests.asset_costs import fixed_costs, percent_costs
 
 
 def test_risk_reward_ratios_rejects_non_numeric():
@@ -368,6 +368,86 @@ def test_open_trade_is_valued_with_exit_spread_and_slippage_and_both_commissions
     assert (metrics["Gross"]["Return"], metrics["Net"]["Return"]) == (0.73, 0.2)
 
 
+@pytest.fixture
+def percent_cost_cfg(test_asset_cfg):
+    return replace(test_asset_cfg, costs=percent_costs(spread=0.4, slippage=0.1, taker=1.0, maker=0.5))
+
+
+@pytest.mark.parametrize("point_value", [1.0, 10.0])
+def test_target_pays_the_maker_percentage_of_its_price_and_no_spread_or_slippage(percent_cost_cfg, point_value):
+    data = _bars([100.0] * 4, [100.0, 121.0, 99.0, 120.0])
+    cfg = replace(percent_cost_cfg, point_value=point_value)
+
+    _, (trade,) = _run(
+        data, [{"time": data.index[0], "side": "long", "entry": 100.0, "stop": 80.0}], cfg, with_costs=True, capital=10000 * point_value,
+    )
+
+    assert (trade["exit_reason"], trade["qty"], trade["net_entry"], trade["net_exit"]) == (ExitReason.TARGET, 5.0, pytest.approx(100.3), 120.0)
+    assert _recorded_costs(trade) == pytest.approx(
+        {"commission": 8.0 * point_value, "spread": 1.0 * point_value, "slippage": 0.5 * point_value, "financing": 0.0}
+    )
+    assert trade["net_pnl"] == pytest.approx(90.5 * point_value)
+
+
+@pytest.mark.parametrize(
+    ("side", "stop", "bar", "net_entry", "net_exit", "commission", "spread", "slippage"),
+    [
+        ("long", 80.0, [100.0, 101.0, 79.0, 80.0], 100.3, 79.76, 9.0, 1.8, 0.9),
+        ("short", 120.0, [100.0, 121.0, 99.0, 120.0], 99.7, 120.36, 11.0, 2.2, 1.1),
+    ],
+)
+def test_stop_pays_the_taker_percentages_of_its_own_price(
+    percent_cost_cfg, side, stop, bar, net_entry, net_exit, commission, spread, slippage
+):
+    data = _bars([100.0] * 4, bar)
+
+    _, (trade,) = _run(data, [{"time": data.index[0], "side": side, "entry": 100.0, "stop": stop}], percent_cost_cfg, with_costs=True)
+
+    assert (trade["exit_reason"], trade["net_entry"], trade["net_exit"]) == (ExitReason.STOP, pytest.approx(net_entry), pytest.approx(net_exit))
+    assert _recorded_costs(trade) == pytest.approx({"commission": commission, "spread": spread, "slippage": slippage, "financing": 0.0})
+
+
+@pytest.mark.parametrize("reason", [ExitReason.SESSION, ExitReason.ROLL, ExitReason.END])
+def test_forced_exit_pays_the_taker_percentages_of_its_own_price(percent_cost_cfg, reason):
+    data = _timed_bars({
+        "2025-01-02 13:00": FLAT, "2025-01-02 14:00": FLAT, "2025-01-02 15:00": (100.0, 110.0, 99.0, 110.0),
+        "2025-01-03 14:00": (110.0, 110.0, 110.0, 110.0),
+    })
+    if reason == ExitReason.END:
+        data = data.iloc[:3]
+    if reason == ExitReason.ROLL:
+        data["contract"] = ["FUTZ4"] * 3 + ["FUTH5"]
+    session_exit = NY_MORNING if reason == ExitReason.SESSION else None
+
+    _, (trade,) = _run(
+        data, [{"time": data.index[0], "side": "long", "stop": 80.0}], percent_cost_cfg, with_costs=True, session_exit=session_exit,
+    )
+
+    assert (trade["exit_reason"], trade["exit"], trade["net_exit"]) == (reason, 110.0, pytest.approx(109.67))
+    assert _recorded_costs(trade) == pytest.approx({"commission": 10.5, "spread": 2.1, "slippage": 1.05, "financing": 0.0})
+
+
+def test_percentage_costs_of_a_partial_exit_use_the_entry_and_exit_prices_of_the_size_it_closes(percent_cost_cfg):
+    data = _bars([100.0] * 4, [100.0, 121.0, 99.0, 110.0])
+    signals = [{"time": data.index[0], "side": "long", "entry": 100.0, "stop": 80.0}]
+
+    _, (trade,) = _run(data, signals, percent_cost_cfg, with_costs=True, exit_mode="partial", risk_reward_ratio=3)
+
+    target, end = trade["exits"]
+    assert (target["exit_reason"], target["qty"], end["exit_reason"], end["qty"]) == (ExitReason.TARGET, 1.0, ExitReason.END, 4.0)
+    assert _recorded_costs(target) == pytest.approx({"commission": 1.6, "spread": 0.2, "slippage": 0.1, "financing": 0.0})
+    assert _recorded_costs(end) == pytest.approx({"commission": 8.4, "spread": 1.68, "slippage": 0.84, "financing": 0.0})
+
+
+def test_open_trade_estimates_its_exit_at_the_taker_percentages_of_the_current_price(percent_cost_cfg):
+    data = _bars([100.0] * 4, [100.0, 111.0, 99.0, 110.0], [110.0] * 4)
+    signals = [{"time": data.index[0], "side": "long", "entry": 100.0, "stop": 80.0}]
+
+    metrics, _ = _run(data, signals, percent_cost_cfg, with_costs=True, risk_reward_ratio=3, risk_pct=20, oos_cutoff=2)
+
+    assert (metrics["Gross"]["Return"], metrics["Net"]["Return"]) == (10.0, 7.27)
+
+
 def test_costs_keep_raw_execution_and_size_from_net_equity(cost_asset_cfg):
     data = _bars(
         [100.0, 100.0, 100.0, 100.0], [100.0, 101.1, 99.5, 100.0], [100.0, 100.0, 100.0, 100.0],
@@ -481,9 +561,6 @@ def test_empty_signals(base_data, test_asset_cfg):
 @pytest.mark.parametrize(
     ("cost", "form"),
     [
-        ("spread", Percent(0.01)),
-        ("slippage", Percent(0.01)),
-        ("commission", TakerMakerPercent(0.05, 0.02)),
         ("financing", Financing.FUNDING),
     ],
 )

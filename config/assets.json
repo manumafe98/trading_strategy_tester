@@ -6,9 +6,9 @@
     "min_qty": 0.001,
     "min_risk_ticks": 1,
     "costs": {
-      "spread": {"points": 5.0},
-      "slippage": {"points": 1.0},
-      "commission": {"cash_per_unit": 0.0},
+      "spread": {"points": 0.1},
+      "slippage": {"percent": 0.01},
+      "commission": {"taker_percent": 0.05, "maker_percent": 0.02},
       "financing": "none"
     },
     "session_timezone": "UTC",

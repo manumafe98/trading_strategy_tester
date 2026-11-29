@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from tester_framework.backtest import run_backtest
-from tester_framework.costs import DataSpread
+from tester_framework.costs import DataSpread, Percent, TakerMakerPercent
 from tester_framework.models import ExitReason, StopDistanceLimits
 from tester_framework.sessions import parse_sessions
 from tests.asset_costs import fixed_costs
@@ -359,3 +359,15 @@ def test_short_peak_is_measured_on_bid(fx_cfg):
     data = _bars(FLAT, ((100.0, 100.1, 98.5, 99.0), (100.2, 100.3, 99.2, 99.4)))
 
     _check(_trade(data, fx_cfg, "short", 102.0), mfe_r=0.75)
+
+
+@pytest.mark.parametrize(
+    ("side", "commission", "slippage", "net_exit"), [("long", 102.75, 20.55, 99.9), ("short", 16.44, 3.288, 105.6055)]
+)
+def test_percentage_costs_use_the_side_each_fill_trades_on(fx_cfg, side, commission, slippage, net_exit):
+    cfg = replace(fx_cfg, costs=replace(fx_cfg.costs, slippage=Percent(0.1), commission=TakerMakerPercent(0.5, 0.2)))
+    data = _bars(FLAT, ((100.0,) * 4, (105.5,) * 4))
+
+    trade = _trade(data, cfg, side, 99.0 if side == "long" else 106.0)
+
+    _check(trade, commission=commission, slippage=slippage, net_exit=net_exit)
