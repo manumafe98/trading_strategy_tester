@@ -7,7 +7,8 @@ import pandas as pd
 
 from strategy.utils.market_structure import market_structure, one_tick_beyond
 from strategy.utils.sr_channels import EXPOSED_CHANNELS, build_channels, validate_widths
-from tester_framework.data import LOCAL_RESAMPLE_RULES, resample_data
+from tester_framework.data import resample_data
+from tester_framework.settings import TIMEFRAMES
 
 
 LOW_TIMEFRAME = "1m"
@@ -159,9 +160,9 @@ def generate_signals(df, asset, timeframe, params):
     tick_size = float(params.get("tick_size", 0))
     if tick_size <= 0:
         raise ValueError("choch_sr requires a positive tick_size strategy parameter")
-    if timeframe not in LOCAL_RESAMPLE_RULES or timeframe == "1d":
+    if timeframe not in TIMEFRAMES or timeframe == "1d":
         raise ValueError(f"choch_sr supports intraday high timeframes only, got {timeframe}")
-    rule = LOCAL_RESAMPLE_RULES[timeframe] or "1min"
+    rule = TIMEFRAMES[timeframe] or "1min"
     if df.empty:
         return pd.DataFrame(columns=OUTPUT_COLUMNS)
 

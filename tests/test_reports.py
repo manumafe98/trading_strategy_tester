@@ -73,7 +73,7 @@ def test_results_index_shows_quick_view_headers_sort_buttons_and_run_notes(monke
         ]
     )
     config = RunConfig(
-        ("ema50",), None, None, None, "60d", "yfinance", "all", "1", "all", "1", 10_000, False, None,
+        ("ema50",), None, None, None, "60d", "all", "1", "all", "1", 10_000, False, None,
         max_trades=2, trade_html=0, days=(2, 0), months=(9, 1),
     )
 
@@ -102,7 +102,7 @@ def test_results_index_shows_quick_view_headers_sort_buttons_and_run_notes(monke
     assert "months January, September" in html
 
     capped_config = RunConfig(
-        ("ema50",), None, None, None, "60d", "yfinance", "all", "1", "all", "1", 10_000, False, None,
+        ("ema50",), None, None, None, "60d", "all", "1", "all", "1", 10_000, False, None,
         trade_html=3,
     )
     capped_html = reports.write_results_html(table, capped_config).read_text(encoding="utf-8")
@@ -110,7 +110,7 @@ def test_results_index_shows_quick_view_headers_sort_buttons_and_run_notes(monke
     assert "session exit on" not in capped_html
 
     session_exit_config = RunConfig(
-        ("ema50",), None, None, "ny_bank", "60d", "yfinance", "all", "1", "all", "1", 10_000, False, None,
+        ("ema50",), None, None, "ny_bank", "60d", "all", "1", "all", "1", 10_000, False, None,
         session_exit=True,
     )
     session_exit_html = reports.write_results_html(table, session_exit_config).read_text(encoding="utf-8")
@@ -118,7 +118,7 @@ def test_results_index_shows_quick_view_headers_sort_buttons_and_run_notes(monke
     assert "target fill" not in capped_html and "intrabar" not in capped_html
 
     fill_rules_config = RunConfig(
-        ("ema50",), None, None, None, "60d", "yfinance", "all", "1", "all", "1", 10_000, False, None,
+        ("ema50",), None, None, None, "60d", "all", "1", "all", "1", 10_000, False, None,
         target_fill="touch", intrabar="stop_first",
     )
     fill_rules_html = reports.write_results_html(table, fill_rules_config).read_text(encoding="utf-8")
@@ -146,12 +146,12 @@ def test_gap_exits_are_marked_in_exit_cell_and_counted_per_variant(monkeypatch, 
             "strategy": "ema50", "data_cache": cache_data(data, str(tmp_path), 0),
             "variants": ((3, "fixed", None), (3, "trailing", None)), "asset": "TEST", "asset_cfg": test_asset_cfg,
             "timeframe": "1h", "low_timeframe": "1h", "operation": "all", "risk_pct": 1, "capital": 10_000,
-            "with_costs": False, "time_period": "1d", "data_source": "local", "max_trades": None, "trade_html": 0,
+            "with_costs": False, "time_period": "1d", "max_trades": None, "trade_html": 0,
             "session": None, "days": (), "months": (), "session_exit": False, "oos_cutoff": None,
             "target_fill": "tick_through", "intrabar": "path", "strategy_params": {}, "params_label": "",
         }
     )
-    config = RunConfig(("ema50",), "TEST", "1h", None, "1d", "local", "all", "3", "fixed,trailing", "1", 10_000, False, None)
+    config = RunConfig(("ema50",), "TEST", "1h", None, "1d", "all", "3", "fixed,trailing", "1", 10_000, False, None)
 
     path = reports.write_results_html(pd.DataFrame(rows), config, result_columns("all"))
     fixed_page, trailing_page = (
@@ -182,7 +182,7 @@ def test_trade_chart_marks_gap_exit(monkeypatch, tmp_path, test_asset_cfg):
             "strategy": "ema50", "data_cache": cache_data(data, str(tmp_path), 0),
             "variants": ((3, "fixed", None),), "asset": "TEST", "asset_cfg": test_asset_cfg,
             "timeframe": "1h", "low_timeframe": "1h", "operation": "all", "risk_pct": 1, "capital": 10_000,
-            "with_costs": False, "time_period": "1d", "data_source": "local", "max_trades": None, "trade_html": 1,
+            "with_costs": False, "time_period": "1d", "max_trades": None, "trade_html": 1,
             "session": None, "days": (), "months": (), "session_exit": False, "oos_cutoff": None,
             "target_fill": "tick_through", "intrabar": "path", "strategy_params": {}, "params_label": "",
         }
@@ -215,7 +215,7 @@ def test_write_results_html_creates_filterable_static_bundle(monkeypatch, tmp_pa
         ]
     )
     config = RunConfig(
-        ("ema50", "orb_candle"), "MES,MNQ", "5m,10m", "london,ny", "60d", "local", "all", "1,2", "fixed,trailing", "MES=0.5,MNQ=1", 10_000, False, None
+        ("ema50", "orb_candle"), "MES,MNQ", "5m,10m", "london,ny", "60d", "all", "1,2", "fixed,trailing", "MES=0.5,MNQ=1", 10_000, False, None
     )
 
     path = reports.write_results_html(table, config)
@@ -306,7 +306,7 @@ def test_variant_trade_history_is_paginated_without_data_loss(monkeypatch, tmp_p
         ]
     )
     config = RunConfig(
-        ("ema50",), "M&ES", "5m", None, "60d", "local", "all", "2", "partial", "1", 10_000,
+        ("ema50",), "M&ES", "5m", None, "60d", "all", "2", "partial", "1", 10_000,
         False, None,
     )
 
@@ -351,7 +351,7 @@ def test_write_results_html_replaces_same_named_bundle(monkeypatch, tmp_path):
     )
     table = pd.DataFrame(columns=["Asset", "High TF", "Low TF", "RR", "Exit Mode", *reports.FINANCIAL_COLUMNS])
     config = RunConfig(
-        ("ema50",), None, None, None, "60d", "local", "all", "1", "fixed", "1", 10_000,
+        ("ema50",), None, None, None, "60d", "all", "1", "fixed", "1", 10_000,
         False, None,
     )
 
@@ -417,7 +417,7 @@ def test_results_index_shows_session_column_and_gross_net_pairs(monkeypatch, tmp
         ]
     )
     config = RunConfig(
-        ("orb_candle",), "MNQ", "5m", "ny=09:30-12:00", "5d", "local", "all", "2", "fixed", "1", 10_000, True, None
+        ("orb_candle",), "MNQ", "5m", "ny=09:30-12:00", "5d", "all", "2", "fixed", "1", 10_000, True, None
     )
 
     path = reports.write_results_html(table, config, columns=["Strategy", "Asset", "High TF", "Low TF", "Session", "RR", "Exit Mode", "Return", "Max DD", "Sharpe Ratio", "Return / DD"])
@@ -454,7 +454,7 @@ def _split_table():
 def test_results_page_shows_split_columns_and_period_ranges_only_in_split_mode(monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
     config = RunConfig(
-        ("ema50",), "MGC", "1h", None, "2021", "local", "all", "1", "fixed", "1", 10_000, True, None,
+        ("ema50",), "MGC", "1h", None, "2021", "all", "1", "fixed", "1", 10_000, True, None,
         oos_start="2021-07-01", select_by="return_dd", select_top=5,
     )
     index = pd.DatetimeIndex(["2021-01-03 23:00", "2021-06-30 20:00", "2021-07-01 22:00", "2021-12-30 21:00"])
@@ -497,7 +497,7 @@ def test_results_page_shows_split_columns_and_period_ranges_only_in_split_mode(m
 def test_results_page_header_names_the_chosen_ranking_metric_and_top_n(monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
     config = RunConfig(
-        ("ema50",), "MGC", "1h", None, "2021", "local", "all", "1", "fixed", "1", 10_000, True, None,
+        ("ema50",), "MGC", "1h", None, "2021", "all", "1", "fixed", "1", 10_000, True, None,
         oos_start="2021-07-01", select_by="sharpe", select_top=2,
     )
     index = pd.DatetimeIndex(["2021-01-03 23:00", "2021-06-30 20:00", "2021-07-01 22:00", "2021-12-30 21:00"])
@@ -516,7 +516,7 @@ def test_results_page_shows_the_stop_distance_column_and_each_variant_page_names
     table = pd.concat([_split_table(), _split_table()], ignore_index=True)
     table["Stop Distance"] = ["0.1-0.5%", ""]
     config = RunConfig(
-        ("ema50",), "MGC", "1h", None, "2021", "local", "all", "1", "fixed", "1", 10_000, True, None, stop_distance="0.1-0.5%"
+        ("ema50",), "MGC", "1h", None, "2021", "all", "1", "fixed", "1", 10_000, True, None, stop_distance="0.1-0.5%"
     )
 
     path = reports.write_results_html(table, config, result_columns("all", include_stop_distance=True))

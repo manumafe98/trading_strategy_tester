@@ -12,7 +12,6 @@ pytest_plugins = ["pytester"]
 @pytest.fixture
 def test_asset_cfg() -> AssetConfig:
     return AssetConfig(
-        ticker="TEST",
         point_value=1.0,
         tick_size=0.1,
         qty_step=1.0,
@@ -30,7 +29,6 @@ def test_asset_cfg() -> AssetConfig:
 @pytest.fixture
 def cost_asset_cfg() -> AssetConfig:
     return AssetConfig(
-        ticker="TEST",
         point_value=1.0,
         tick_size=0.1,
         qty_step=1.0,

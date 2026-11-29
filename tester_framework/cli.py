@@ -41,7 +41,6 @@ class RunConfig:
     high_timeframe: str | None
     sessions: str | None
     time_period: str
-    data_source: str
     operation: str
     risk_reward_ratio: str
     exit_mode: str

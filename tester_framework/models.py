@@ -35,7 +35,6 @@ class IntrabarRule(StrEnum):
 
 @dataclass(frozen=True)
 class AssetConfig:
-    ticker: str
     point_value: float
     tick_size: float
     qty_step: float
@@ -52,8 +51,6 @@ class AssetConfig:
     def __post_init__(self) -> None:
         if self.pip_size is None:
             object.__setattr__(self, "pip_size", self.tick_size)
-        if not self.ticker.strip():
-            raise ValueError("ticker must not be empty")
         for name in ("point_value", "tick_size", "qty_step", "min_qty", "pip_size"):
             raw = getattr(self, name)
             value = float(raw)

@@ -31,7 +31,6 @@ def _task(data, cache_dir, asset_cfg, **overrides):
         "capital": 10_000,
         "with_costs": False,
         "time_period": "1d",
-        "data_source": "local",
         "max_trades": None,
         "trade_html": 0,
         "session": None,
@@ -470,7 +469,7 @@ def test_variant_page_trade_rows_show_period_by_entry_bar_only_in_split_mode(
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path / "results")
     task = _task(data, tmp_path, test_asset_cfg, variants=((1, exit_mode, None),), oos_cutoff=oos_cutoff)
     table = pd.DataFrame(runner.run_variants(task))
-    config = RunConfig(("ema50",), "TEST", "1h", None, "1d", "local", "all", "1", exit_mode, "1", 10_000, False, None)
+    config = RunConfig(("ema50",), "TEST", "1h", None, "1d", "all", "1", exit_mode, "1", 10_000, False, None)
 
     page = (reports.write_results_html(table, config).parent / "variants" / "000000.html").read_text(encoding="utf-8")
 
@@ -540,7 +539,6 @@ def test_failing_runner_test_reports_its_assertion_instead_of_crashing(pytester)
                 lambda _name: SimpleNamespace(generate_signals=generate_signals),
             )
             asset_cfg = AssetConfig(
-                ticker="TEST",
                 point_value=1.0,
                 tick_size=0.1,
                 qty_step=1.0,
@@ -566,7 +564,6 @@ def test_failing_runner_test_reports_its_assertion_instead_of_crashing(pytester)
                 "capital": 10_000,
                 "with_costs": False,
                 "time_period": "1d",
-                "data_source": "local",
                 "max_trades": None,
                 "trade_html": 0,
                 "session": None,
