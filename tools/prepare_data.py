@@ -21,6 +21,15 @@ KLINE_COLUMNS = ["open_time", *PRICES, "volume"]
 KLINE_DTYPES = {"open_time": "int64", **dict.fromkeys([*PRICES, "volume"], "float64")}
 KLINE_FILE_WIDTH = 12
 PRICE_ZIP_PREFIX = "BTCUSDT-1m"
+BIS_FILE = "bis_policy_rates.csv"
+ECB_FILE = "ecb_deposit_rate.csv"
+BIS_DAILY_PERCENT_PER_YEAR = {"FREQ": "D", "UNIT_MEASURE": "368", "UNIT_MULT": "0"}
+RATE_SERIES = {
+    "USD": (BIS_FILE, {**BIS_DAILY_PERCENT_PER_YEAR, "REF_AREA": "US"}),
+    "EUR": (ECB_FILE, {"KEY": "FM.D.U2.EUR.4F.KR.DFR.LEV"}),
+    "GBP": (BIS_FILE, {**BIS_DAILY_PERCENT_PER_YEAR, "REF_AREA": "GB"}),
+}
+MAX_RATE_GAP_DAYS = 10
 
 
 @dataclass
@@ -233,6 +242,67 @@ def prepare_btcusdt_prices(args: argparse.Namespace, report: Report) -> Output |
     return Output(Path("crypto", "BTCUSDT", f"BTCUSDT-{first[:10]}-{last[:10]}-OHLC-1M.csv"), prices)
 
 
+def read_rates(raw: Path, currency: str, report: Report) -> pd.Series | None:
+    name, identity = RATE_SERIES[currency]
+    try:
+        rows = pd.read_csv(raw / name, dtype=str, usecols=[*identity, "TIME_PERIOD", "OBS_VALUE"])
+    except (OSError, ValueError) as exc:
+        report.fail(f"{name} cannot be read: {exc}")
+        return None
+    rows = rows[(rows[list(identity)] == pd.Series(identity)).all(axis=1)].dropna(subset="OBS_VALUE")
+    if rows.empty:
+        report.fail(f"{currency} has no rates in {name}")
+        return None
+    dates = pd.to_datetime(rows["TIME_PERIOD"], format="%Y-%m-%d", errors="coerce")
+    rates = pd.to_numeric(rows["OBS_VALUE"], errors="coerce").astype("float64")
+    invalid_rows = {
+        "invalid dates": dates.isna(),
+        "invalid rates": ~np.isfinite(rates),
+        "duplicate dates": dates.notna() & dates.duplicated(),
+    }
+    for problem, invalid in invalid_rows.items():
+        if invalid.any():
+            report.fail(f"{currency} has {invalid.sum()} {problem}, first {rows.loc[invalid, 'TIME_PERIOD'].iloc[0]}")
+    if any(invalid.any() for invalid in invalid_rows.values()):
+        return None
+    return rates.set_axis(pd.DatetimeIndex(dates)).sort_index()
+
+
+def check_rate_coverage(currency: str, rates: pd.Series, days: pd.DatetimeIndex, report: Report) -> None:
+    start, end = days[0], days[-1]
+    observed = rates.index
+    if observed[0] > start:
+        report.fail(f"{currency} has no rate on or before {start.date()}")
+    until = observed[1:].append(pd.DatetimeIndex([max(observed[-1], end)]))
+    gaps = [(first, last) for first, last in zip(observed, until) if first < end and last > start]
+    longest = max(((last - first).days for first, last in gaps), default=0)
+    report.add(
+        f"{currency}: {len(rates)} rates, {observed[0].date()} to {observed[-1].date()}, longest gap {longest} days"
+    )
+    for first, last in gaps:
+        if (last - first).days > MAX_RATE_GAP_DAYS:
+            report.fail(
+                f"{currency} has no new rate for {(last - first).days} days "
+                f"between {first.date()} and {last.date()}"
+            )
+
+
+def prepare_policy_rates(args: argparse.Namespace, report: Report) -> Output | None:
+    days = pd.date_range(args.start, args.end)
+    if days.empty:
+        report.fail(f"{args.end} is before {args.start}")
+        return None
+    filled = {}
+    for currency in RATE_SERIES:
+        rates = read_rates(args.raw, currency, report)
+        if rates is not None:
+            check_rate_coverage(currency, rates, days, report)
+            filled[currency] = rates.reindex(days, method="ffill")
+    report.add(f"Rows: {len(days)}")
+    rows = pd.DataFrame(filled, index=days).rename_axis("date").reset_index()
+    return Output(Path("forex", "rates", f"policy-rates-{args.start}-{args.end}.csv"), rows)
+
+
 def parse_dates(value: str) -> frozenset[date]:
     return frozenset(date.fromisoformat(item) for item in value.split(","))
 
@@ -253,6 +323,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     prices = steps.add_parser("btcusdt_prices", parents=[shared, accepting], help="merge Binance BTCUSDT 1m zips")
     prices.set_defaults(step=prepare_btcusdt_prices)
+    rates = steps.add_parser("policy_rates", parents=[shared], help="fill daily USD, EUR and GBP policy rates")
+    rates.add_argument("--start", type=date.fromisoformat, required=True, help="first date to write")
+    rates.add_argument("--end", type=date.fromisoformat, required=True, help="last date to write")
+    rates.set_defaults(step=prepare_policy_rates)
     return parser.parse_args(argv)
 
 
