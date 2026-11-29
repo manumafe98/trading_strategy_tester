@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
 import numpy as np
 import pandas as pd
 
 from .analytics import classify_outcome, trade_stats
+from .costs import CostsPaid
 from .data import market_session_starts, session_labels
 from .models import OPERATIONS, AssetConfig, ExitReason, IntrabarRule, Side, StopDistanceLimits, TargetFill
 from .sessions import SessionSpec, session_exit_bars
@@ -124,8 +125,8 @@ def adjusted_entry(price: float, side: Side, cfg: AssetConfig, with_costs: bool)
     return price + extra if side == Side.LONG else price - extra
 
 
-def adjusted_exit(price: float, side: Side, cfg: AssetConfig, with_costs: bool) -> float:
-    extra = cfg.costs.spread_and_slippage_per_fill() if with_costs else 0.0
+def adjusted_exit(price: float, side: Side, cfg: AssetConfig, with_costs: bool, reason: ExitReason) -> float:
+    extra = cfg.costs.spread_and_slippage_per_fill() if with_costs and reason != ExitReason.TARGET else 0.0
     return price - extra if side == Side.LONG else price + extra
 
 
@@ -275,13 +276,19 @@ class _OpenTrade:
         favor, adverse = (highest, lowest) if self.direction > 0 else (lowest, highest)
         return self.stop_between(start, adverse) and self.target_between(start, favor)
 
+    def _market_costs(self, qty: float) -> CostsPaid:
+        return self.cfg.costs.market_fill(qty, self.cfg.point_value) if self.with_costs else CostsPaid()
+
+    def _target_costs(self, qty: float) -> CostsPaid:
+        return self.cfg.costs.target_fill(qty) if self.with_costs else CostsPaid()
+
     def _fill(self, qty: float, raw_exit_price: float, exit_i: int, exit_time, reason: ExitReason, target_r, gap_exit: bool) -> None:
         trade, cfg = self.trade, self.cfg
         raw_exit = float(raw_exit_price)
-        net_exit = adjusted_exit(raw_exit, trade["side"], cfg, self.with_costs)
-        commission = cfg.costs.commission_per_side(qty) * 2 if self.with_costs else 0.0
+        net_exit = adjusted_exit(raw_exit, trade["side"], cfg, self.with_costs, reason)
+        entry_share = self._market_costs(qty)
+        costs = entry_share + (self._target_costs(qty) if reason == ExitReason.TARGET else self._market_costs(qty))
         gross_pnl = (raw_exit - trade["raw_entry"]) * self.direction * qty * cfg.point_value
-        net_pnl = (net_exit - trade["net_entry"]) * self.direction * qty * cfg.point_value - commission
         realized_r = (raw_exit - trade["raw_entry"]) * self.direction / trade["initial_risk"]
         self.exits.append(
             {
@@ -293,7 +300,8 @@ class _OpenTrade:
                 "exit_reason": reason,
                 "qty": qty,
                 "gross_pnl": gross_pnl,
-                "net_pnl": net_pnl,
+                "net_pnl": gross_pnl - costs.total,
+                **asdict(costs),
                 "realized_r": realized_r,
                 "target_r": target_r,
                 "gap_exit": gap_exit,
@@ -329,10 +337,8 @@ class _OpenTrade:
         realized_gross = sum(fill["gross_pnl"] for fill in self.exits)
         realized_net = sum(fill["net_pnl"] for fill in self.exits)
         gross_mtm = (price - trade["raw_entry"]) * self.direction * self.remaining_qty * cfg.point_value
-        net_exit = adjusted_exit(price, trade["side"], cfg, self.with_costs)
-        net_mtm = (net_exit - trade["net_entry"]) * self.direction * self.remaining_qty * cfg.point_value
-        if self.with_costs:
-            net_mtm -= cfg.costs.commission_per_side(self.remaining_qty) * 2
+        entry_and_exit_costs = 2 * self._market_costs(self.remaining_qty).total
+        net_mtm = gross_mtm - entry_and_exit_costs
         return gross_cash + realized_gross + gross_mtm, net_cash + realized_net + net_mtm
 
     def finalize(self) -> dict:
@@ -351,6 +357,7 @@ class _OpenTrade:
                 "exits": exits,
                 "gross_pnl": gross_pnl,
                 "net_pnl": net_pnl,
+                **{cost.name: sum(fill[cost.name] for fill in exits) for cost in fields(CostsPaid)},
                 "realized_r": realized_r,
                 "net_realized_r": net_realized_r,
                 "outcome": classify_outcome(realized_r),
