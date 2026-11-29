@@ -73,6 +73,7 @@ crypto/Binance/            raw zips and checksums
 forex/rates/<one policy-rate CSV>
 forex/rates/raw/           raw BIS and ECB downloads
 forex/<PAIR>/<one bid and ask CSV>
+forex/old_bid/             older bid CSVs that the bid and ask CSVs are built from
 forex/HistData/            raw monthly HistData tick zips
 ```
 
@@ -136,7 +137,7 @@ FX prices are an older bid CSV with ask prices added from HistData ticks:
 ```bash
 FOREX=/path/to/data/forex
 for pair in EURUSD GBPUSD; do
-  "$PY" tools/prepare_data.py fx_prices --pair "$pair" --raw "$FOREX/HistData" --staging /path/to/staging --old "/path/to/old/$pair.csv"
+  "$PY" tools/prepare_data.py fx_prices --pair "$pair" --raw "$FOREX/HistData" --staging /path/to/staging --old "$FOREX/old_bid/$pair-2019-05-05-2026-06-17-OHLC-1M.csv"
 done
 ```
 
