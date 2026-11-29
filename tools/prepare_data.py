@@ -801,7 +801,7 @@ def estimate_spreads(spreads: Spreads, visible: np.ndarray, at: np.ndarray) -> E
     histdata_level = slot_levels(spreads.histdata, both, spreads.slots, at)
     exness_level = slot_levels(spreads.exness.mean(axis=1), both, spreads.slots, at)
     exness = spreads.exness[at]
-    too_small = exness_level * MAX_SPREAD_RATIO < histdata_level
+    too_small = (exness_level <= 0) | (exness_level * MAX_SPREAD_RATIO < histdata_level)
     ratio = histdata_level / np.where(too_small, np.nan, exness_level)
     offset = exness + (histdata_level - exness_level)[:, None]
     scaled = np.where(too_small[:, None], offset, exness * ratio[:, None])

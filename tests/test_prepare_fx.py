@@ -957,6 +957,13 @@ def test_tiny_exness_level_is_moved_instead_of_multiplied(raw, staging, prepare,
     assert "Exness minutes moved because their level is too small for a ratio: 10" in report
 
 
+def test_zero_level_of_both_sources_gives_one_point(raw, staging, prepare):
+    write_three_days(raw, lambda time: 0, lambda time: 0)
+    status, report = prepare()
+    assert status == 0, report
+    assert ask_points_and_source(staging, HOLE[1]) == (1, "exness")
+
+
 def test_exness_level_at_the_ratio_limit_is_multiplied(raw, staging, prepare):
     write_three_days(raw, lambda time: 12, except_at(HOLE[2], 8, lambda time: 4))
     assert prepare()[0] == 0
