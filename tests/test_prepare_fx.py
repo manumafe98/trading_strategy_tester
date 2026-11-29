@@ -924,14 +924,20 @@ def test_minutes_without_either_tick_source_get_the_typical_histdata_spread_of_t
     assert ask_points_and_source(staging, hole[-1]) == (12, "typical")
 
 
-def test_slot_with_too_few_minutes_in_its_month_takes_the_level_of_all_months(raw, staging, prepare):
-    january = [time for day in (30, 31) for time in minutes(f"2024-01-{day} 15:00", 60)]
-    hole, february = minutes("2024-02-01 15:00", 3), minutes("2024-02-01 15:15", 45)
-    write_ticks(raw, spread_ticks(january + february, lambda time: 9 if time.minute < 15 else 4))
-    write_old(raw, old_rows(january + hole + february))
-    status, report = prepare("--accept_dates", "2024-01-30,2024-01-31,2024-02-01")
+@pytest.mark.parametrize(("february_days", "typical"), [((1, 2, 5), 2), ((1, 2), 9)])
+def test_slot_takes_the_level_of_its_month_or_of_all_months_when_its_month_has_too_few_minutes(
+    raw, staging, prepare, february_days, typical
+):
+    january = [time for day in (29, 30, 31) for time in minutes(f"2024-01-{day} 15:00", 60)]
+    february = [time for day in february_days for time in minutes(f"2024-02-{day:02} 15:00", 60)]
+    hole = february[:1]
+    write_ticks(raw, spread_ticks(
+        january + february[1:], lambda time: (9 if time.month == 1 else 2) if time.minute < 15 else 4
+    ))
+    write_old(raw, old_rows(january + february))
+    status, report = prepare("--accept_dates", "2024-01-29,2024-01-30,2024-01-31,2024-02-01,2024-02-02,2024-02-04,2024-02-05")
     assert status == 0, report
-    assert ask_points_and_source(staging, hole[0]) == (9, "typical")
+    assert ask_points_and_source(staging, hole[0]) == (typical, "typical")
 
 
 def test_slot_with_too_few_minutes_in_all_months_takes_the_level_of_all_minutes(raw, staging, prepare):
