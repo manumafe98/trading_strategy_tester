@@ -209,7 +209,7 @@ def test_open_time_off_a_whole_minute_fails(raw, staging, prepare):
     lines = february()
     lines[7] = kline(FEBRUARY_MS + 7 * MINUTE_MS + 1)
     write_month(raw, "2020-02", lines)
-    assert_failed(prepare(), staging, "1 open_time values off a whole minute, first 2020-02-01T00:07:00.001Z")
+    assert_failed(prepare(), staging, "1 rows off a whole minute, first 2020-02-01T00:07:00.001Z")
 
 
 def test_duplicate_minute_fails(raw, staging, prepare):

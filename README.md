@@ -56,6 +56,8 @@ crypto/BTCUSDT/funding/<one funding CSV>
 crypto/Binance/            raw zips and checksums
 forex/rates/<one policy-rate CSV>
 forex/rates/raw/           raw BIS and ECB downloads
+forex/<PAIR>/<one bid and ask CSV>
+forex/Dukascopy/           raw bid and ask downloads
 ```
 
 Binance BTCUSDT prices come from the monthly USDS-M perpetual 1-minute zips on `data.binance.vision`. Download each with its checksum:
@@ -109,6 +111,30 @@ The step fills weekends and holidays forward and never backward. A currency fail
 | EUR | ECB deposit facility rate | ECB Data Portal, [`FM.D.U2.EUR.4F.KR.DFR.LEV`](https://data.ecb.europa.eu/data/datasets/FM/FM.D.U2.EUR.4F.KR.DFR.LEV) | [ECB terms](https://www.ecb.europa.eu/services/using-our-site/disclaimer/html/index.en.html): cite the ECB as the source and state modifications |
 
 The EUR rate is not the BIS euro series, which is the main refinancing rate before September 2024. The only changes made to the sources are the choice of series and the forward fill.
+
+FX prices come from [dukascopy-node](https://www.dukascopy-node.app/config/cli), a third-party tool. Download both sides of both pairs together with identical options: 1-minute, volumes on, filler off (no `--flats`), ISO UTC times. `-to` is exclusive. Do not add `--no-fail-after-retries`, which skips periods that fail. Try one day into another folder first, such as `FROM=2026-06-16 TO=2026-06-17`:
+
+```bash
+RAW=/path/to/data/forex/Dukascopy
+FROM=2019-05-05T22:00Z
+TO=2026-06-18T00:00Z
+for pair in eurusd gbpusd; do
+  for side in bid ask; do
+    npx dukascopy-node -i "$pair" -from "$FROM" -to "$TO" -t m1 -p "$side" -f csv -v -df iso -r 5 \
+      -dir "$RAW" -fn "$pair-m1-$side-2019-05-05-2026-06-17"
+  done
+done
+for pair in EURUSD GBPUSD; do
+  "$PY" tools/prepare_data.py fx_prices --pair "$pair" --raw "$RAW" --staging /path/to/staging --old "/path/to/old/$pair.csv"
+done
+```
+
+The step reads the only `<pair>-m1-bid-*.csv` and the only `<pair>-m1-ask-*.csv` in `--raw`, with the header `timestamp,open,high,low,close,volume` and times like `2019-05-05T22:00:00.000Z`, and writes `timestamp,open,high,low,close,volume,ask_open,ask_high,ask_low,ask_close`. Unprefixed prices and volume are bid. Runs ignore the ask columns for now.
+
+- Only minutes with volume above zero on both sides are kept. Dropped minutes are counted per UTC day; a day fails when more than 5% of the minutes that traded on either side, and at least 30, are on one side only.
+- A gap of more than 60 missing minutes inside the FX week (Sunday 17:00 to Friday 17:00 New York, so a weekend only joins the minutes around it) fails unless it lies within the daily break (16:45-18:15 New York) or `--accept_dates` lists every UTC date its missing minutes fall on. All such gaps are reported. Minutes missing before the first or after the last kept row are not gaps; check the reported range.
+- Ask below bid at an open or close fails, and so do duplicate, unsorted or invalid rows on either side.
+- `--old` compares the fresh bid with an earlier file wherever both have volume above zero, and reports matching, differing and one-sided minutes. Differences never fail the step; an unreadable old file does.
 
 ## Command Examples
 
