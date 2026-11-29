@@ -7,18 +7,24 @@ import re
 
 import pandas as pd
 
+from .costs import Financing
+from .financing import FinancingSchedule, funding_schedule
 from .models import AssetConfig
 from .settings import TIMEFRAMES, default_data_dir
 
 
 __all__ = [
-    "ASK_COLUMNS", "load_data", "market_session_starts", "normalize_data", "require_ask_columns", "session_labels",
-    "time_period_args",
+    "ASK_COLUMNS", "BAR_DURATIONS", "bar_closes", "load_data", "load_financing", "market_session_starts", "normalize_data",
+    "require_ask_columns", "session_labels", "time_period_args",
 ]
 OHLCV = ["open", "high", "low", "close", "volume"]
 ASK_COLUMNS = ["ask_open", "ask_high", "ask_low", "ask_close"]
 RESAMPLE_AGG = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
 OPTIONAL_RESAMPLE_AGG = {"contract": "last", "ask_open": "first", "ask_high": "max", "ask_low": "min", "ask_close": "last"}
+BAR_DURATIONS = {
+    timeframe: pd.Timedelta(minutes=minutes)
+    for timeframe, minutes in {"1m": 1, "2m": 2, "5m": 5, "10m": 10, "15m": 15, "30m": 30, "1h": 60, "1d": 1440}.items()
+}
 CALENDAR_PERIOD = re.compile(r"^(\d{4})(?:-(\d{4}))?$")
 ROLLING_PERIOD = re.compile(r"^[1-9]\d*(d|mo|y)$")
 SUPPORTED_PERIODS = "--time_period must use Nd, Nmo, Ny, max, YYYY, or YYYY-YYYY"
@@ -97,6 +103,13 @@ def market_session_starts(labels: pd.DatetimeIndex, asset_cfg: AssetConfig) -> p
     )
 
 
+def bar_closes(starts: pd.DatetimeIndex, timeframe: str, asset_cfg: AssetConfig) -> pd.DatetimeIndex:
+    if timeframe != "1d":
+        return starts + BAR_DURATIONS[timeframe]
+    labels = session_labels(starts, asset_cfg.session_timezone, asset_cfg.session_start)
+    return market_session_starts(labels + pd.Timedelta(days=1), asset_cfg)
+
+
 def resample_data(df: pd.DataFrame, rule: str | None, asset_cfg: AssetConfig | None = None) -> pd.DataFrame:
     if rule:
         agg = RESAMPLE_AGG | {column: how for column, how in OPTIONAL_RESAMPLE_AGG.items() if column in df}
@@ -149,13 +162,49 @@ def load_local_data(
     return df
 
 
+def load_financing(
+    asset: str,
+    asset_cfg: AssetConfig,
+    timeframe: str,
+    data: pd.DataFrame,
+    data_dir: Path | None = None,
+) -> FinancingSchedule | None:
+    if asset_cfg.costs.financing != Financing.FUNDING:
+        return None
+    path = funding_csv_path(asset, data_dir or default_data_dir())
+    try:
+        data_end = bar_closes(data.index[-1:], timeframe, asset_cfg)[0]
+        return funding_schedule(read_funding_rates(path), data.index[0], data_end)
+    except ValueError as exc:
+        raise ValueError(f"{asset} {timeframe}: {exc}") from exc
+
+
+def read_funding_rates(path: Path) -> pd.Series:
+    df = pd.read_csv(path)
+    missing = [column for column in ("timestamp", "rate") if column not in df]
+    if missing:
+        raise ValueError(f"{path} missing columns: {', '.join(missing)}")
+    if not df.empty and not pd.api.types.is_numeric_dtype(df["rate"]):
+        raise ValueError(f"{path} column rate is not numeric")
+    times = pd.DatetimeIndex(pd.to_datetime(df["timestamp"], utc=True)).tz_convert(None)
+    return pd.Series(df["rate"].to_numpy(dtype=float), index=times)
+
+
 def local_csv_path(asset: str, data_dir: Path) -> Path:
-    matches = sorted(data_dir.glob(f"*/{asset.upper()}/*.csv"))
+    return _only_csv("local", asset, data_dir, f"*/{asset.upper()}/*.csv")
+
+
+def funding_csv_path(asset: str, data_dir: Path) -> Path:
+    return _only_csv("funding", asset, data_dir, f"*/{asset.upper()}/funding/*.csv")
+
+
+def _only_csv(kind: str, asset: str, data_dir: Path, pattern: str) -> Path:
+    matches = sorted(data_dir.glob(pattern))
     if not matches:
-        raise FileNotFoundError(f"No local CSV for {asset} under {data_dir}")
+        raise FileNotFoundError(f"No {kind} CSV for {asset} under {data_dir}")
     if len(matches) > 1:
         found = ", ".join(str(path) for path in matches)
-        raise ValueError(f"Multiple local CSVs for {asset}: {found}")
+        raise ValueError(f"Multiple {kind} CSVs for {asset}: {found}")
     return matches[0]
 
 

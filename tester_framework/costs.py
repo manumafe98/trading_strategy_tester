@@ -121,7 +121,7 @@ SUPPORTED_FORMS = {
     "spread": (Points, Percent, DataSpread.BID_ASK),
     "slippage": (Points, Percent),
     "commission": (CashPerUnit, TakerMakerPercent),
-    "financing": (Financing.NONE,),
+    "financing": (Financing.NONE, Financing.FUNDING),
 }
 
 

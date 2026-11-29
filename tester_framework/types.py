@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TypedDict
 
+from .financing import FinancingSchedule
 from .models import AssetConfig, IntrabarRule, StopDistanceLimits, TargetFill
 from .sessions import SessionSpec
 
@@ -12,6 +13,7 @@ class VariantBatchTask(TypedDict):
     variants: tuple[tuple[float, str, StopDistanceLimits | None], ...]
     asset: str
     asset_cfg: AssetConfig
+    financing: FinancingSchedule | None
     timeframe: str
     low_timeframe: str
     operation: str

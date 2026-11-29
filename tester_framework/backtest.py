@@ -8,8 +8,9 @@ import numpy as np
 import pandas as pd
 
 from .analytics import classify_outcome, trade_stats
-from .costs import CostsPaid
-from .data import market_session_starts, require_ask_columns, session_labels
+from .costs import CostsPaid, Financing
+from .data import BAR_DURATIONS, bar_closes, market_session_starts, require_ask_columns, session_labels
+from .financing import NO_FINANCING, BarFinancing, FinancingSchedule, OpenTradeFinancing
 from .models import OPERATIONS, AssetConfig, ExitReason, IntrabarRule, Side, StopDistanceLimits, TargetFill
 from .sessions import SessionSpec, session_exit_bars
 from .split import entered_in_sample, walk_forward_efficiency
@@ -21,10 +22,6 @@ DEFAULT_RISK = 1.0
 CORE_SIGNAL_COLUMNS = frozenset({"time", "side", "stop", "entry", "stop_entry", "setup_time"})
 ROLL_ENTRY_BLOCK = pd.Timedelta(minutes=60)
 TICK_UNIT_PRECISION = Decimal("1e-6")
-BAR_DURATIONS = {
-    timeframe: pd.Timedelta(minutes=minutes)
-    for timeframe, minutes in {"1m": 1, "2m": 2, "5m": 5, "10m": 10, "15m": 15, "30m": 30, "1h": 60, "1d": 1440}.items()
-}
 TARGET_FILLS = tuple(rule.value for rule in TargetFill)
 INTRABAR_RULES = tuple(rule.value for rule in IntrabarRule)
 
@@ -229,6 +226,7 @@ class _OpenTrade:
     trade: dict
     cfg: AssetConfig
     with_costs: bool
+    financing: OpenTradeFinancing
     target_fill: TargetFill = TargetFill.TICK_THROUGH
     entry_spread: float = 0.0
     stop: float = field(init=False)
@@ -291,6 +289,9 @@ class _OpenTrade:
     def _target_costs(self, price: float, qty: float) -> CostsPaid:
         return self.cfg.costs.target_costs(price, qty, self.cfg.point_value) if self.with_costs else CostsPaid()
 
+    def _financing_costs(self, qty: float) -> CostsPaid:
+        return CostsPaid(financing=self.financing.per_unit * qty * self.cfg.point_value)
+
     def _quoted_spread_costs(self, exit_spread: float, qty: float) -> CostsPaid:
         return CostsPaid(spread=(self.entry_spread + float(exit_spread)) * qty * self.cfg.point_value)
 
@@ -301,7 +302,7 @@ class _OpenTrade:
         net_exit = adjusted_exit(fill_price, trade["side"], cfg, self.with_costs, reason)
         entry_share = self._market_costs(self._entry_price, qty)
         exit_costs = self._target_costs(fill_price, qty) if reason == ExitReason.TARGET else self._market_costs(fill_price, qty)
-        costs = entry_share + exit_costs + self._quoted_spread_costs(exit_spread, qty)
+        costs = entry_share + exit_costs + self._quoted_spread_costs(exit_spread, qty) + self._financing_costs(qty)
         gross_pnl = (raw_exit - trade["raw_entry"]) * self.direction * qty * cfg.point_value
         realized_r = (raw_exit - trade["raw_entry"]) * self.direction / trade["initial_risk"]
         self.exits.append(
@@ -354,7 +355,8 @@ class _OpenTrade:
         entry_costs = self._market_costs(self._entry_price, self.remaining_qty)
         exit_costs = self._market_costs(price + exit_spread, self.remaining_qty)
         quoted_spread_costs = self._quoted_spread_costs(exit_spread, self.remaining_qty)
-        net_mtm = gross_mtm - (entry_costs + exit_costs + quoted_spread_costs).total
+        financing_costs = self._financing_costs(self.remaining_qty)
+        net_mtm = gross_mtm - (entry_costs + exit_costs + quoted_spread_costs + financing_costs).total
         return gross_cash + realized_gross + gross_mtm, net_cash + realized_net + net_mtm
 
     def finalize(self) -> dict:
@@ -464,6 +466,7 @@ def run_backtest(
     target_fill: TargetFill = TargetFill.TICK_THROUGH,
     intrabar: IntrabarRule = IntrabarRule.PATH,
     stop_distance_limits: StopDistanceLimits | None = None,
+    financing: FinancingSchedule | None = None,
 ) -> tuple[dict, list[dict]]:
     if not math.isfinite(risk_reward_ratio) or risk_reward_ratio <= 0:
         raise ValueError("--risk_reward_ratio must be positive")
@@ -485,6 +488,9 @@ def run_backtest(
     validate_calendar_filters(days, months)
     if with_costs:
         asset_cfg.costs.require_supported()
+    financed = with_costs and asset_cfg.costs.financing != Financing.NONE
+    if financed and financing is None:
+        raise ValueError(f"{asset} {timeframe}: costs financing {asset_cfg.costs.financing} needs a financing schedule")
     if data.empty:
         raise ValueError(f"No data for {asset} {timeframe}")
     if oos_cutoff is not None:
@@ -512,6 +518,10 @@ def run_backtest(
     if annualization_timeframe not in BAR_DURATIONS:
         raise ValueError(f"Unknown low timeframe for {asset}: {annualization_timeframe}")
     bar_duration = BAR_DURATIONS[annualization_timeframe]
+    bar_financing = BarFinancing.from_schedule(
+        financing if financed else NO_FINANCING, data.index, bid_bars.opens, bid_bars.closes,
+        lambda starts: bar_closes(starts, annualization_timeframe, asset_cfg),
+    )
 
     bar_count = len(data)
     gross_curve = np.full(bar_count + 1, capital, dtype=float)
@@ -609,7 +619,11 @@ def run_backtest(
             discarded_signals += 1
             continue
 
-        open_trade = _OpenTrade(trade, asset_cfg, with_costs, target_fill, quoted_spread if side == Side.LONG else 0.0)
+        filled_at = bar_closes(data.index[[entry_i]], annualization_timeframe, asset_cfg)[0] if close_entry else entry_time
+        open_trade = _OpenTrade(
+            trade, asset_cfg, with_costs, bar_financing.for_trade(side, filled_at), target_fill,
+            quoted_spread if side == Side.LONG else 0.0,
+        )
         trailing = exit_mode == "trailing"
         for i in range(start_i, bar_count):
             high_first = bid_bars.high_first(i, side)
@@ -619,6 +633,7 @@ def run_backtest(
             open_spread = opened - bid_path[0]
             close_spread = exit_path[-1] - bid_path[-1]
             bar_time = data.index[i]
+            open_trade.financing.accrue_to_bar_start(i)
 
             if open_trade.stop_gapped(opened):
                 open_trade.close(opened, open_spread, i, bar_time, ExitReason.STOP, gap_exit=True)
@@ -659,6 +674,7 @@ def run_backtest(
 
             if open_trade.closed:
                 break
+            open_trade.financing.accrue_to_bar_close(i)
             if session_exit is not None and window_last_bar[i]:
                 open_trade.close(exit_path[-1], close_spread, i, bar_time, ExitReason.SESSION)
                 break
