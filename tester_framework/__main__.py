@@ -218,7 +218,7 @@ def trade_html_count(value: str) -> int:
 
 def time_period_value(value: str) -> str:
     try:
-        time_period_args(value, "yfinance")
+        time_period_args(value)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc)) from None
     return str(value).strip().lower()
@@ -247,7 +247,7 @@ def run(config: RunConfig) -> None:
     asset_configs = load_assets()
     if not config.strategies:
         raise ValueError("--strategies is required")
-    time_period_args(config.time_period, config.data_source)
+    time_period_args(config.time_period)
     if config.operation not in OPERATIONS:
         raise ValueError(f"--operation must be one of {', '.join(OPERATIONS)}; got: {config.operation}")
     if config.target_fill not in TARGET_FILLS:
@@ -352,7 +352,7 @@ def run(config: RunConfig) -> None:
                     timeframe_groups.setdefault(low_timeframe, []).append((strategy_name, strategy, timeframe))
                 for data_timeframe, strategy_timeframes in timeframe_groups.items():
                     status.update(phase="Loading data", detail=f"{asset} {data_timeframe}", total=task_count)
-                    data = load_data(asset, asset_cfg, data_timeframe, config.time_period, config.data_source)
+                    data = load_data(asset, asset_cfg, data_timeframe, config.time_period)
                     cutoff = None
                     if split_mode:
                         try:
@@ -384,7 +384,6 @@ def run(config: RunConfig) -> None:
                                     capital=config.capital,
                                     with_costs=config.with_costs,
                                     time_period=config.time_period,
-                                    data_source=config.data_source,
                                     max_trades=config.max_trades,
                                     trade_html=config.trade_html,
                                     session=session,
@@ -400,8 +399,7 @@ def run(config: RunConfig) -> None:
                             )
                     del data
 
-                if config.data_source == "local":
-                    read_local_csv.cache_clear()
+                read_local_csv.cache_clear()
                 status.update(phase="Backtesting", detail=f"{workers} workers | {asset}", total=task_count)
                 pending_tasks = iter(tasks)
                 active: dict[object, int] = {}
@@ -506,7 +504,6 @@ def parser() -> argparse.ArgumentParser:
         default="60d",
         help="rolling period, calendar year, or inclusive year range such as 2020-2021",
     )
-    p.add_argument("--data_source", default="yfinance", choices=["yfinance", "local"])
     p.add_argument("--days", type=days_arg, default=(), help="comma list of weekdays, e.g. monday,wed")
     p.add_argument("--months", type=months_arg, default=(), help="comma list of months, e.g. january,sep")
     p.add_argument("--operation", default="all", choices=OPERATIONS)
@@ -582,7 +579,6 @@ def main() -> None:
             high_timeframe=args.high_timeframe,
             sessions=args.sessions,
             time_period=args.time_period,
-            data_source=args.data_source,
             operation=args.operation,
             risk_reward_ratio=args.risk_reward_ratio,
             exit_mode=args.exit_mode,

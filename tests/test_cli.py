@@ -103,13 +103,22 @@ def test_calendar_filters_default_empty_and_reject_unknown_values():
         cli.parser().parse_args(["--months", "smarch"])
 
 
-def test_time_period_accepts_calendar_years_and_rejects_bad_ranges():
-    assert cli.parser().parse_args(["--time_period", "2021"]).time_period == "2021"
-    assert cli.parser().parse_args(["--time_period", "2020-2021"]).time_period == "2020-2021"
+@pytest.mark.parametrize("period", ["60d", "6mo", "1y", "max", "2021", "2020-2021"])
+def test_time_period_accepts_rolling_periods_max_and_calendar_years(period):
+    assert cli.parser().parse_args(["--time_period", period]).time_period == period
+
+
+@pytest.mark.parametrize("period", ["2wk", "ytd", "2021-2020", "2021-01-01", "0000", "60x"])
+def test_time_period_rejects_other_forms_and_lists_the_supported_ones(period, capsys):
     with pytest.raises(SystemExit):
-        cli.parser().parse_args(["--time_period", "2021-2020"])
+        cli.parser().parse_args(["--time_period", period])
+    assert "Nd, Nmo, Ny, max, YYYY, or YYYY-YYYY" in capsys.readouterr().err
+
+
+def test_data_source_flag_is_an_unknown_argument(capsys):
     with pytest.raises(SystemExit):
-        cli.parser().parse_args(["--time_period", "2021-01-01"])
+        cli.parser().parse_args(["--data_source", "local"])
+    assert "unrecognized arguments: --data_source local" in capsys.readouterr().err
 
 
 def test_trade_html_defaults_to_unlimited_and_accepts_zero():
@@ -229,7 +238,6 @@ def test_run_rejects_negative_trade_html(monkeypatch, test_asset_cfg):
                 high_timeframe="1h",
                 sessions=None,
                 time_period="1d",
-                data_source="local",
                 operation="all",
                 risk_reward_ratio="1",
                 exit_mode="fixed",
@@ -252,7 +260,6 @@ def test_run_rejects_invalid_calendar_filters(monkeypatch, test_asset_cfg, field
         high_timeframe="1h",
         sessions=None,
         time_period="1d",
-        data_source="local",
         operation="all",
         risk_reward_ratio="1",
         exit_mode="fixed",
@@ -277,7 +284,7 @@ def test_run_loads_low_timeframe_once_for_all_high_timeframes(
     def load_strategy(_name):
         return SimpleNamespace(LOW_TIMEFRAME="5m", generate_signals=lambda *_args, **_kwargs: pd.DataFrame())
 
-    def load_data(asset, _asset_cfg, timeframe, _period, _source):
+    def load_data(asset, _asset_cfg, timeframe, _period):
         load_calls.append((asset, timeframe))
         return base_data
 
@@ -330,7 +337,6 @@ def test_run_loads_low_timeframe_once_for_all_high_timeframes(
             high_timeframe="1h,15m",
             sessions=None,
             time_period="1d",
-            data_source="local",
             operation="all",
             risk_reward_ratio="1",
             exit_mode="fixed",
@@ -429,7 +435,6 @@ def test_run_waits_for_executor_before_temp_cleanup_on_failure(monkeypatch, tmp_
                 high_timeframe="1h",
                 sessions=None,
                 time_period="1d",
-                data_source="local",
                 operation="all",
                 risk_reward_ratio="1",
                 exit_mode="fixed",
@@ -528,7 +533,6 @@ def test_run_requires_strategy_owned_sessions(monkeypatch, test_asset_cfg):
                 high_timeframe="1h",
                 sessions=None,
                 time_period="1d",
-                data_source="local",
                 operation="all",
                 risk_reward_ratio="1",
                 exit_mode="fixed",
@@ -553,7 +557,6 @@ def test_run_rejects_unknown_required_flag(monkeypatch, test_asset_cfg):
                 high_timeframe="1h",
                 sessions=None,
                 time_period="1d",
-                data_source="local",
                 operation="all",
                 risk_reward_ratio="1",
                 exit_mode="fixed",
@@ -572,7 +575,6 @@ def _config(**overrides) -> RunConfig:
         high_timeframe="1h",
         sessions=None,
         time_period="1d",
-        data_source="local",
         operation="all",
         risk_reward_ratio="1",
         exit_mode="fixed",
@@ -641,11 +643,11 @@ def test_run_keeps_previous_results_when_first_data_load_fails(monkeypatch, tmp_
     monkeypatch.setattr(cli, "load_strategy", lambda _name: SimpleNamespace(generate_signals=lambda *_args: None))
 
     def failing_load(*_args):
-        raise RuntimeError("download failed")
+        raise RuntimeError("load failed")
 
     monkeypatch.setattr(cli, "load_data", failing_load)
 
-    with pytest.raises(RuntimeError, match="download failed"):
+    with pytest.raises(RuntimeError, match="load failed"):
         cli.run(_config())
 
     assert previous.read_text() == "previous run"
@@ -962,7 +964,7 @@ def test_split_run_ranks_within_each_strategy_and_asset_with_nan_last_and_marks_
         ]
 
     written = []
-    monkeypatch.setattr(cli, "load_assets", lambda: {"TEST": test_asset_cfg, "OTHER": replace(test_asset_cfg, ticker="OTHER")})
+    monkeypatch.setattr(cli, "load_assets", lambda: {"TEST": test_asset_cfg, "OTHER": test_asset_cfg})
     monkeypatch.setattr(cli, "load_strategy", lambda _name: SimpleNamespace(generate_signals=lambda *_args, **_kwargs: None))
     monkeypatch.setattr(cli, "load_data", lambda *_args: _two_day_data())
     monkeypatch.setattr(cli, "reset_output_dirs", lambda: None)
@@ -1025,7 +1027,7 @@ def _stop_distance_run(monkeypatch, tmp_path, asset_cfg, asset_names=("TEST",), 
     data = _two_day_data()
     signals = pd.DataFrame([{"time": data.index[0], "side": "long", "stop": 99.5}])
     strategy = SimpleNamespace(generate_signals=lambda *_args, **_kwargs: generated.append(True) or signals)
-    monkeypatch.setattr(cli, "load_assets", lambda: {name: replace(asset_cfg, ticker=name) for name in asset_names})
+    monkeypatch.setattr(cli, "load_assets", lambda: dict.fromkeys(asset_names, asset_cfg))
     monkeypatch.setattr(cli, "load_strategy", lambda _name: strategy)
     monkeypatch.setattr(runner, "load_strategy", lambda _name: strategy)
     monkeypatch.setattr(cli, "load_data", lambda *_args: data)

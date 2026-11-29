@@ -23,14 +23,14 @@ TRADES_DIR = ROOT / "trades"
 DATA_DIR_ENV = "TESTER_DATA_DIR"
 
 TIMEFRAMES = {
-    "1m": ("1m", None),
-    "2m": ("2m", None),
-    "5m": ("5m", None),
-    "10m": ("5m", "10min"),
-    "15m": ("15m", None),
-    "30m": ("30m", None),
-    "1h": ("1h", None),
-    "1d": ("1d", None),
+    "1m": None,
+    "2m": "2min",
+    "5m": "5min",
+    "10m": "10min",
+    "15m": "15min",
+    "30m": "30min",
+    "1h": "1h",
+    "1d": "1D",
 }
 
 
@@ -63,7 +63,6 @@ def load_assets() -> dict[str, AssetConfig]:
             if missing_bars:
                 raise ValueError(f"bars_per_year missing timeframes: {', '.join(missing_bars)}")
             assets[name.upper()] = AssetConfig(
-                ticker=str(raw["ticker"]),
                 point_value=float(raw["point_value"]),
                 tick_size=float(raw["tick_size"]),
                 qty_step=float(raw["qty_step"]),

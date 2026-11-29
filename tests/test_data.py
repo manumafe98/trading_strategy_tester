@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import pandas as pd
 import pytest
 
-from tester_framework.data import load_local_data, load_yfinance_data, normalize_data
+from tester_framework.data import load_data, load_local_data, normalize_data
 from tester_framework.models import AssetConfig
 
 
@@ -84,7 +84,7 @@ def test_continuous_futures_keep_chosen_contract_through_resampling(timeframe):
             encoding="utf-8",
         )
         cfg = AssetConfig(
-            ticker="FUT", point_value=1, tick_size=0.1, qty_step=1, min_qty=1, min_risk_ticks=1,
+            point_value=1, tick_size=0.1, qty_step=1, min_qty=1, min_risk_ticks=1,
             spread_points=0, slippage_points=0, commission_per_side=0,
             session_timezone="UTC", session_start="00:00", bars_per_year={"1d": 252},
         )
@@ -118,7 +118,7 @@ def test_daily_resample_uses_session_boundary_across_dst():
             encoding="utf-8",
         )
         cfg = AssetConfig(
-            ticker="TEST", point_value=1, tick_size=0.00001, qty_step=1, min_qty=1, min_risk_ticks=1,
+            point_value=1, tick_size=0.00001, qty_step=1, min_qty=1, min_risk_ticks=1,
             spread_points=0, slippage_points=0, commission_per_side=0,
             session_timezone="America/New_York", session_start="17:00", bars_per_year={"1d": 252},
         )
@@ -145,35 +145,11 @@ def test_calendar_period_filters_local_data_with_inclusive_year_range():
         assert list(local.index) == [pd.Timestamp("2020-01-01"), pd.Timestamp("2021-12-31 23:00:00")]
 
 
-def test_yfinance_calendar_period_uses_dates_and_rolling_period_is_unchanged(monkeypatch):
-    calls = []
-    frame = pd.DataFrame(
-        {"open": [1], "high": [2], "low": [0], "close": [1.5], "volume": [1]},
-        index=pd.DatetimeIndex(["2021-01-04"]),
-    )
-
-    class FakeTicker:
-        def __init__(self, _ticker):
-            pass
-
-        def history(self, **kwargs):
-            calls.append(kwargs)
-            return frame
-
-    monkeypatch.setattr("yfinance.Ticker", FakeTicker)
-
-    load_yfinance_data("TEST", "1d", "2021")
-    load_yfinance_data("TEST", "1d", "2020-2021")
-    load_yfinance_data("TEST", "1d", "60d")
-
-    assert calls[0]["start"] == "2021-01-01"
-    assert calls[0]["end"] == "2022-01-01"
-    assert "period" not in calls[0]
-    assert calls[1]["start"] == "2020-01-01"
-    assert calls[1]["end"] == "2022-01-01"
-    assert calls[2]["period"] == "60d"
-    assert "start" not in calls[2]
-    assert "end" not in calls[2]
+def test_missing_local_data_names_the_asset_and_the_tester_data_dir_searched(tmp_path, monkeypatch, test_asset_cfg):
+    monkeypatch.setenv("TESTER_DATA_DIR", str(tmp_path))
+    with pytest.raises(FileNotFoundError, match="MISSING") as error:
+        load_data("MISSING", test_asset_cfg, "1h", "60d")
+    assert str(tmp_path) in str(error.value)
 
 
 def test_unsupported_local_period_rejected():
@@ -185,7 +161,7 @@ def test_unsupported_local_period_rejected():
             "ts_event,open,high,low,close,volume\n2025-01-01T00:00:00Z,1,2,0,1.5,1\n",
             encoding="utf-8",
         )
-        with pytest.raises(ValueError, match="--time_period for local must use"):
+        with pytest.raises(ValueError, match="--time_period must use Nd, Nmo, Ny, max"):
             load_local_data("FUT", "1m", "60x", data_dir=data_dir)
 
 

@@ -9,7 +9,6 @@ from tester_framework.models import AssetConfig
 
 def config() -> AssetConfig:
     return AssetConfig(
-        ticker="TEST",
         point_value=1,
         tick_size=0.1,
         qty_step=1,

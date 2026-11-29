@@ -32,9 +32,9 @@ Each normal run clears `results/` and `trades/` first, then writes a result bund
 
 When `--operation all` is used, results include total, long, and short trade counts. For `long_only` or `short_only`, only total trades is shown.
 
-Asset aliases, tick/point values, trading-session boundaries, annualization factors, and cost assumptions live in `config/assets.json`. Every configured asset must provide every supported timeframe's `bars_per_year`; there are no cross-market fallbacks.
+Tick/point values, trading-session boundaries, annualization factors, and cost assumptions live in `config/assets.json`. Every configured asset must provide every supported timeframe's `bars_per_year`; there are no cross-market fallbacks.
 
-`--data_source local` reads one CSV per asset from `data/<any folder>/<ASSET>/*.csv` in the checkout, or under the folder the `TESTER_DATA_DIR` environment variable names, such as the main checkout's `data/` from a linked worktree.
+Every run reads one CSV per asset from `data/<any folder>/<ASSET>/*.csv` in the checkout, or under the folder the `TESTER_DATA_DIR` environment variable names, such as the main checkout's `data/` from a linked worktree.
 
 ## Command Examples
 
@@ -122,7 +122,7 @@ A subrange, `name=HH:MM-HH:MM`, is measured from the preset's start and must lie
 
 `--days` and `--months` filter actual filled entries by the normalized data timestamp. Values are case-insensitive full names or three-letter abbreviations, for example `--days monday,wed --months january,sep`. Omit either flag to allow every weekday or month; when both are present, an entry must match both.
 
-`--time_period` accepts rolling periods such as `60d`, `6mo`, and `1y`, plus `max`. A single calendar year such as `2021` selects that full year, and `2020-2021` selects both years inclusively. Calendar years use the same boundaries for yfinance and local CSV data; Yahoo's intraday history limits still apply.
+`--time_period` accepts rolling periods such as `60d`, `6mo`, and `1y`, plus `max`. A single calendar year such as `2021` selects that full year, and `2020-2021` selects both years inclusively.
 
 ## Execution Model
 
@@ -140,7 +140,7 @@ Stops, targets, and trailing stops are rounded conservatively to the asset's tic
 
 Local futures CSVs containing multiple expiries are converted to an unadjusted continuous series. Each trading session uses the highest-volume available contract according to the previous observed session's total-volume ranking. Local daily OHLCV is grouped by the configured market session rather than UTC midnight.
 
-The series is not back-adjusted, so prices match TradingView's default continuous chart, and the price difference between contracts shows as a jump at each roll: the first bar of a market session whose contract differs from the previous bar's (see `docs/adr/0002-roll-exit-not-back-adjustment.md`). A trade still open on the last bar before a roll closes at that bar's close with exit reason `roll`; costs apply as for any exit. Three kinds of signal are discarded and counted in `Discarded`. The first is one that fills less than 60 minutes before the last bar before the roll starts, where a next-open entry and a stop entry fill at their fill bar's start and a close entry at its signal bar's close: the 60 minutes are measured from that last pre-roll bar, not from the roll bar, so the CME daily break between them does not count towards them. On a regular bar grid this is a fill in the last 60 minutes of trading, measured to that bar's close. The second is a signal produced before a roll whose fill would land on or after the roll bar, whatever the bar spacing, because its stop is in the old contract's prices. The third is a stop entry on the roll bar itself, because its level comes from old-contract bars. Indicators still see the jump, and the chosen contract reaches strategies as a numeric `contract` column. Roll handling needs a local CSV with a `symbol` column; yfinance futures such as `MNQ=F` do not expose their roll dates, so they keep hidden roll gaps.
+The series is not back-adjusted, so prices match TradingView's default continuous chart, and the price difference between contracts shows as a jump at each roll: the first bar of a market session whose contract differs from the previous bar's (see `docs/adr/0002-roll-exit-not-back-adjustment.md`). A trade still open on the last bar before a roll closes at that bar's close with exit reason `roll`; costs apply as for any exit. Three kinds of signal are discarded and counted in `Discarded`. The first is one that fills less than 60 minutes before the last bar before the roll starts, where a next-open entry and a stop entry fill at their fill bar's start and a close entry at its signal bar's close: the 60 minutes are measured from that last pre-roll bar, not from the roll bar, so the CME daily break between them does not count towards them. On a regular bar grid this is a fill in the last 60 minutes of trading, measured to that bar's close. The second is a signal produced before a roll whose fill would land on or after the roll bar, whatever the bar spacing, because its stop is in the old contract's prices. The third is a stop entry on the roll bar itself, because its level comes from old-contract bars. Indicators still see the jump, and the chosen contract reaches strategies as a numeric `contract` column. Roll handling needs a CSV with a `symbol` column.
 
 ## Metrics
 
@@ -160,7 +160,7 @@ In split mode the variants of each strategy and asset are ranked on an in-sample
 The result header (console and results page) also shows, for each strategy and asset, how the whole population of variants did out of sample, so the selected variants can be judged against it. `Tried` is the number of variants. `OOS profitable` is the share of variants with an OOS Return above 0. `Equal-weight OOS` is the out-of-sample return of the average of every variant's out-of-sample equity curve, each first rescaled to start at 1, which equals the mean OOS Return. Both use Net with `--with_costs` and Gross without, from the OOS Return as shown (rounded to 2 decimals). A variant with no `OOS Trades` counts as not profitable and contributes a flat curve, even when a spanning trade gives it a non-zero OOS Return.
 
 ```bash
-"$PY" -m tester_framework --strategies ema50 --asset MGC --high_timeframe 1h --time_period 2021 --data_source local --oos_start 2021-07-01 --with_costs
+"$PY" -m tester_framework --strategies ema50 --asset MGC --high_timeframe 1h --time_period 2021 --oos_start 2021-07-01 --with_costs
 ```
 
 A trade still open on the last bar of the loaded data closes at that bar's close with exit reason `end`, after any partial fills it already banked; costs apply as for any exit, and it counts like any other trade. Signals skipped due to invalid stops, bad entries, a close entry on the last bar, a stop entry whose bar never reaches its level, minimum risk, overlap, a setup time before the first high-timeframe bar after the previous exit, a fill in the 60 minutes before a roll or across one, R outside the stop distance limits, or minimum-quantity filters are reported in `Discarded`.
@@ -208,7 +208,7 @@ def calculate_metrics(data, signals, trades, asset, timeframe, params):
     return {"Strategy metric": value}
 ```
 
-`params` contains the strategy parameters, the session window, the effective RR, exit mode, operation, risk percentage, capital, costs flag, time period, data source, and the asset's tick size and pip size. The hook is called even when a variant has no completed trades.
+`params` contains the strategy parameters, the session window, the effective RR, exit mode, operation, risk percentage, capital, costs flag, time period, and the asset's tick size and pip size. The hook is called even when a variant has no completed trades.
 
 ### Strategy parameters
 
@@ -223,7 +223,7 @@ def validate_params(params):  # optional
         raise ValueError("swing_length must be at least 1")
 ```
 
-Defaults must be int, float, bool, str or `None`, and `PARAM_TYPES` types one of int, float, bool or str. The names the engine puts in `params` are reserved: `tick_size`, `pip_size`, `session`, `trade` and the `calculate_metrics` keys `risk_reward_ratio`, `exit_mode`, `operation`, `risk_pct`, `capital`, `with_costs`, `time_period` and `data_source`. Declaring one fails when the strategy loads.
+Defaults must be int, float, bool, str or `None`, and `PARAM_TYPES` types one of int, float, bool or str. The names the engine puts in `params` are reserved: `tick_size`, `pip_size`, `session`, `trade` and the `calculate_metrics` keys `risk_reward_ratio`, `exit_mode`, `operation`, `risk_pct`, `capital`, `with_costs` and `time_period`. Declaring one fails when the strategy loads.
 
 `--strategy_params` sets parameter values as `;`-separated `name=value` items. A `,`-separated list runs every value:
 
@@ -283,7 +283,7 @@ Each signal's `setup_time` is the latest bar before the CHoCH bar on which price
 Every trade carries `touch_to_choch_minutes`, the minutes from the close of the bar where the touch's current uninterrupted contact started to the close of the CHoCH bar. A high-timeframe bar that opens clear of the channel interrupts the contact, and the next contact starts the count again.
 
 - **`max_touch_minutes`** (default `none`, which matches the Pine) keeps a touch from giving a signal once its contact started more than that many minutes before the bar's close. While price stays in the channel the touch stays too old; it can give a signal again only after the contact is interrupted and restarts. So no trade's `touch_to_choch_minutes` exceeds the limit.
-- **`entry_mode`** (default `close`, which matches the Pine) is recorded on every trade. `close` enters at the CHoCH bar's close. `break` confirms every swing break by the wick, a high or low that reaches the stop entry level, and enters with a stop entry one tick beyond the broken swing on the CHoCH bar. The level, the touch and the stop swing all come from earlier bars, so the order could rest before the CHoCH bar opens: the stop swing is the one known on the bar before the CHoCH, not a swing the CHoCH bar itself confirms. The stop entry level is the first tick-grid price at least one tick beyond the swing, so on data off the tick grid (such as yfinance) a wick less than that beyond the swing is not a break. For stop distance limits, see `--stop_distance`.
+- **`entry_mode`** (default `close`, which matches the Pine) is recorded on every trade. `close` enters at the CHoCH bar's close. `break` confirms every swing break by the wick, a high or low that reaches the stop entry level, and enters with a stop entry one tick beyond the broken swing on the CHoCH bar. The level, the touch and the stop swing all come from earlier bars, so the order could rest before the CHoCH bar opens: the stop swing is the one known on the bar before the CHoCH, not a swing the CHoCH bar itself confirms. The stop entry level is the first tick-grid price at least one tick beyond the swing, so on data off the tick grid a wick less than that beyond the swing is not a break. For stop distance limits, see `--stop_distance`.
 - **`stop_source`** (default `last_ll_hh`, which matches the Pine) picks the swing the stop sits one tick beyond and is recorded on every trade. `last_ll_hh` uses the last marked LL for a long and the last marked HH for a short. `last_swing` uses the most recent confirmed swing low for a long and swing high for a short, whatever its label and even after it has been broken. `--stop_distance` limits apply to either.
 - **`touch_buckets`** (default `0-5|5-15|15-30|30-60|60+`) sets the time bands for the strategy metrics: `Trades <band>`, `Win rate <band>` (the percentage of trades with R > 0) and `Avg R <band>`, with net R under `--with_costs` and gross R otherwise. Bands are `[low, high)` minutes, start at 0, leave no gaps or overlaps, and only the last may be open-ended. A band with no trades shows 0 trades and blank win rate and Avg R. Band names add `m`, as in `Win rate 5-15m` and `Avg R 60+m`. Bands are separated by `|`, since `--strategy_params` splits values on `,`: `--strategy_params "touch_buckets=0-10|10+"` sets two bands, and `touch_buckets=0-10|10+,0-30|30+` sweeps two band sets.
 

@@ -10,7 +10,7 @@ from tester_framework.settings import ROOT, default_data_dir
 
 pytestmark = pytest.mark.smoke
 
-COMMON_ARGS = ("--asset", "MGC", "--time_period", "2021", "--data_source", "local", "--operation", "all",
+COMMON_ARGS = ("--asset", "MGC", "--time_period", "2021", "--operation", "all",
                "--risk", "1", "--capital", "10000", "--trade_html", "0")
 
 REFERENCE_RUNS = {

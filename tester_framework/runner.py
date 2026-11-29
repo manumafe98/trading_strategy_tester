@@ -94,7 +94,6 @@ def _run_variant(
         "capital": task["capital"],
         "with_costs": task["with_costs"],
         "time_period": task["time_period"],
-        "data_source": task["data_source"],
     }
     custom_metrics = strategy_metrics(strategy, data, signals, trades, task["asset"], task["timeframe"], params)
     charted = 0

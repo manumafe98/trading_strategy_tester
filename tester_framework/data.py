@@ -14,42 +14,28 @@ from .settings import TIMEFRAMES, default_data_dir
 __all__ = ["load_data", "market_session_starts", "normalize_data", "session_labels", "time_period_args"]
 OHLCV = ["open", "high", "low", "close", "volume"]
 RESAMPLE_AGG = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
-LOCAL_RESAMPLE_RULES = {
-    "1m": None,
-    "2m": "2min",
-    "5m": "5min",
-    "10m": "10min",
-    "15m": "15min",
-    "30m": "30min",
-    "1h": "1h",
-    "1d": "1D",
-}
 CALENDAR_PERIOD = re.compile(r"^(\d{4})(?:-(\d{4}))?$")
-ROLLING_PERIOD = re.compile(r"^[1-9]\d*(d|wk|mo|y)$")
+ROLLING_PERIOD = re.compile(r"^[1-9]\d*(d|mo|y)$")
+SUPPORTED_PERIODS = "--time_period must use Nd, Nmo, Ny, max, YYYY, or YYYY-YYYY"
 
 
-def time_period_args(period: str, data_source: str) -> dict[str, str]:
-    if data_source not in {"yfinance", "local"}:
-        raise ValueError(f"Unknown data_source {data_source}")
+def time_period_args(period: str) -> dict[str, str]:
     value = str(period).strip().lower()
     match = CALENDAR_PERIOD.fullmatch(value)
     if match:
         start_year = int(match.group(1))
         end_year = int(match.group(2) or start_year)
         if end_year < start_year:
-            raise ValueError("--time_period year range must increase")
+            raise ValueError(f"{SUPPORTED_PERIODS}; the year range must increase")
         try:
             start = date(start_year, 1, 1)
             end = date(end_year + 1, 1, 1)
         except ValueError:
-            raise ValueError("--time_period contains an unsupported year") from None
+            raise ValueError(f"{SUPPORTED_PERIODS}; it contains an unsupported year") from None
         return {"start": start.isoformat(), "end": end.isoformat()}
-    if data_source == "yfinance" and (value in {"ytd", "max"} or ROLLING_PERIOD.fullmatch(value)):
+    if value == "max" or ROLLING_PERIOD.fullmatch(value):
         return {"period": value}
-    if data_source == "local" and (value == "max" or re.fullmatch(r"[1-9]\d*(d|mo|y)", value)):
-        return {"period": value}
-    supported = "Nd, Nwk, Nmo, Ny, ytd, max" if data_source == "yfinance" else "Nd, Nmo, Ny, max"
-    raise ValueError(f"--time_period for {data_source} must use {supported}, YYYY, or YYYY-YYYY")
+    raise ValueError(SUPPORTED_PERIODS)
 
 
 def normalize_data(df: pd.DataFrame) -> pd.DataFrame:
@@ -110,35 +96,8 @@ def resample_data(df: pd.DataFrame, rule: str | None, asset_cfg: AssetConfig | N
     return df
 
 
-def load_data(asset: str, asset_cfg: AssetConfig, timeframe: str, period: str, data_source: str = "yfinance") -> pd.DataFrame:
-    if data_source == "yfinance":
-        return load_yfinance_data(asset_cfg.ticker, timeframe, period)
-    if data_source == "local":
-        return load_local_data(asset, timeframe, period, asset_cfg=asset_cfg)
-    raise ValueError(f"Unknown data_source {data_source}")
-
-
-def load_yfinance_data(ticker: str, timeframe: str, period: str) -> pd.DataFrame:
-    import yfinance as yf
-
-    if timeframe not in TIMEFRAMES:
-        raise ValueError(f"Unknown timeframe {timeframe}. Add it to TIMEFRAMES in tester_framework/settings.py")
-    base_interval, resample_rule = TIMEFRAMES[timeframe]
-    period_args = time_period_args(period, "yfinance")
-    try:
-        df = yf.Ticker(ticker).history(interval=base_interval, auto_adjust=False, actions=False, **period_args)
-    except Exception as exc:
-        raise RuntimeError(f"Failed to download {ticker} {timeframe} {period} from yfinance: {exc}") from exc
-    if df.empty:
-        raise ValueError(f"No data for {ticker} {timeframe} {period}")
-    try:
-        df = normalize_data(df)
-    except ValueError as exc:
-        raise ValueError(f"{ticker} {timeframe}: {exc}") from exc
-    df = resample_data(df, resample_rule)
-    if df.empty:
-        raise ValueError(f"No data for {ticker} {timeframe} {period}")
-    return df
+def load_data(asset: str, asset_cfg: AssetConfig, timeframe: str, period: str) -> pd.DataFrame:
+    return load_local_data(asset, timeframe, period, asset_cfg=asset_cfg)
 
 
 def load_local_data(
@@ -148,8 +107,8 @@ def load_local_data(
     data_dir: Path | None = None,
     asset_cfg: AssetConfig | None = None,
 ) -> pd.DataFrame:
-    if timeframe not in LOCAL_RESAMPLE_RULES:
-        raise ValueError(f"Unknown timeframe {timeframe}. Add it to local timeframe rules in tester_framework/data.py")
+    if timeframe not in TIMEFRAMES:
+        raise ValueError(f"Unknown timeframe {timeframe}. Add it to TIMEFRAMES in tester_framework/settings.py")
     path = local_csv_path(asset, data_dir or default_data_dir())
     try:
         df = read_local_csv(
@@ -159,7 +118,7 @@ def load_local_data(
         )
     except ValueError as exc:
         raise ValueError(f"{asset} {timeframe}: {exc}") from exc
-    rule = LOCAL_RESAMPLE_RULES[timeframe]
+    rule = TIMEFRAMES[timeframe]
     if rule == "1D":
         if asset_cfg is None:
             raise ValueError("asset config is required for local daily data")
@@ -231,7 +190,7 @@ def read_local_csv(path: Path, session_timezone: str = "UTC", session_start: str
 
 
 def filter_local_period(df: pd.DataFrame, period: str) -> pd.DataFrame:
-    period_args = time_period_args(period, "local")
+    period_args = time_period_args(period)
     if "start" in period_args:
         start = pd.Timestamp(period_args["start"])
         end = pd.Timestamp(period_args["end"])

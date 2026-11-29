@@ -19,7 +19,6 @@ class VariantBatchTask(TypedDict):
     capital: float
     with_costs: bool
     time_period: str
-    data_source: str
     max_trades: int | None
     trade_html: int | None
     session: SessionSpec | None

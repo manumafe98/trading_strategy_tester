@@ -23,7 +23,6 @@ UNSUPPORTED_SIGNAL_TIMEFRAMES = {
     (name, "1d"): "ORB strategies support intraday timeframes only" for name in ("orb_candle", "orb_combined", "orb_fvg")
 } | {("choch_sr", "1d"): "choch_sr supports intraday high timeframes only"}
 SANITY_ASSET = AssetConfig(
-    ticker="TEST",
     point_value=1.0,
     tick_size=TICK,
     qty_step=1.0,
