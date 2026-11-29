@@ -12,6 +12,7 @@ DEFAULT_TIMEFRAMES = ["1h"]
 FINANCIAL_COLUMNS = ("Return", "Max DD", "Sharpe Ratio", "Return / DD")
 OOS_FINANCIAL_COLUMNS = {"OOS Return": "Return", "OOS Max DD": "Max DD", "OOS Sharpe": "Sharpe Ratio", "OOS Return / DD": "Return / DD"}
 BREAK_EVEN_COLUMN = "Break-even Cost Multiplier"
+ESTIMATED_ASK_COLUMN = "Estimated Ask Trades"
 SPLIT_COLUMNS = ("OOS Trades", *OOS_FINANCIAL_COLUMNS, "IS Rank", "OOS Rank", "WFE", "Spanning", "Selected")
 COST_PAIR_COLUMNS = ("W", "BE", "L", "Win Rate", "Expectancy R", *FINANCIAL_COLUMNS, *OOS_FINANCIAL_COLUMNS, "WFE")
 DEFAULT_SELECT_BY = "return_dd"
@@ -90,6 +91,7 @@ __all__ = [
     "DEFAULT_SELECT_BY",
     "DEFAULT_SELECT_TOP",
     "DEFAULT_TIMEFRAMES",
+    "ESTIMATED_ASK_COLUMN",
     "COST_PAIR_COLUMNS",
     "FINANCIAL_COLUMNS",
     "OOS_FINANCIAL_COLUMNS",

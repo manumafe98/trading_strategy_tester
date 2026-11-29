@@ -6,29 +6,30 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .analytics import analyze_trades, break_even_cost_multiplier, encode_analytics, strategy_metrics
+from .analytics import analyze_trades, break_even_cost_multiplier, encode_analytics, estimated_ask_trades, strategy_metrics
 from .backtest import add_trade_counts, run_backtest
-from .data import ASK_COLUMNS
+from .data import ASK_COLUMNS, ASK_ESTIMATED
 from .models import StopDistanceLimits
 from .reports import write_trade_html
 from .sessions import filter_signals, session_label
-from .settings import BREAK_EVEN_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS
+from .settings import BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS
 from .split import entered_in_sample
 from .strategy_loader import load_strategy
 from .types import VariantBatchTask
 from .utils import variant_parts
 
 CHARTS_PER_PLOTLY_GC = 100
+ENGINE_ONLY_COLUMNS = [*ASK_COLUMNS, ASK_ESTIMATED]
 
 
 def strategy_columns(columns) -> list[str]:
-    return [column for column in columns if column not in ASK_COLUMNS]
+    return [column for column in columns if column not in ENGINE_ONLY_COLUMNS]
 
 
 def cache_data(data: pd.DataFrame, cache_dir: str, cache_id: int) -> tuple[str, str, tuple[str, ...]]:
     if "contract" in data:
         data = data.assign(contract=pd.factorize(data["contract"])[0])
-    columns = strategy_columns(data.columns) + [column for column in data.columns if column in ASK_COLUMNS]
+    columns = strategy_columns(data.columns) + [column for column in data.columns if column in ENGINE_ONLY_COLUMNS]
     if columns != list(data.columns):
         data = data[columns]
     values_path = Path(cache_dir) / f"{cache_id}_values.npy"
@@ -129,7 +130,10 @@ def _run_variant(
     counted = trades if task["oos_cutoff"] is None else [trade for trade in trades if entered_in_sample(trade, task["oos_cutoff"])]
     row = add_trade_counts(metrics, counted, task["operation"], task["with_costs"])
     if task["with_costs"]:
-        row[BREAK_EVEN_COLUMN] = break_even_cost_multiplier(counted, scales_spread=not task["asset_cfg"].costs.uses_bid_ask)
+        uses_bid_ask = task["asset_cfg"].costs.uses_bid_ask
+        row[BREAK_EVEN_COLUMN] = break_even_cost_multiplier(counted, scales_spread=not uses_bid_ask)
+        if uses_bid_ask and ASK_ESTIMATED in data:
+            row[ESTIMATED_ASK_COLUMN] = estimated_ask_trades(counted, data[ASK_ESTIMATED].to_numpy())
         for column in FINANCIAL_COLUMNS:
             row[column] = (metrics["Gross"][column], metrics["Net"][column])
         if task["oos_cutoff"] is not None:

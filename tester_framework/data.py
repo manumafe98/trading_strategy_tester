@@ -14,13 +14,18 @@ from .settings import TIMEFRAMES, default_data_dir
 
 
 __all__ = [
-    "ASK_COLUMNS", "BAR_DURATIONS", "bar_closes", "load_data", "load_financing", "market_session_starts", "normalize_data",
+    "ASK_COLUMNS", "ASK_ESTIMATED", "BAR_DURATIONS", "bar_closes", "load_data", "load_financing", "market_session_starts", "normalize_data",
     "reject_ask_below_bid", "require_ask_columns", "session_labels", "time_period_args",
 ]
 OHLCV = ["open", "high", "low", "close", "volume"]
 ASK_COLUMNS = ["ask_open", "ask_high", "ask_low", "ask_close"]
+ASK_SOURCE = "ask_source"
+REAL_ASK_SOURCE = "histdata"
+ASK_ESTIMATED = "ask_estimated"
 RESAMPLE_AGG = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
-OPTIONAL_RESAMPLE_AGG = {"contract": "last", "ask_open": "first", "ask_high": "max", "ask_low": "min", "ask_close": "last"}
+OPTIONAL_RESAMPLE_AGG = {
+    "contract": "last", "ask_open": "first", "ask_high": "max", "ask_low": "min", "ask_close": "last", ASK_ESTIMATED: "max",
+}
 BAR_DURATIONS = {
     timeframe: pd.Timedelta(minutes=minutes)
     for timeframe, minutes in {"1m": 1, "2m": 2, "5m": 5, "10m": 10, "15m": 15, "30m": 30, "1h": 60, "1d": 1440}.items()
@@ -75,7 +80,7 @@ def normalize_data(df: pd.DataFrame) -> pd.DataFrame:
     if missing:
         raise ValueError(f"Data missing columns: {', '.join(missing)}")
     idx = pd.to_datetime(df.index, utc=True).tz_convert(None)
-    df = df[OHLCV + [column for column in ("contract", *ASK_COLUMNS) if column in df]]
+    df = df[OHLCV + [column for column in ("contract", *ASK_COLUMNS, ASK_ESTIMATED) if column in df]]
     df.index = idx
     df.index.name = "time"
     df = df.dropna(subset=["open", "high", "low", "close"]).sort_index()
@@ -241,6 +246,9 @@ def read_local_csv(path: Path, session_timezone: str = "UTC", session_start: str
     symbol_column = original.get("symbol")
     price_columns = OHLCV + [column for column in ASK_COLUMNS if column in original]
     usecols = [time_column] + [original[column] for column in price_columns]
+    source_column = original.get(ASK_SOURCE)
+    if source_column is not None:
+        usecols.append(source_column)
     if symbol_column is not None:
         usecols.append(symbol_column)
     try:
@@ -254,6 +262,8 @@ def read_local_csv(path: Path, session_timezone: str = "UTC", session_start: str
     for column in price_columns:
         if not pd.api.types.is_numeric_dtype(df[column]):
             raise ValueError(f"{path} column {original[column]} is not numeric")
+    if source_column is not None:
+        df[ASK_ESTIMATED] = (df.pop(source_column) != REAL_ASK_SOURCE).astype(float)
     if symbol_column is not None:
         df = _continuous_futures(df, session_timezone, session_start)
     return normalize_data(df)

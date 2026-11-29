@@ -511,6 +511,20 @@ def test_results_page_shows_the_break_even_cost_multiplier_unpaired_and_unsorted
     assert "Break-even" not in without_costs
 
 
+def test_results_page_shows_estimated_ask_trades_as_a_whole_number(monkeypatch, tmp_path):
+    monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
+    config = RunConfig(("ema50",), "MGC", "1h", None, "2021", "all", "1", "fixed", "1", 10_000, True, None)
+    columns = result_columns("all", with_costs=True, include_estimated_ask=True)
+    shown, missing = (
+        reports.write_results_html(_split_table().assign(**{"Break-even Cost Multiplier": 1.5, "Estimated Ask Trades": count}), config, columns).read_text(encoding="utf-8")
+        for count in (3.0, math.nan)
+    )
+    assert "<th>Estimated Ask Trades</th>" in shown
+    assert '<td class="c"><span class="pill plain">3</span></td>' in shown
+    assert '<td class="c"><span class="pill plain">N/A</span></td>' in missing
+    assert "Estimated Ask Trades" not in result_columns("all", with_costs=True)
+
+
 def test_results_page_header_names_the_chosen_ranking_metric_and_top_n(monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
     config = RunConfig(
