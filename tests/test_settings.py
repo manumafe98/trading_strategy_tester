@@ -11,7 +11,7 @@ from tester_framework.settings import TIMEFRAMES, load_assets
 def test_configured_assets_have_complete_annualization():
     assets = load_assets()
     assert all(set(asset.bars_per_year) >= set(TIMEFRAMES) for asset in assets.values())
-    assert assets["BTCUSD"].bars_per_year["1h"] == 8760
+    assert assets["BTCUSDT"].bars_per_year["1h"] == 8760
     assert assets["EURUSD"].bars_per_year["1h"] == 6048
     assert assets["MGC"].bars_per_year["1h"] == 5796
 
@@ -19,7 +19,7 @@ def test_configured_assets_have_complete_annualization():
 def test_configured_assets_define_min_risk_ticks():
     assets = load_assets()
     assert {name: asset.min_risk_ticks for name, asset in assets.items()} == {
-        "MNQ": 4, "MES": 4, "MGC": 4, "EURUSD": 1, "GBPUSD": 1, "BTCUSD": 1,
+        "MNQ": 4, "MES": 4, "MGC": 4, "EURUSD": 1, "GBPUSD": 1, "BTCUSDT": 1,
     }
 
 
@@ -35,7 +35,7 @@ def test_load_assets_fails_when_min_risk_ticks_missing(tmp_path, monkeypatch):
 def test_configured_pip_sizes_default_to_tick_size_outside_forex():
     assets = load_assets()
     assert {name: asset.pip_size for name, asset in assets.items()} == {
-        "MNQ": 0.25, "MES": 0.25, "MGC": 0.1, "EURUSD": 0.0001, "GBPUSD": 0.0001, "BTCUSD": 0.01,
+        "MNQ": 0.25, "MES": 0.25, "MGC": 0.1, "EURUSD": 0.0001, "GBPUSD": 0.0001, "BTCUSDT": 0.1,
     }
 
 
