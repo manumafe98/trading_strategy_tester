@@ -294,15 +294,16 @@ def test_stop_first_uses_the_exit_side_and_the_leg_reaching_the_stop(fx_cfg, ask
     _check(trade, exit_reason=exit_reason, net_exit=net_exit, raw_exit=raw_exit)
 
 
-def test_long_gross_equals_the_run_on_bid(fx_cfg):
+@pytest.mark.parametrize("exit_mode", ["fixed", "trailing", "partial"])
+def test_long_gross_equals_the_run_on_bid(fx_cfg, exit_mode):
     data = _bars(
         FLAT,
         ((100.0, 100.7, 99.4, 100.4), (100.2, 101.4, 99.5, 100.6)),
         ((100.4, 102.3, 100.1, 102.0), (100.9, 102.9, 100.3, 102.2)),
     )
 
-    with_costs = _trade(data, fx_cfg, "long", 99.3, risk_reward_ratio=3)
-    on_bid = _trade(data, fx_cfg, "long", 99.3, risk_reward_ratio=3, with_costs=False)
+    with_costs = _trade(data, fx_cfg, "long", 99.3, risk_reward_ratio=3, exit_mode=exit_mode)
+    on_bid = _trade(data, fx_cfg, "long", 99.3, risk_reward_ratio=3, exit_mode=exit_mode, with_costs=False)
 
     same = ("raw_entry", "raw_exit", "exit_time", "exit_reason", "qty", "gross_pnl", "realized_r", "mfe_r")
     assert {key: with_costs[key] for key in same} == {key: on_bid[key] for key in same}
@@ -340,19 +341,13 @@ def test_costs_with_invalid_ask_prices_fail(fx_cfg, value, message):
         _run(data, fx_cfg, "long", 99.0)
 
 
-@pytest.mark.parametrize(
-    ("overrides", "message"),
-    [
-        ({"exit_mode": "trailing"}, "trailing exits are not supported yet with costs spread bid_ask"),
-        ({"exit_mode": "partial", "risk_reward_ratio": 2}, "partial exits are not supported yet with costs spread bid_ask"),
-        ({"signal": {"stop_entry": 100.5}}, "stop entries are not supported yet with costs spread bid_ask"),
-    ],
-)
-def test_unsupported_entries_and_exits_fail_only_for_bid_ask_with_costs(fx_cfg, overrides, message):
-    data = _bars(FLAT, FLAT)
-    with pytest.raises(ValueError, match=message):
-        _run(data, fx_cfg, "long", 99.0, **overrides)
-    _run(data, fx_cfg, "long", 99.0, with_costs=False, **overrides)
+@pytest.mark.parametrize(("side", "stop"), [("long", 99.0), ("short", 101.0)])
+@pytest.mark.parametrize("exit_mode", ["fixed", "trailing", "partial"])
+@pytest.mark.parametrize("signal", [{}, {"entry": 100.0}, {"stop_entry": 100.0}])
+def test_every_entry_and_exit_mode_runs_with_costs(fx_cfg, side, stop, exit_mode, signal):
+    trade = _trade(_bars(FLAT, FLAT), fx_cfg, side, stop, signal=signal, exit_mode=exit_mode, risk_reward_ratio=2)
+
+    _check(trade, exit_reason=ExitReason.END, spread=20.0, net_pnl=-20.0)
 
 
 def test_short_peak_is_measured_on_bid(fx_cfg):
@@ -371,3 +366,265 @@ def test_percentage_costs_use_the_side_each_fill_trades_on(fx_cfg, side, commiss
     trade = _trade(data, cfg, side, 99.0 if side == "long" else 106.0)
 
     _check(trade, commission=commission, slippage=slippage, net_exit=net_exit)
+
+
+LONG_STOP_ENTRY_BAR = ((100.0, 102.0, 99.6, 101.5), (100.5, 103.0, 100.0, 102.2))
+
+
+def test_long_stop_entry_fills_at_its_level_on_ask_with_the_bid_at_the_same_fraction(fx_cfg):
+    trade = _trade(
+        _bars(LONG_STOP_ENTRY_BAR), fx_cfg, "long", 99.6, signal={"stop_entry": 101.5},
+        stop_distance_limits=StopDistanceLimits.parse("1.1-1.3%"),
+    )
+
+    _check(
+        trade, entry_i=0, raw_entry=100.8, net_entry=101.5, initial_risk=1.2, target=102.0, qty=83.0,
+        exit_reason=ExitReason.END, raw_exit=101.5, gross_pnl=58.1, spread=58.1, net_pnl=0.0,
+    )
+
+
+def test_long_stop_entry_exits_on_the_bid_remainder_of_its_fill_bar(fx_cfg):
+    trade = _trade(_bars(LONG_STOP_ENTRY_BAR), fx_cfg, "long", 99.6, signal={"stop_entry": 101.5}, risk_reward_ratio=0.5)
+
+    _check(trade, exit_reason=ExitReason.TARGET, net_entry=101.5, raw_exit=101.4, net_exit=101.4)
+
+
+def test_long_stop_entry_triggers_on_ask_alone(fx_cfg):
+    data = _bars(((100.0, 100.4, 99.9, 100.2), (100.2, 100.7, 100.1, 100.4)))
+    signal = {"stop_entry": 100.5}
+
+    assert len(_run(data, fx_cfg, "long", 99.0, signal=signal)[1]) == 1
+    assert _run(data, fx_cfg, "long", 99.0, signal=signal, with_costs=False)[1] == []
+
+
+def test_short_stop_entry_triggers_on_bid_alone(fx_cfg):
+    data = _bars(((100.0, 100.1, 99.4, 99.6), (100.2, 100.3, 99.7, 99.8)))
+
+    trade = _trade(data, fx_cfg, "short", 101.0, signal={"stop_entry": 99.5})
+
+    _check(trade, raw_entry=99.5, net_entry=99.5, raw_exit=99.6, net_exit=99.8)
+
+
+@pytest.mark.parametrize(
+    ("side", "stop", "level", "bar"),
+    [
+        ("long", 99.0, 100.8, ((100.0, 100.4, 99.9, 100.2), (100.2, 100.7, 100.1, 100.4))),
+        ("short", 101.0, 99.5, ((100.0, 100.1, 99.6, 99.8), (100.2, 100.3, 99.7, 100.0))),
+    ],
+)
+def test_stop_entry_whose_entry_side_never_reaches_its_level_is_discarded(fx_cfg, side, stop, level, bar):
+    metrics, trades = _run(_bars(bar), fx_cfg, side, stop, signal={"stop_entry": level})
+
+    assert (metrics["Discarded"], trades) == (1, [])
+
+
+@pytest.mark.parametrize(
+    ("side", "stop", "level", "bar", "raw_entry", "net_entry", "raw_exit", "net_exit"),
+    [
+        pytest.param(
+            "long", 99.0, 100.5, ((100.3, 100.9, 100.2, 100.6), (101.0, 101.6, 100.9, 101.3)), 100.3, 101.0, 100.6, 100.6,
+            id="ask opens beyond the level and bid does not",
+        ),
+        pytest.param(
+            "short", 101.0, 99.5, ((99.2, 99.4, 99.0, 99.1), (99.6, 99.9, 99.4, 99.7)), 99.2, 99.2, 99.1, 99.7,
+            id="bid opens beyond the level and ask does not",
+        ),
+    ],
+)
+def test_stop_entry_gaps_on_the_entry_side_open(fx_cfg, side, stop, level, bar, raw_entry, net_entry, raw_exit, net_exit):
+    trade = _trade(_bars(bar), fx_cfg, side, stop, signal={"stop_entry": level})
+
+    _check(trade, raw_entry=raw_entry, net_entry=net_entry, raw_exit=raw_exit, net_exit=net_exit, exit_reason=ExitReason.END)
+
+
+def _short_stop_entry_bars(ask_close):
+    return _bars(((100.0, 100.4, 98.0, 99.0), (100.5, 101.5, 98.5, ask_close)))
+
+
+@pytest.mark.parametrize("intrabar", ["path", "stop_first"])
+def test_short_stop_entry_ignores_the_ask_high_before_its_fill(fx_cfg, intrabar):
+    trade = _trade(
+        _short_stop_entry_bars(99.6), fx_cfg, "short", 101.0, signal={"stop_entry": 99.2}, risk_reward_ratio=3, intrabar=intrabar
+    )
+
+    _check(
+        trade, raw_entry=99.2, net_entry=99.2, exit_reason=ExitReason.END, raw_exit=99.0, net_exit=99.6, qty=55.0,
+        gross_pnl=11.0, spread=33.0, net_pnl=-22.0,
+    )
+
+
+@pytest.mark.parametrize(
+    ("risk_reward_ratio", "intrabar", "exit_reason", "raw_exit", "net_exit"),
+    [
+        pytest.param(0.2, "path", ExitReason.TARGET, 98.24, 98.8, id="target first"),
+        pytest.param(0.2, "stop_first", ExitReason.STOP, 98.92592593, 101.0, id="stop first"),
+        pytest.param(3, "path", ExitReason.STOP, 98.92592593, 101.0, id="stop on the last leg"),
+    ],
+)
+def test_short_stop_entry_exits_on_ask_from_the_fraction_of_its_fill(
+    fx_cfg, risk_reward_ratio, intrabar, exit_reason, raw_exit, net_exit
+):
+    trade = _trade(
+        _short_stop_entry_bars(101.2), fx_cfg, "short", 101.0, signal={"stop_entry": 99.2},
+        risk_reward_ratio=risk_reward_ratio, intrabar=intrabar,
+    )
+
+    _check(trade, exit_reason=exit_reason, raw_exit=raw_exit, net_exit=net_exit)
+
+
+@pytest.mark.parametrize(("stop", "outcome"), [(99.9, (0, 1)), (100.0, (0, 1)), (100.1, (1, 0))])
+def test_short_stop_entry_is_discarded_by_the_ask_at_its_fill_not_at_the_open(fx_cfg, stop, outcome):
+    data = _short_stop_entry_bars(99.6)
+
+    metrics, trades = _run(data, fx_cfg, "short", stop, signal={"stop_entry": 99.2})
+    assert (len(trades), metrics["Discarded"]) == outcome
+
+    _, trades = _run(data, fx_cfg, "short", stop, signal={"stop_entry": 99.2}, with_costs=False)
+    assert len(trades) == 1
+
+
+def test_long_stop_entry_whose_stop_is_at_or_above_bid_at_its_fill_is_discarded(fx_cfg):
+    metrics, trades = _run(_bars(LONG_STOP_ENTRY_BAR), fx_cfg, "long", 100.9, signal={"stop_entry": 101.5})
+
+    assert (metrics["Discarded"], trades) == (1, [])
+
+
+def test_stop_entry_pays_slippage_beyond_its_level(test_asset_cfg):
+    cfg = _bid_ask(test_asset_cfg, slippage=0.1)
+
+    trade = _trade(_bars(LONG_STOP_ENTRY_BAR), cfg, "long", 99.6, signal={"stop_entry": 101.5})
+
+    _check(trade, net_entry=101.6, net_exit=101.4, spread=58.1, slippage=16.6, net_pnl=-16.6)
+
+
+SHORT_TRAIL_BAR = ((100.0, 100.1, 98.2, 98.4), (100.2, 100.3, 98.4, 98.6))
+
+
+@pytest.mark.parametrize(
+    ("next_bar", "raw_exit", "net_exit", "gap_exit"),
+    [
+        pytest.param(((98.4, 98.9, 98.4, 98.9), (98.6, 99.1, 98.6, 99.1)), 98.7, 98.9, False, id="within the bar"),
+        pytest.param(((98.6,) * 4, (99.0,) * 4), 98.6, 99.0, True, id="ask gaps beyond the stop and bid does not"),
+    ],
+)
+def test_short_trailing_stop_follows_ask(fx_cfg, next_bar, raw_exit, net_exit, gap_exit):
+    trade = _trade(_bars(FLAT, SHORT_TRAIL_BAR, next_bar), fx_cfg, "short", 101.0, exit_mode="trailing", risk_reward_ratio=5)
+
+    _check(trade, exit_reason=ExitReason.STOP, raw_exit=raw_exit, net_exit=net_exit)
+    assert trade["exits"][0]["gap_exit"] is gap_exit
+
+
+@pytest.mark.parametrize(
+    ("side", "stop", "bar", "back"),
+    [
+        pytest.param(
+            "short", 101.0, ((100.0, 100.1, 98.9, 99.0), (100.2, 100.3, 99.1, 99.2)),
+            ((99.0, 100.0, 99.0, 100.0), (99.2, 100.2, 99.2, 100.2)), id="short",
+        ),
+        pytest.param(
+            "long", 99.0, ((100.0, 100.9, 99.9, 100.8), (100.2, 101.5, 100.1, 101.0)),
+            ((100.8, 100.8, 99.9, 99.9), (101.0, 101.0, 100.1, 100.1)), id="long",
+        ),
+    ],
+)
+def test_trailing_does_not_activate_when_only_the_entry_side_reaches_one_r(fx_cfg, side, stop, bar, back):
+    trade = _trade(_bars(FLAT, bar, back), fx_cfg, side, stop, exit_mode="trailing", risk_reward_ratio=5)
+
+    _check(trade, exit_reason=ExitReason.END)
+
+
+def test_short_trailing_stop_updates_at_the_ask_open(fx_cfg):
+    data = _bars(FLAT, FLAT, ((97.5, 98.0, 97.5, 98.0), (98.0, 98.6, 98.0, 98.6)))
+
+    trade = _trade(data, fx_cfg, "short", 101.0, exit_mode="trailing", risk_reward_ratio=5)
+
+    _check(trade, exit_reason=ExitReason.STOP, raw_exit=97.91666667, net_exit=98.5)
+
+
+@pytest.mark.parametrize(
+    ("ask_low", "exit_reason", "raw_exit", "net_exit"),
+    [
+        pytest.param(96.5, ExitReason.END, 98.0, 98.5, id="only bid reaches one R"),
+        pytest.param(96.1, ExitReason.STOP, 96.83333333, 97.1, id="ask reaches one R"),
+    ],
+)
+def test_short_trailing_stop_entry_trails_on_ask_on_its_fill_bar(fx_cfg, ask_low, exit_reason, raw_exit, net_exit):
+    trade = _trade(
+        _bars(((100.0, 100.4, 96.0, 98.0), (100.5, 101.5, ask_low, 98.5))), fx_cfg, "short", 100.2,
+        signal={"stop_entry": 98.2}, exit_mode="trailing", risk_reward_ratio=5,
+    )
+
+    _check(trade, raw_entry=98.2, exit_reason=exit_reason, raw_exit=raw_exit, net_exit=net_exit)
+
+
+def test_short_partial_takes_each_target_and_the_remaining_stop_on_ask(fx_cfg):
+    data = _bars(
+        FLAT, ((100.0, 100.1, 98.5, 98.9), (100.2, 100.3, 98.7, 99.1)), ((98.9, 100.4, 98.9, 100.4), (99.1, 101.2, 99.1, 101.2))
+    )
+
+    trade = _trade(data, fx_cfg, "short", 101.0, exit_mode="partial", risk_reward_ratio=2)
+
+    target, stop = trade["exits"]
+    _check(target, exit_reason=ExitReason.TARGET, qty=50.0, raw_exit=98.8, net_exit=99.0, gross_pnl=60.0, spread=10.0)
+    _check(
+        stop, exit_reason=ExitReason.STOP, qty=50.0, raw_exit=100.25714286, net_exit=101.0, gross_pnl=-12.85714286,
+        spread=37.14285714,
+    )
+    assert trade["net_pnl"] == pytest.approx(0.0, abs=1e-9)
+    _check(trade, gross_pnl=47.14285714, spread=47.14285714, mfe_r=1.35, realized_r=0.47142857, giveback_r=0.87857143)
+
+
+def test_short_partial_targets_on_one_leg_each_use_their_own_fraction(fx_cfg):
+    data = _bars(FLAT, ((100.0, 100.0, 97.0, 97.5), (100.2, 100.2, 97.7, 98.2)))
+
+    trade = _trade(data, fx_cfg, "short", 101.0, exit_mode="partial", risk_reward_ratio=2)
+
+    assert [fill["raw_exit"] for fill in trade["exits"]] == pytest.approx([98.56, 97.36])
+    assert [fill["net_exit"] for fill in trade["exits"]] == pytest.approx([99.0, 98.0])
+    _check(trade, mfe_r=2.04, realized_r=2.04, giveback_r=0.0, spread=54.0)
+
+
+@pytest.mark.parametrize(
+    ("target_fill", "raw_exits", "net_exits"), [("tick_through", [98.5, 97.5], [99.0, 98.0]), ("touch", [97.0, 97.0], [97.5, 97.5])]
+)
+def test_short_partial_targets_gap_on_the_ask_open(fx_cfg, target_fill, raw_exits, net_exits):
+    data = _bars(FLAT, FLAT, ((97.0,) * 4, (97.5,) * 4))
+
+    trade = _trade(data, fx_cfg, "short", 101.0, exit_mode="partial", risk_reward_ratio=2, target_fill=target_fill)
+
+    assert [fill["raw_exit"] for fill in trade["exits"]] == pytest.approx(raw_exits)
+    assert [fill["net_exit"] for fill in trade["exits"]] == pytest.approx(net_exits)
+
+
+def test_short_partial_closes_its_remainder_on_ask_at_the_end(fx_cfg):
+    data = _bars(FLAT, ((100.0, 100.1, 98.5, 98.9), (100.2, 100.3, 98.7, 99.1)))
+
+    trade = _trade(data, fx_cfg, "short", 101.0, exit_mode="partial", risk_reward_ratio=2)
+
+    _check(trade["exits"][1], exit_reason=ExitReason.END, qty=50.0, raw_exit=98.9, net_exit=99.1)
+
+
+def test_long_partial_pays_the_entry_spread_once_across_its_exits(fx_cfg):
+    data = _bars(FLAT, ((100.0, 101.2, 99.9, 101.0), (100.2, 102.5, 100.1, 101.2)))
+
+    trade = _trade(data, fx_cfg, "long", 99.0, exit_mode="partial", risk_reward_ratio=2)
+
+    assert [(fill["exit_reason"], fill["qty"], fill["raw_exit"]) for fill in trade["exits"]] == [
+        (ExitReason.TARGET, 50.0, 101.0), (ExitReason.END, 50.0, 101.0)
+    ]
+    assert [fill["spread"] for fill in trade["exits"]] == pytest.approx([10.0, 10.0])
+
+
+def test_short_peak_includes_the_bid_of_a_stop_gap_on_ask_alone(fx_cfg):
+    trade = _trade(_bars(FLAT, FLAT, ((99.0,) * 4, (101.3,) * 4)), fx_cfg, "short", 101.0)
+
+    _check(trade, exit_reason=ExitReason.STOP, realized_r=1.0, mfe_r=1.0, giveback_r=0.0)
+
+
+def test_short_peak_includes_the_bid_of_a_stop_first_exit(fx_cfg):
+    trade = _trade(
+        _short_stop_entry_bars(101.2), fx_cfg, "short", 101.0, signal={"stop_entry": 99.2}, risk_reward_ratio=0.2,
+        intrabar="stop_first",
+    )
+
+    _check(trade, realized_r=0.15226337, mfe_r=0.15226337, giveback_r=0.0)
