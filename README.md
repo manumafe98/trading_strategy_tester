@@ -72,7 +72,6 @@ forex/rates/<one policy-rate CSV>
 forex/rates/raw/           raw BIS and ECB downloads
 forex/<PAIR>/<one bid and ask CSV>
 forex/HistData/            raw monthly HistData tick zips
-forex/Exness/              raw yearly Exness tick zips
 ```
 
 Binance BTCUSDT prices come from the monthly USDS-M perpetual 1-minute zips on `data.binance.vision`. Download each with its checksum:
@@ -127,24 +126,22 @@ The step fills weekends and holidays forward and never backward. A currency fail
 
 The EUR rate is not the BIS euro series, which is the main refinancing rate before September 2024. The EUR series was confirmed to have a value for every calendar day from 2019-05-01 to 2026-06-30, so it needs no forward fill in that range. The only changes made to the sources are the choice of series and the forward fill.
 
-FX prices are an older bid CSV with ask prices added from two tick sources:
+FX prices are an older bid CSV with ask prices added from HistData ticks:
 
 - The bid CSV, 1-minute rows of `timestamp,open,high,low,close,volume` in ISO UTC.
 - [HistData](https://www.histdata.com/download-free-forex-data/?/ascii/tick-data-quotes) monthly "ASCII / Tick Data Quotes" zips, one per pair and month in one folder, named like `HISTDATA_COM_ASCII_EURUSD_T201906.zip`. Each holds `DAT_ASCII_EURUSD_T_201906.csv`, with rows of `YYYYMMDD HHMMSSmmm,bid,ask,0` and no header, and a text status file that the step does not read.
-- Exness yearly tick zips, one per pair and year in one folder, named like `Exness_EURUSD_2023.zip`. Each holds `Exness_EURUSD_2023.csv` with the header `Exness,Symbol,Timestamp,Bid,Ask` and UTC times. They hold no volume.
 
 ```bash
 FOREX=/path/to/data/forex
 for pair in EURUSD GBPUSD; do
-  "$PY" tools/prepare_data.py fx_prices --pair "$pair" --raw "$FOREX/HistData" --exness_raw "$FOREX/Exness" --staging /path/to/staging --old "/path/to/old/$pair.csv"
+  "$PY" tools/prepare_data.py fx_prices --pair "$pair" --raw "$FOREX/HistData" --staging /path/to/staging --old "/path/to/old/$pair.csv"
 done
 ```
 
 The step writes `timestamp,open,high,low,close,volume,ask_open,ask_high,ask_low,ask_close,ask_source` with one row for every row of the bid CSV whose volume is above zero. Bid prices and `volume` are copied unchanged, so `volume` means what it means in the bid CSV, not a tick count. Each minute's ask is the first of:
 
 1. `histdata`: the HistData ask bar, when the HistData bid bar of the minute equals the bid CSV on all four prices.
-2. `exness`: the bid plus the Exness spread of the minute, scaled to HistData's usual level.
-3. `typical`: the bid plus the typical HistData spread.
+2. `typical`: the bid plus the typical HistData spread.
 
 `ask_source` records the choice and is ignored by the loader. Strategies see only the bid columns, and the engine reads ask only with costs on and spread `"bid_ask"`. A row with a blank ask price, an invalid ask range or an ask price below its bid price fails to load.
 
@@ -156,18 +153,12 @@ HistData:
 - Ticks outside the bid CSV's range, its first to last row with zero-volume rows included, are dropped and counted. A day without certain hours is placed, only to judge it, at the hours of the nearest days before and after it: it is dropped when it lies outside the range. Inside the range, a day the bid CSV has no minutes for fails unless `--accept_dates` lists every UTC date it touches; its ticks are then dropped and counted.
 - A month fails when fewer than 99.9% of the minutes it shares with the bid CSV match on all four bid prices. Minutes on one side only are counted and do not fail. Bid CSV minutes outside the months of the zips are counted apart.
 
-Exness:
+Typical spread:
 
-- A year of the bid CSV without a zip, a wrong zip or inner file name, a wrong header, another symbol, an unreadable tick, a tick outside the year of its zip and a tick with ask below bid fail. A zero spread is allowed. Sorting, duplicates, their counts and dropping ticks outside the bid CSV's range follow HistData.
-- The UTC clock is checked per UTC month. For each shift of -14 to 12 hours, the median difference between the Exness bid close and the bid CSV's close is taken over the minutes they share. Unless zero hours alone has the smallest median, the month fails.
-
-Scaling Exness spreads, which its feed smooths in normal hours:
-
-- Spreads are measured in points of 0.00001 at the open, high, low and close. A minute's spread, for finding a level, is the mean of the four. A level is the median over the minutes of one New York calendar month and 15-minute New York slot. With fewer than 30 minutes there, it is the slot's median over all months; with fewer than 30 there too, it is the median of all minutes.
-- Both levels for scaling, Exness and HistData, use only minutes that have both sources. The typical spread is the level of all minutes that have HistData.
-- `ratio` multiplies each of the four Exness spreads by the HistData level over the Exness level. `offset` adds the HistData level minus the Exness level. Both keep spikes. Where the HistData level is more than 3 times the Exness level, which includes an Exness level of zero, `ratio` adds the offset instead, and the report counts those minutes.
-- No estimated spread is narrower than one point, the smallest spread in the sampled HistData ticks. Estimated asks are rounded to 0.00001, and the high and low are widened to hold the other prices.
-- A held-out test picks between the two. It hides one in ten of the UTC hours whose rows are all `histdata`, with a fixed seed, and leaves them out of every level. It estimates the hidden minutes that Exness has, and the scaling with the lower mean absolute error over their four prices is used. The report gives the median, 95%, 99% and mean errors of `ratio`, `offset` and `typical` in pips, for normal hours and for the daily break (16:45-18:15 New York). Exness minutes without any held-out minute fail.
+- A minute's spread is the mean of ask minus bid at the open, high, low and close, in points of 0.00001. The typical spread is the median over the `histdata` minutes of one New York calendar month and 15-minute New York slot. With fewer than 30 minutes there, it is the slot's median over all months; with fewer than 30 there too, it is the median of all minutes.
+- It is added to all four bid prices, never narrower than one point, the smallest spread in the sampled HistData ticks, and rounded to 0.00001. It has no spikes, so an estimated ask is too low in fast markets.
+- A held-out test hides one in ten of the UTC hours whose rows are all `histdata`, with a fixed seed, and leaves them out of every median. The report gives the median, 95%, 99% and mean error of the estimated ask in pips, for normal hours and for the daily break (16:45-18:15 New York).
+- Exness yearly ticks were tried as a second source and dropped: scaled to HistData's level, their ask had a larger mean and 99% held-out error than the typical spread on both pairs.
 
 The output:
 

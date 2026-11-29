@@ -7,8 +7,7 @@ import re
 import sys
 import zipfile
 import zlib
-from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -41,12 +40,6 @@ OLD_FX_DTYPES = {"timestamp": "str", **dict.fromkeys([*PRICES, "volume"], "float
 OLD_FX_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 TICK_COLUMNS = ["file_time", "bid", "ask", "unused"]
 TICK_DTYPES = {0: "str", 1: "float64", 2: "float64"}
-EXNESS_DTYPES = {
-    "Exness": "category", "Symbol": "category", "Timestamp": "str", "Bid": "float64", "Ask": "float64"
-}
-EXNESS_TIME_FORMAT = "%Y-%m-%d %H:%M:%S.%fZ"
-EXNESS_TIME_PATTERN = r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}Z"
-EXNESS_CHUNK_TICKS = 1_000_000
 ZIP_ERRORS = (ValueError, OSError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error)
 TICK_TIME_FORMAT = "%Y%m%d %H%M%S%f"
 TICK_TIME_PATTERN = r"\d{8} (?:[01]\d|2[0-3])[0-5]\d[0-5]\d{4}"
@@ -64,10 +57,9 @@ MIN_SPREAD_POINTS = 1
 SLOT_MINUTES = 15
 SLOTS_PER_DAY = 24 * 60 // SLOT_MINUTES
 MIN_SLOT_MINUTES = 30
-MAX_SPREAD_RATIO = 3
 HELD_OUT_ONE_HOUR_IN = 10
 HELD_OUT_SEED = 109
-ASK_SOURCES = ["histdata", "exness", "typical"]
+ASK_SOURCES = ["histdata", "typical"]
 ASK_COLUMNS = {price: f"ask_{price}" for price in PRICES}
 
 
@@ -129,33 +121,9 @@ class FxMonth(NamedTuple):
     old_minutes: int
 
 
-class ExnessZip(NamedTuple):
-    path: Path
-    year: int
-
-
 class Slots(NamedTuple):
     by_month: np.ndarray
     of_day: np.ndarray
-
-
-class Spreads(NamedTuple):
-    histdata: np.ndarray
-    exness: np.ndarray
-    slots: Slots
-
-    def has_histdata(self) -> np.ndarray:
-        return ~np.isnan(self.histdata)
-
-    def has_exness(self) -> np.ndarray:
-        return ~np.isnan(self.exness[:, 0])
-
-
-class Estimates(NamedTuple):
-    ratio: np.ndarray
-    offset: np.ndarray
-    typical: np.ndarray
-    too_small_for_ratio: np.ndarray
 
 
 Step = Callable[[argparse.Namespace, Report], Output | None]
@@ -653,10 +621,7 @@ def report_stretches_without_histdata(times: np.ndarray, sources: np.ndarray, re
     report.add(f"Stretches of {LISTED_MINUTES_WITHOUT_HISTDATA} minutes or more without histdata: {len(stretches)}")
     for stretch in stretches:
         first, last = iso_utc(stretch[[0, -1]])
-        exness = (sources[np.searchsorted(times, stretch)] == "exness").sum()
-        report.add(
-            f"  {first} to {last}, {len(stretch)} minutes ({exness} exness, {len(stretch) - exness} typical)"
-        )
+        report.add(f"  {first} to {last}, {len(stretch)} minutes")
 
 
 def report_ask_sources(times: np.ndarray, sources: np.ndarray, report: Report) -> None:
@@ -668,115 +633,6 @@ def report_ask_sources(times: np.ndarray, sources: np.ndarray, report: Report) -
     for periods in (np.full(len(months), "all"), months.astype("datetime64[Y]").astype(str), months.astype(str)):
         for period, row in counts.groupby(periods).sum().iterrows():
             report.add(f"  {period}: {', '.join(f'{count} {source}' for source, count in row.items())}")
-
-
-def yearly_exness_zips(raw: Path, pair: str, old: OldBid, report: Report) -> list[ExnessZip]:
-    prefix = f"Exness_{pair}_"
-    zips = []
-    for path in sorted(raw.glob(f"{prefix}*.zip")):
-        named = re.fullmatch(rf"{prefix}(\d{{4}})\.zip", path.name)
-        if named is None:
-            report.fail(f"{path.name} is not named {prefix}YYYY.zip")
-            continue
-        zips.append(ExnessZip(path, int(named.group(1))))
-    old_years = np.array([old.first_row, old.last_row], dtype="datetime64[ms]").astype("datetime64[Y]")
-    years = np.array([str(file.year) for file in zips], dtype="datetime64[Y]")
-    missing = np.setdiff1d(np.arange(old_years[0], old_years[1] + 1), years)
-    if len(missing):
-        report.fail(f"No {pair} Exness zip for {describe_runs(missing)}")
-    report.add(f"Exness files: {len(zips)}")
-    return zips
-
-
-def exness_ticks(rows: pd.DataFrame, pair: str, year: int) -> pd.DataFrame:
-    if list(rows.columns) != list(EXNESS_DTYPES):
-        raise ValueError(f"unexpected header {','.join(map(str, rows.columns))}")
-    if rows.isna().any(axis=None):
-        raise ValueError("a row has a missing value")
-    if not ((rows["Exness"] == "exness").all() and (rows["Symbol"] == pair).all()):
-        raise ValueError(f"a row is not exness {pair}")
-    if not rows["Timestamp"].str.fullmatch(EXNESS_TIME_PATTERN).all():
-        raise ValueError("a time is not YYYY-MM-DD HH:MM:SS.mmmZ")
-    prices = rows[["Bid", "Ask"]].to_numpy()
-    if not (np.isfinite(prices) & (prices > 0)).all():
-        raise ValueError("a price is not a positive number")
-    times = pd.to_datetime(rows["Timestamp"], format=EXNESS_TIME_FORMAT).dt.as_unit("ms").astype("int64")
-    start, end = month_bounds_ms(f"{year}-01", f"{year}-12")
-    outside = (~times.between(start, end, inclusive="left")).sum()
-    if outside:
-        raise ValueError(f"{outside} ticks outside {year}")
-    return pd.DataFrame({"file_time": times, "bid": rows["Bid"], "ask": rows["Ask"]})
-
-
-def read_exness_chunks(file: ExnessZip, pair: str) -> Iterator[pd.DataFrame]:
-    with zipfile.ZipFile(file.path) as archive:
-        members = archive.namelist()
-        if members != [f"{file.path.stem}.csv"]:
-            raise ValueError(f"unexpected files inside: {', '.join(members) or 'none'}")
-        with archive.open(members[0]) as member:
-            for rows in pd.read_csv(member, dtype=EXNESS_DTYPES, chunksize=EXNESS_CHUNK_TICKS):
-                yield exness_ticks(rows, pair, file.year)
-
-
-def exness_months(
-    file: ExnessZip, pair: str, old: OldBid, report: Report
-) -> tuple[dict[np.datetime64, list[pd.DataFrame]], int]:
-    chunks_by_month = defaultdict(list)
-    crossed = outside = 0
-    try:
-        for ticks in read_exness_chunks(file, pair):
-            crossed += (ticks["ask"] < ticks["bid"]).sum()
-            in_range = old.in_range(ticks["file_time"].to_numpy() // MINUTE_MS * MINUTE_MS)
-            outside += (~in_range).sum()
-            kept = ticks[in_range]
-            months = kept["file_time"].to_numpy().astype("datetime64[ms]").astype("datetime64[M]")
-            for month in np.unique(months):
-                chunks_by_month[month].append(kept[months == month])
-    except ZIP_ERRORS as exc:
-        report.fail(f"{file.path.name} cannot be read: {exc}")
-        return {}, outside
-    if crossed:
-        report.fail(f"{file.path.name} has {crossed} ticks with ask below bid")
-    return chunks_by_month, outside
-
-
-def check_exness_clock(bars: pd.DataFrame, old: OldBid, label: str, report: Report) -> None:
-    times = bars.index.to_numpy()
-    points = pd.Series({
-        hours: (bars["close"] - old.bars["close"].reindex(times + hours * HOUR_MS).to_numpy()).abs().median()
-        for hours in CANDIDATE_HOURS
-    }).dropna().mul(POINTS_PER_PRICE).round(2)
-    best = points.index[points == points.min()].tolist()
-    if not best:
-        report.add(f"  no minutes shared with {old.name} at any hour shift")
-        return
-    others = points.drop(best)
-    report.add(
-        f"  best hour shift {', '.join(map(str, best))}, median close difference "
-        f"{points.min() / POINTS_PER_PIP:.2f} pips, next best {others.min() / POINTS_PER_PIP:.2f}"
-    )
-    if best != [0]:
-        report.fail(f"{label}: best hour shift is {', '.join(map(str, best))}, not 0")
-
-
-def exness_spread_points(files: list[ExnessZip], pair: str, old: OldBid, report: Report) -> pd.DataFrame:
-    months, outside = [], 0
-    for file in files:
-        chunks_by_month, outside_year = exness_months(file, pair, old, report)
-        outside += outside_year
-        for month in sorted(chunks_by_month):
-            label = f"Exness {month}"
-            bars = minute_bars(pd.concat(chunks_by_month.pop(month)), label, report)
-            check_exness_clock(bars, old, label, report)
-            shared = bars[np.isin(bars.index, old.bars.index)]
-            months.append(spread_points(shared[PRICES], shared[list(ASK_COLUMNS.values())]))
-    report.add(f"Exness ticks outside the range of {old.name} dropped: {outside}")
-    return pd.concat(months) if months else pd.DataFrame(columns=PRICES, dtype="float64")
-
-
-def spread_points(bid: pd.DataFrame, ask: pd.DataFrame) -> pd.DataFrame:
-    points = (ask.to_numpy() - bid.to_numpy()) * POINTS_PER_PRICE
-    return pd.DataFrame(points.round(2), index=bid.index, columns=PRICES)
 
 
 def new_york_slots(local: pd.DatetimeIndex) -> Slots:
@@ -795,87 +651,47 @@ def slot_levels(spreads: np.ndarray, known: np.ndarray, slots: Slots, at: np.nda
     return np.where(np.isnan(levels), values.median(), levels)
 
 
-def estimate_spreads(spreads: Spreads, visible: np.ndarray, at: np.ndarray) -> Estimates:
-    typical = slot_levels(spreads.histdata, visible, spreads.slots, at)
-    both = visible & spreads.has_exness()
-    histdata_level = slot_levels(spreads.histdata, both, spreads.slots, at)
-    exness_level = slot_levels(spreads.exness.mean(axis=1), both, spreads.slots, at)
-    exness = spreads.exness[at]
-    too_small = (exness_level <= 0) | (exness_level * MAX_SPREAD_RATIO < histdata_level)
-    ratio = histdata_level / np.where(too_small, np.nan, exness_level)
-    offset = exness + (histdata_level - exness_level)[:, None]
-    scaled = np.where(too_small[:, None], offset, exness * ratio[:, None])
-    return Estimates(scaled, offset, np.repeat(typical[:, None], len(PRICES), axis=1), too_small)
-
-
 def estimated_ask(bid: np.ndarray, spreads: np.ndarray) -> np.ndarray:
-    points = bid * POINTS_PER_PRICE + np.maximum(spreads, MIN_SPREAD_POINTS)
-    ask = np.round(points) / POINTS_PER_PRICE
-    high, low = PRICES.index("high"), PRICES.index("low")
-    ask[:, high], ask[:, low] = ask.max(axis=1), ask.min(axis=1)
-    return ask
+    points = bid * POINTS_PER_PRICE + np.maximum(spreads, MIN_SPREAD_POINTS)[:, None]
+    return np.round(points) / POINTS_PER_PRICE
 
 
-def choose_scaling(
-    bid: np.ndarray, real_ask: np.ndarray, spreads: Spreads, times: np.ndarray, report: Report
-) -> str | None:
+def report_held_out_errors(
+    bid: np.ndarray, real_ask: np.ndarray, spreads: np.ndarray, slots: Slots, times: np.ndarray, report: Report
+) -> None:
     hours = times // HOUR_MS
-    has_histdata = spreads.has_histdata()
+    has_histdata = ~np.isnan(spreads)
     complete = np.setdiff1d(hours[has_histdata], hours[~has_histdata])
     count = len(complete) // HELD_OUT_ONE_HOUR_IN
     report.add(f"Held-out hours: {count} of {len(complete)}, seed {HELD_OUT_SEED}")
     if not count:
-        return None
+        return
     hidden = np.isin(hours, np.random.default_rng(HELD_OUT_SEED).choice(complete, size=count, replace=False))
-    at = np.flatnonzero(hidden & spreads.has_exness())
-    if not len(at):
-        return None
-    estimates = estimate_spreads(spreads, has_histdata & ~hidden, at)
-    errors = {
-        name: np.abs(estimated_ask(bid[at], getattr(estimates, name)) - real_ask[at]) * POINTS_PER_PRICE / POINTS_PER_PIP
-        for name in ("ratio", "offset", "typical")
-    }
+    at = np.flatnonzero(hidden)
+    typical = slot_levels(spreads, has_histdata & ~hidden, slots, at)
+    error = np.abs(estimated_ask(bid[at], typical) - real_ask[at]) * POINTS_PER_PRICE / POINTS_PER_PIP
     daily_break = in_daily_break(new_york(times[at]))
-    report.add("Held-out ask errors against HistData in pips, over open, high, low and close:")
+    report.add("Held-out typical ask errors against HistData in pips, over open, high, low and close:")
     for part, inside in (("normal hours", ~daily_break), ("daily break", daily_break)):
-        report.add(f"  {part}, {inside.sum()} minutes:")
         if inside.any():
-            for name, error in errors.items():
-                median, p95, p99 = np.quantile(error[inside], [0.5, 0.95, 0.99])
-                mean = error[inside].mean()
-                report.add(f"    {name}: median {median:.2f}, 95% {p95:.2f}, 99% {p99:.2f}, mean {mean:.2f}")
-    means = {name: round(errors[name].mean(), 6) for name in ("ratio", "offset")}
-    chosen = min(means, key=means.get)
-    report.add(
-        f"Exness spreads scaled by {chosen}, mean held-out error over all these minutes: "
-        f"{', '.join(f'{name} {mean:.4f}' for name, mean in means.items())}"
-    )
-    return chosen
+            median, p95, p99 = np.quantile(error[inside], [0.5, 0.95, 0.99])
+            report.add(
+                f"  {part}, {inside.sum()} minutes: median {median:.2f}, 95% {p95:.2f}, 99% {p99:.2f}, "
+                f"mean {error[inside].mean():.2f}"
+            )
 
 
-def fill_ask(old: OldBid, histdata: pd.DataFrame, exness: pd.DataFrame, report: Report) -> pd.DataFrame | None:
+def fill_ask(old: OldBid, histdata: pd.DataFrame, report: Report) -> pd.DataFrame:
     times = old.bars.index.to_numpy()
     bid = old.bars[PRICES].to_numpy()
     ask = histdata.reindex(times).to_numpy(copy=True)
-    histdata_spreads = ((ask - bid) * POINTS_PER_PRICE).round(2).mean(axis=1)
-    spreads = Spreads(histdata_spreads, exness.reindex(times).to_numpy(), new_york_slots(new_york(times)))
-    scaling = choose_scaling(bid, ask, spreads, times, report)
-    has_histdata, has_exness = spreads.has_histdata(), spreads.has_exness()
-    sources = np.select([has_histdata, has_exness], ASK_SOURCES[:2], ASK_SOURCES[2])
+    spreads = ((ask - bid) * POINTS_PER_PRICE).round(2).mean(axis=1)
+    slots = new_york_slots(new_york(times))
+    report_held_out_errors(bid, ask, spreads, slots, times, report)
+    has_histdata = ~np.isnan(spreads)
+    sources = np.where(has_histdata, *ASK_SOURCES)
     at = np.flatnonzero(~has_histdata)
-    from_exness = has_exness[at]
-    if from_exness.any() and scaling is None:
-        report.fail("No held-out minutes to choose how Exness spreads are scaled")
-        return None
-    estimates = estimate_spreads(spreads, has_histdata, at)
-    if scaling == "ratio":
-        moved = (estimates.too_small_for_ratio & from_exness).sum()
-        report.add(f"Exness minutes moved because their level is too small for a ratio: {moved}")
-    scaled = estimates.offset if scaling == "offset" else estimates.ratio
-    chosen = np.where(from_exness[:, None], scaled, estimates.typical)
-    below = (chosen < MIN_SPREAD_POINTS).any(axis=1)
-    report.add(f"Estimated minutes raised to a spread of {MIN_SPREAD_POINTS} point: {below.sum()}")
-    ask[at] = estimated_ask(bid[at], chosen)
+    ask[at] = estimated_ask(bid[at], slot_levels(spreads, has_histdata, slots, at))
     report_ask_sources(times, sources, report)
     report_stretches_without_histdata(times, sources, report)
     filled = pd.DataFrame(ask, index=old.bars.index, columns=list(ASK_COLUMNS.values()))
@@ -961,10 +777,7 @@ def prepare_fx_prices(args: argparse.Namespace, report: Report) -> Output | None
     if duplicated.any():
         report.fail_rows(histdata.index[duplicated].to_numpy(), "duplicate minutes")
         return None
-    exness = exness_spread_points(yearly_exness_zips(args.exness_raw, args.pair, old, report), args.pair, old, report)
-    ask = fill_ask(old, histdata, exness, report)
-    if ask is None:
-        return None
+    ask = fill_ask(old, histdata, report)
     rows = pd.concat([old.bars, ask], axis=1).rename_axis("timestamp").reset_index()
     times = rows["timestamp"].to_numpy()
     report.add(f"Rows: {len(rows)}")
@@ -1010,7 +823,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     fx = steps.add_parser("fx_prices", parents=[shared, accepting], help="add ask prices to a bid CSV")
     fx.add_argument("--pair", choices=FX_PAIRS, required=True)
     fx.add_argument("--old", type=Path, required=True, help="bid price CSV to add ask prices to")
-    fx.add_argument("--exness_raw", type=Path, required=True, help="folder holding the Exness zips")
     fx.set_defaults(step=prepare_fx_prices)
     return parser.parse_args(argv)
 

@@ -13,7 +13,6 @@ import pytest
 from tester_framework.data import load_data
 from tools.prepare_data import main
 
-EXNESS_HEADER = '"Exness","Symbol","Timestamp","Bid","Ask"'
 HEADER = "timestamp,open,high,low,close,volume"
 STAGED = "forex/EURUSD/EURUSD-2024-01-10-2024-01-10-BID-ASK-OHLC-1M.csv"
 JANUARY_ZIP = "HISTDATA_COM_ASCII_EURUSD_T202401.zip"
@@ -87,42 +86,6 @@ def write_old(raw: Path, lines: list[str], header: str = HEADER) -> None:
     (raw.parent / "old.csv").write_text("\n".join([header, *lines]) + "\n")
 
 
-def exness_tick(utc: str | pd.Timestamp, bid: str, ask: str) -> str:
-    return f'"exness","EURUSD","{pd.Timestamp(utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]}Z",{bid},{ask}'
-
-
-def exness_ticks(times: Iterable[pd.Timestamp], points: Callable[[pd.Timestamp], int]) -> list[str]:
-    return [
-        exness_tick(time, price_text(price_points(time)), price_text(price_points(time) + points(time)))
-        for time in times
-    ]
-
-
-def write_exness_zip(raw: Path, name: str, members: dict[str, str]) -> Path:
-    folder = raw.parent / "exness"
-    folder.mkdir(exist_ok=True)
-    path = folder / name
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-        for member, text in members.items():
-            archive.writestr(member, text)
-    return path
-
-
-def write_exness(raw: Path, lines: list[str], year: int = 2024, header: str = EXNESS_HEADER) -> Path:
-    stem = f"Exness_EURUSD_{year}"
-    return write_exness_zip(raw, f"{stem}.zip", {f"{stem}.csv": "".join(f"{line}\n" for line in [header, *lines])})
-
-
-def write_exness_for_first_old_minutes(raw: Path) -> None:
-    traded = [
-        row.split(",") for row in (raw.parent / "old.csv").read_text().splitlines()
-        if re.match(r"\d{4}-\d\d-\d\dT\d\d:\d\d:00\.000Z,", row) and not row.endswith(",0")
-    ]
-    first_by_year = {row[0][:4]: row for row in reversed(traded)}
-    for year, row in first_by_year.items():
-        write_exness(raw, [exness_tick(row[0][:19], row[4], row[4])], int(year))
-
-
 def write_matching(raw: Path, times: list[pd.Timestamp], hours: int = 5) -> None:
     write_ticks(raw, minute_ticks(times, hours))
     write_old(raw, old_rows(times))
@@ -141,10 +104,7 @@ def staging(tmp_path) -> Path:
 @pytest.fixture
 def prepare(raw, staging, capsys):
     def run(*extra: str) -> tuple[int, str]:
-        old, exness = raw.parent / "old.csv", raw.parent / "exness"
-        if old.exists() and not exness.exists():
-            write_exness_for_first_old_minutes(raw)
-        sources = ["--raw", str(raw), "--exness_raw", str(exness), "--old", str(old)]
+        sources = ["--raw", str(raw), "--old", str(raw.parent / "old.csv")]
         status = main(["fx_prices", "--pair", "EURUSD", "--staging", str(staging), *sources, *extra])
         return status, capsys.readouterr().out
 
@@ -456,7 +416,7 @@ def test_stretches_of_30_minutes_without_histdata_are_listed(raw, prepare, missi
     write_old(raw, old_rows(times))
     status, report = prepare()
     assert status == 0, report
-    stretch = f"  2024-01-10T10:50:00.000Z to 2024-01-10T{last}:00.000Z, {missing} minutes (0 exness, {missing} typical)"
+    stretch = f"  2024-01-10T10:50:00.000Z to 2024-01-10T{last}:00.000Z, {missing} minutes"
     assert report.splitlines().count(stretch) == count
     assert f"Stretches of 30 minutes or more without histdata: {count}" in report
 
@@ -465,7 +425,7 @@ def test_stretch_without_histdata_continues_where_the_old_file_also_lacks_minute
     times = minutes("2024-01-10 10:00", 100)
     write_ticks(raw, minute_ticks(times[:50] + times[85:]))
     write_old(raw, old_rows(times[:65] + times[70:]))
-    assert "  2024-01-10T10:50:00.000Z to 2024-01-10T11:24:00.000Z, 30 minutes (0 exness, 30 typical)" in prepare()[1].splitlines()
+    assert "  2024-01-10T10:50:00.000Z to 2024-01-10T11:24:00.000Z, 30 minutes" in prepare()[1].splitlines()
 
 
 def test_stretch_without_histdata_ends_at_a_histdata_minute(raw, prepare):
@@ -479,7 +439,7 @@ def test_stretch_without_histdata_crosses_the_file_time_month_end(raw, prepare):
     times = minutes("2024-02-01 04:30", 100)
     write_ticks(raw, minute_ticks(times[:10] + times[50:]))
     write_old(raw, old_rows(times))
-    assert "  2024-02-01T04:40:00.000Z to 2024-02-01T05:19:00.000Z, 40 minutes (0 exness, 40 typical)" in prepare()[1].splitlines()
+    assert "  2024-02-01T04:40:00.000Z to 2024-02-01T05:19:00.000Z, 40 minutes" in prepare()[1].splitlines()
 
 
 def test_old_file_minutes_outside_the_months_of_the_zips_are_counted_apart(raw, prepare):
@@ -824,25 +784,21 @@ def test_existing_output_is_never_overwritten(raw, staging, prepare):
 
 def test_inputs_are_unchanged_after_passing_and_failing_runs(raw, prepare):
     write_matching(raw, TEN)
-    write_exness(raw, exness_ticks(TEN, lambda time: 6))
-    paths = [*raw.iterdir(), *(raw.parent / "exness").iterdir(), raw.parent / "old.csv"]
+    paths = [*raw.iterdir(), raw.parent / "old.csv"]
     before = [hashlib.sha256(path.read_bytes()).digest() for path in paths]
     assert prepare()[0] == 0
     assert prepare()[0] != 0
-    assert [*raw.iterdir(), *(raw.parent / "exness").iterdir(), raw.parent / "old.csv"] == paths
+    assert [*raw.iterdir(), raw.parent / "old.csv"] == paths
     assert [hashlib.sha256(path.read_bytes()).digest() for path in paths] == before
 
 
-@pytest.mark.parametrize("missing", ["--old", "--exness_raw"])
-def test_old_file_and_exness_folder_are_required(raw, staging, missing):
-    options = {"--raw": raw, "--staging": staging, "--old": raw, "--exness_raw": raw}
-    given = [text for option, path in options.items() if option != missing for text in (option, str(path))]
+def test_old_file_is_required(raw, staging):
     with pytest.raises(SystemExit):
-        main(["fx_prices", "--pair", "EURUSD", *given])
+        main(["fx_prices", "--pair", "EURUSD", "--raw", str(raw), "--staging", str(staging)])
 
 
 def test_unknown_pair_is_rejected(raw, staging):
-    folders = ["--raw", str(raw), "--staging", str(staging), "--old", "old.csv", "--exness_raw", str(raw)]
+    folders = ["--raw", str(raw), "--staging", str(staging), "--old", "old.csv"]
     with pytest.raises(SystemExit):
         main(["fx_prices", "--pair", "USDJPY", *folders])
 
@@ -871,23 +827,12 @@ def spread_ticks(times: Iterable[pd.Timestamp], points: SpreadPoints) -> list[st
     ]
 
 
-def except_at(time: pd.Timestamp, special: int, usual: SpreadPoints) -> SpreadPoints:
-    return lambda other: special if other == time else usual(other)
-
-
 def uneven(time: pd.Timestamp) -> int:
     return 23 if time.minute % 7 == 0 else 4
 
 
-def write_three_days(
-    raw: Path,
-    histdata: SpreadPoints,
-    exness: SpreadPoints,
-    histdata_hole: Iterable[pd.Timestamp] = HOLE,
-    exness_hole: Iterable[pd.Timestamp] = (),
-) -> None:
-    write_ticks(raw, spread_ticks([time for time in THREE_DAYS if time not in histdata_hole], histdata))
-    write_exness(raw, exness_ticks([time for time in THREE_DAYS if time not in exness_hole], exness))
+def write_three_days(raw: Path, histdata: SpreadPoints, hole: Iterable[pd.Timestamp] = HOLE) -> None:
+    write_ticks(raw, spread_ticks([time for time in THREE_DAYS if time not in hole], histdata))
     write_old(raw, old_rows(THREE_DAYS))
 
 
@@ -897,31 +842,14 @@ def ask_points_and_source(staging: Path, time: pd.Timestamp) -> tuple[int, str]:
     return ask - price_points(time), row[10]
 
 
-@pytest.mark.parametrize(("exness", "chosen", "spike"), [
-    pytest.param(lambda time: uneven(time) * 2, "ratio", 20, id="ratio"),
-    pytest.param(lambda time: uneven(time) + 6, "offset", 34, id="offset"),
-])
-def test_exness_spreads_are_scaled_the_way_with_the_lower_held_out_error_and_keep_spikes(
-    raw, staging, prepare, exness, chosen, spike
-):
-    write_three_days(raw, uneven, except_at(HOLE[2], 40, exness))
-
-    status, report = prepare()
-
-    assert status == 0, report
-    assert ask_points_and_source(staging, HOLE[1]) == (4, "exness")
-    assert ask_points_and_source(staging, HOLE[2]) == (spike, "exness")
-    assert ask_points_and_source(staging, THREE_DAYS[5]) == (4, "histdata")
-    assert f"Exness spreads scaled by {chosen}" in report
-
-
-def test_minutes_without_either_tick_source_get_the_typical_histdata_spread_of_their_slot(raw, staging, prepare):
+def test_minutes_without_histdata_get_its_typical_spread_of_their_slot(raw, staging, prepare):
     hole = [*HOLE, *minutes("2024-01-10 11:00", 5)]
-    write_three_days(raw, lambda time: time.hour + 1, lambda time: 9, hole, hole)
+    write_three_days(raw, lambda time: time.hour + 1, hole)
     status, report = prepare()
     assert status == 0, report
     assert ask_points_and_source(staging, HOLE[0]) == (11, "typical")
     assert ask_points_and_source(staging, hole[-1]) == (12, "typical")
+    assert ask_points_and_source(staging, THREE_DAYS[0]) == (1, "histdata")
 
 
 @pytest.mark.parametrize(("february_days", "typical"), [((1, 2, 5), 2), ((1, 2), 9)])
@@ -947,195 +875,36 @@ def test_slot_with_too_few_minutes_in_all_months_takes_the_level_of_all_minutes(
     assert ask_points_and_source(staging, TEN[9]) == (5, "typical")
 
 
-@pytest.mark.parametrize(("level", "spike"), [(0, 24), (1, 23)])
-def test_tiny_exness_level_is_moved_instead_of_multiplied(raw, staging, prepare, level, spike):
-    write_three_days(raw, lambda time: 20, except_at(HOLE[2], 4, lambda time: level))
+def test_zero_typical_spread_gives_one_point(raw, staging, prepare):
+    write_three_days(raw, lambda time: 0)
     status, report = prepare()
     assert status == 0, report
-    assert ask_points_and_source(staging, HOLE[1]) == (20, "exness")
-    assert ask_points_and_source(staging, HOLE[2]) == (spike, "exness")
-    assert "Exness minutes moved because their level is too small for a ratio: 10" in report
-
-
-def test_zero_level_of_both_sources_gives_one_point(raw, staging, prepare):
-    write_three_days(raw, lambda time: 0, lambda time: 0)
-    status, report = prepare()
-    assert status == 0, report
-    assert ask_points_and_source(staging, HOLE[1]) == (1, "exness")
-
-
-def test_exness_level_at_the_ratio_limit_is_multiplied(raw, staging, prepare):
-    write_three_days(raw, lambda time: 12, except_at(HOLE[2], 8, lambda time: 4))
-    assert prepare()[0] == 0
-    assert ask_points_and_source(staging, HOLE[2]) == (24, "exness")
-
-
-def test_moved_spread_never_falls_below_one_point(raw, staging, prepare):
-    write_three_days(raw, uneven, except_at(HOLE[2], 1, lambda time: uneven(time) + 6))
-    status, report = prepare()
-    assert status == 0, report
-    assert ask_points_and_source(staging, HOLE[2]) == (1, "exness")
-
-
-def test_estimated_ask_bar_stays_valid_when_the_spread_changes_inside_the_minute(raw, staging, prepare):
-    write_three_days(raw, lambda time: 10, lambda time: 10)
-    changing = [("1.10000", "1.10050"), ("1.10010", "1.10015"), ("1.10002", "1.10004")]
-    write_exness(raw, exness_ticks([time for time in THREE_DAYS if time != HOLE[0]], lambda time: 10) + [
-        exness_tick(HOLE[0] + pd.Timedelta(seconds=second), *sides) for second, sides in enumerate(changing)
-    ])
-    old = old_rows(THREE_DAYS)
-    old[THREE_DAYS.index(HOLE[0])] = f"{iso(HOLE[0])},1.10010,1.10010,1.10000,1.10002,1"
-    write_old(raw, old)
-
-    status, report = prepare()
-
-    assert status == 0, report
-    (row,) = [row for row in staged_rows(staging) if row.startswith(iso(HOLE[0]))]
-    assert row.endswith(",1.1006,1.1006,1.10004,1.10004,exness")
-
-
-def test_exness_spreads_without_held_out_hours_to_judge_their_scaling_fail(raw, staging, prepare):
-    times = minutes("2024-01-10 10:00", 30)
-    write_ticks(raw, minute_ticks(times[10:]))
-    write_old(raw, old_rows(times))
-    write_exness(raw, exness_ticks(times, lambda time: 6))
-    assert_failed(prepare(), staging, "No held-out minutes to choose how Exness spreads are scaled")
+    assert ask_points_and_source(staging, HOLE[1]) == (1, "typical")
 
 
 def test_hidden_hours_do_not_count_towards_the_levels_that_estimate_them(raw, prepare):
     days = [f"2024-01-{day:02}" for day in (8, 9, 10, 11, 12, 15, 16, 17, 18, 19)]
     points = {time: 10 * number for number, day in enumerate(days, 1) for time in minutes(f"{day} 15:00", 60)}
     write_ticks(raw, spread_ticks(points, points.__getitem__))
-    write_exness(raw, exness_ticks(points, lambda time: 2 * points[time]))
     write_old(raw, old_rows(points))
     status, report = prepare("--accept_dates", ",".join([*days, "2024-01-14"]))
     assert status == 0, report
     assert "Held-out hours: 1 of 10, seed 109" in report
-    for estimate in ("offset", "typical"):
-        assert re.search(rf"{estimate}: median (\d\.00), 95% \1, 99% \1, mean \1", report), report
+    assert re.search(r"normal hours, 60 minutes: median ([1-9]\.\d\d|0\.50), 95% \1, 99% \1, mean \1", report), report
 
 
 def test_held_out_errors_are_reported_for_normal_hours_and_the_daily_break(raw, prepare):
-    write_three_days(raw, uneven, lambda time: uneven(time) * 2)
+    write_three_days(raw, uneven)
     status, report = prepare()
     assert status == 0, report
-    lines = report.splitlines()
-    assert "Held-out hours: 7 of 71, seed 109" in lines
+    assert "Held-out hours: 7 of 71, seed 109" in report.splitlines()
     for part in ("normal hours", "daily break"):
-        (heading,) = [number for number, line in enumerate(lines) if line.startswith(f"  {part}, ")]
-        assert lines[heading + 1] == "    ratio: median 0.00, 95% 0.00, 99% 0.00, mean 0.00"
-        assert [line.split(":")[0].strip() for line in lines[heading + 1:heading + 4]] == ["ratio", "offset", "typical"]
+        assert re.search(rf"  {part}, \d+ minutes: median 0\.00, 95% 1\.90, 99% 1\.90, mean 0\.\d\d", report), report
 
 
 def test_minutes_per_ask_source_are_reported_per_year_and_month(raw, prepare):
-    write_three_days(raw, uneven, lambda time: uneven(time) * 2, exness_hole=HOLE[:4])
+    write_three_days(raw, uneven)
     status, report = prepare()
     assert status == 0, report
     for period in ("all", "2024", "2024-01"):
-        assert f"  {period}: 4310 histdata, 6 exness, 4 typical" in report.splitlines()
-
-
-def test_exness_ticks_are_sorted_and_duplicates_dropped_and_both_counted(raw, prepare):
-    write_matching(raw, TEN)
-    lines = exness_ticks(TEN, lambda time: 6)
-    write_exness(raw, [lines[1], lines[0], *lines[2:], lines[4]])
-    status, report = prepare()
-    assert status == 0, report
-    assert "Exness 2024-01: 11 ticks, 2 out of order, 1 duplicates dropped, 10 minutes" in report
-
-
-def test_exness_ticks_outside_the_range_of_the_old_file_are_dropped_and_counted(raw, prepare):
-    write_matching(raw, TEN)
-    write_exness(raw, exness_ticks(minutes("2024-01-10 09:58", 5) + minutes("2024-06-10 10:00", 4), lambda time: 6))
-    status, report = prepare()
-    assert status == 0, report
-    assert "Exness ticks outside the range of old.csv dropped: 6" in report
-
-
-@pytest.mark.parametrize("hours", [-1, 1, 12])
-def test_exness_month_whose_best_hour_shift_is_not_zero_fails(raw, staging, prepare, hours):
-    times = minutes("2024-01-09 05:00", 1200)
-    write_matching(raw, times)
-    write_exness(raw, [
-        exness_tick(time + pd.Timedelta(hours=hours), price_text(price_points(time)), price_text(price_points(time) + 6))
-        for time in times
-    ])
-    assert_failed(prepare(), staging, f"Exness 2024-01: best hour shift is {-hours}, not 0")
-
-
-def test_exness_month_as_close_to_the_old_file_at_other_shifts_fails(raw, staging, prepare):
-    times = minutes("2024-01-10 10:00", 180)
-    bids = ["1.1" if time.minute == 0 else price_text(price_points(time)) for time in times]
-    write_ticks(raw, [tick(time, bid, "1.3") for time, bid in zip(times, bids)])
-    write_old(raw, [f"{iso(time)},{bid},{bid},{bid},{bid},1" for time, bid in zip(times, bids)])
-    write_exness(raw, [exness_tick(time, "1.1", "1.2") for time in (times[0], times[60])])
-    assert_failed(prepare(), staging, "Exness 2024-01: best hour shift is -1, 0, 1, 2, not 0")
-
-
-def test_exness_ask_below_bid_on_a_tick_fails_even_inside_a_valid_minute(raw, staging, prepare):
-    write_matching(raw, TEN)
-    crossed = exness_tick(TEN[0] + pd.Timedelta(seconds=1), "1.10005", "1.10004")
-    write_exness(raw, [*exness_ticks(TEN, lambda time: 6), crossed])
-    assert_failed(prepare(), staging, "Exness_EURUSD_2024.zip has 1 ticks with ask below bid")
-
-
-@pytest.mark.parametrize("line", [
-    exness_tick(TEN[0], "1.1", "1.2").replace("EURUSD", "GBPUSD"),
-    exness_tick(TEN[0], "1.1", "1.2").replace("exness", "other"),
-    exness_tick(TEN[0], "1.1", "1.2").replace("Z", ""),
-    exness_tick(TEN[0], "1.1", "1.2").replace("2024-01-10 ", "2024-01-10T"),
-    exness_tick(TEN[0], "", "1.2"),
-    exness_tick(TEN[0], "bid", "1.2"),
-    exness_tick(TEN[0], "0", "1.2"),
-    exness_tick(TEN[0], "1.1", "inf"),
-    exness_tick(TEN[0], "1.1", "1.2").rsplit(",", 1)[0],
-    exness_tick(TEN[0], "1.1", "1.2") + ",1",
-    exness_tick("2023-12-31 23:59:59.999", "1.1", "1.2"),
-    exness_tick("2025-01-01", "1.1", "1.2"),
-])
-def test_unreadable_exness_tick_fails(raw, staging, prepare, line):
-    write_matching(raw, TEN)
-    write_exness(raw, [*exness_ticks(TEN, lambda time: 6), line])
-    assert_failed(prepare(), staging, "Exness_EURUSD_2024.zip cannot be read")
-
-
-def test_unexpected_exness_header_fails(raw, staging, prepare):
-    write_matching(raw, TEN)
-    write_exness(raw, exness_ticks(TEN, lambda time: 6), header="Exness,Symbol,Timestamp,Ask,Bid")
-    assert_failed(prepare(), staging, "Exness_EURUSD_2024.zip cannot be read: unexpected header")
-
-
-@pytest.mark.parametrize("damage", [
-    pytest.param(lambda content: b"not a zip", id="not a zip"),
-    pytest.param(corrupted, id="corrupted"),
-])
-def test_unreadable_exness_zip_fails(raw, staging, prepare, damage):
-    write_matching(raw, TEN)
-    path = write_exness(raw, exness_ticks(TEN, lambda time: 6))
-    path.write_bytes(damage(path.read_bytes()))
-    assert_failed(prepare(), staging, "Exness_EURUSD_2024.zip cannot be read")
-
-
-@pytest.mark.parametrize("members", [
-    {},
-    {"Exness_EURUSD_2023.csv": EXNESS_HEADER},
-    {"Exness_EURUSD_2024.csv": EXNESS_HEADER, "other.txt": ""},
-])
-def test_wrong_exness_member_names_fail(raw, staging, prepare, members):
-    write_matching(raw, TEN)
-    write_exness_zip(raw, "Exness_EURUSD_2024.zip", members)
-    assert_failed(prepare(), staging, "Exness_EURUSD_2024.zip cannot be read: unexpected files inside")
-
-
-@pytest.mark.parametrize("name", ["Exness_EURUSD_2024 (1).zip", "Exness_EURUSD_202401.zip"])
-def test_other_exness_zip_names_for_the_pair_fail(raw, staging, prepare, name):
-    write_matching(raw, TEN)
-    write_exness(raw, exness_ticks(TEN, lambda time: 6))
-    write_exness_zip(raw, name, {})
-    assert_failed(prepare(), staging, f"{name} is not named Exness_EURUSD_YYYY.zip")
-
-
-def test_year_of_the_old_file_without_an_exness_zip_fails(raw, staging, prepare):
-    write_matching(raw, TEN)
-    write_exness_zip(raw, "Exness_GBPUSD_2024.zip", {})
-    assert_failed(prepare(), staging, "No EURUSD Exness zip for 2024")
+        assert f"  {period}: 4310 histdata, 10 typical" in report.splitlines()
