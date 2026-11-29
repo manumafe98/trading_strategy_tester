@@ -71,7 +71,7 @@ crypto/Binance/            raw zips and checksums
 forex/rates/<one policy-rate CSV>
 forex/rates/raw/           raw BIS and ECB downloads
 forex/<PAIR>/<one bid and ask CSV>
-forex/Dukascopy/           raw bid and ask downloads
+forex/HistData/            raw monthly tick zips
 ```
 
 Binance BTCUSDT prices come from the monthly USDS-M perpetual 1-minute zips on `data.binance.vision`. Download each with its checksum:
@@ -126,29 +126,23 @@ The step fills weekends and holidays forward and never backward. A currency fail
 
 The EUR rate is not the BIS euro series, which is the main refinancing rate before September 2024. The EUR series was confirmed to have a value for every calendar day from 2019-05-01 to 2026-06-30, so it needs no forward fill in that range. The only changes made to the sources are the choice of series and the forward fill.
 
-FX prices come from [dukascopy-node](https://www.dukascopy-node.app/config/cli), a third-party tool. Download both sides of both pairs together with identical options: 1-minute, volumes on, filler off (no `--flats`), ISO UTC times. `-to` is exclusive. Do not add `--no-fail-after-retries`, which skips periods that fail. Try one day into another folder first, such as `FROM=2026-06-16 TO=2026-06-17`:
+FX prices are built from the monthly "ASCII / Tick Data Quotes" zips of [HistData](https://www.histdata.com/download-free-forex-data/?/ascii/tick-data-quotes), downloaded one per pair and month into one folder under the names the site gives them, such as `HISTDATA_COM_ASCII_EURUSD_T201906.zip`. Each holds `DAT_ASCII_EURUSD_T_201906.csv`, with rows of `YYYYMMDD HHMMSSmmm,bid,ask,0` and no header, and a text status file that the step does not read.
 
 ```bash
-RAW=/path/to/data/forex/Dukascopy
-FROM=2019-05-05T22:00Z
-TO=2026-06-18T00:00Z
-for pair in eurusd gbpusd; do
-  for side in bid ask; do
-    npx dukascopy-node -i "$pair" -from "$FROM" -to "$TO" -t m1 -p "$side" -f csv -v -df iso -r 5 \
-      -dir "$RAW" -fn "$pair-m1-$side-2019-05-05-2026-06-17"
-  done
-done
+RAW=/path/to/data/forex/HistData
 for pair in EURUSD GBPUSD; do
   "$PY" tools/prepare_data.py fx_prices --pair "$pair" --raw "$RAW" --staging /path/to/staging --old "/path/to/old/$pair.csv"
 done
 ```
 
-The step reads the only `<pair>-m1-bid-*.csv` and the only `<pair>-m1-ask-*.csv` in `--raw`, with the header `timestamp,open,high,low,close,volume` and times like `2019-05-05T22:00:00.000Z`, and writes `timestamp,open,high,low,close,volume,ask_open,ask_high,ask_low,ask_close`. Unprefixed prices and volume are bid. Both sides resample the same way; strategies see only the bid columns, and the engine reads ask only with costs on and spread `"bid_ask"`. A row with a blank ask price, an invalid ask range or an ask price below its bid price fails to load.
+The step reads every zip named for the pair and writes `timestamp,open,high,low,close,volume,ask_open,ask_high,ask_low,ask_close`. Unprefixed prices are bid, and `volume` is the number of ticks in the minute, because the files hold no traded volume. Both sides resample the same way; strategies see only the bid columns, and the engine reads ask only with costs on and spread `"bid_ask"`. A row with a blank ask price, an invalid ask range or an ask price below its bid price fails to load.
 
-- Only minutes with volume above zero on both sides are kept. Dropped minutes are counted per UTC day; a day fails when more than 5% of the minutes that traded on either side, and at least 30, are on one side only.
+- A month missing between the first and last zip, an unreadable zip, a wrong file name inside, a wrong column count, an unreadable tick and a tick outside the month of its zip fail. Months are in file time.
+- Ticks are sorted by time, those with equal times staying in file order, and exact duplicate rows are dropped. Both counts are reported per month. A minute without ticks has no bar.
+- HistData documents its times as EST without daylight saving. The sampled files instead follow European daylight saving: 5 hours behind UTC in winter and 4 in summer. The step therefore takes the hours from `--old`, a 1-minute bid CSV, whose zero-volume rows it ignores. Each file day gets the only whole number of hours at which more than half of its minutes match the old file on all four bid prices. A day with none or several is ambiguous and fails its month; this includes days outside the old file's range. The report gives the hours and the days they change.
+- A month fails when fewer than 99.9% of the minutes it shares with the old file match on all four bid prices. Minutes on one side only are counted and do not fail. Old minutes outside the months of the zips are counted apart.
 - A gap of more than 60 missing minutes inside the FX week (Sunday 17:00 to Friday 17:00 New York, so a weekend only joins the minutes around it) fails unless it lies within the daily break (16:45-18:15 New York) or `--accept_dates` lists every UTC date its missing minutes fall on. All such gaps are reported. Minutes missing before the first or after the last kept row are not gaps; check the reported range.
-- Ask below bid at an open, high, low or close fails, and so do duplicate, unsorted or invalid rows on either side.
-- `--old` compares the fresh bid with an earlier file wherever both have volume above zero, and reports matching, differing and one-sided minutes. Differences never fail the step; an unreadable old file does.
+- Ask below bid at an open, high, low or close fails, and so do duplicate, unsorted or invalid rows.
 
 ## Command Examples
 

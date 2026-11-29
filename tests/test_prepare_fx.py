@@ -148,18 +148,26 @@ def test_ticks_become_minute_bid_and_ask_bars_with_bid_unprefixed(raw, staging, 
     assert "Range: 2024-01-10T10:00:00.000Z to 2024-01-10T10:02:00.000Z" in report
 
 
-def test_out_of_order_ticks_are_sorted_stably_and_counted(raw, staging, prepare):
+def test_out_of_order_ticks_are_sorted_and_counted(raw, staging, prepare):
     write_ticks(raw, [
         tick("2024-01-10 10:00:10", "1.2", "1.3"),
         tick("2024-01-10 10:00:05", "1.1", "1.2"),
-        tick("2024-01-10 10:00:30", "1.4", "1.5"),
         tick("2024-01-10 10:00:30", "1.15", "1.25"),
     ])
-    write_old(raw, ["2024-01-10T10:00:00.000Z,1.1,1.4,1.1,1.15,1"])
+    write_old(raw, ["2024-01-10T10:00:00.000Z,1.1,1.2,1.1,1.15,1"])
     status, report = prepare()
     assert status == 0, report
-    assert "2024-01: 4 ticks, 1 out of order, 0 duplicates dropped" in report
-    assert staged_rows(staging) == ["2024-01-10T10:00:00.000Z,1.1,1.4,1.1,1.15,4,1.2,1.5,1.2,1.25"]
+    assert "2024-01: 3 ticks, 1 out of order, 0 duplicates dropped" in report
+    assert staged_rows(staging) == ["2024-01-10T10:00:00.000Z,1.1,1.2,1.1,1.15,3,1.2,1.3,1.2,1.25"]
+
+
+def test_ticks_at_the_same_time_keep_their_file_order(raw, staging, prepare):
+    same_time = [tick("2024-01-10 10:00:20", f"1.1{index:03}", "1.3") for index in range(200, 0, -1)]
+    earlier = [tick("2024-01-10 10:00:10", f"1.2{index:03}", "1.3") for index in range(200, 0, -1)]
+    write_ticks(raw, [line for pair in zip(same_time, earlier) for line in pair])
+    write_old(raw, ["2024-01-10T10:00:00.000Z,1.22,1.22,1.1001,1.1001,1"])
+    status, report = prepare()
+    assert status == 0, report
 
 
 def test_exact_duplicate_ticks_are_dropped_and_counted_even_when_not_adjacent(raw, staging, prepare):
