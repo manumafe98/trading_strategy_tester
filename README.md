@@ -126,7 +126,7 @@ The step fills weekends and holidays forward and never backward. A currency fail
 
 The EUR rate is not the BIS euro series, which is the main refinancing rate before September 2024. The EUR series was confirmed to have a value for every calendar day from 2019-05-01 to 2026-06-30, so it needs no forward fill in that range. The only changes made to the sources are the choice of series and the forward fill.
 
-FX prices are built from the monthly "ASCII / Tick Data Quotes" zips of [HistData](https://www.histdata.com/download-free-forex-data/?/ascii/tick-data-quotes), downloaded one per pair and month into one folder under the names the site gives them, such as `HISTDATA_COM_ASCII_EURUSD_T201906.zip`. Each holds `DAT_ASCII_EURUSD_T_201906.csv`, with rows of `YYYYMMDD HHMMSSmmm,bid,ask,0` and no header, and a text status file that the step does not read.
+FX prices are built from the monthly "ASCII / Tick Data Quotes" zips of [HistData](https://www.histdata.com/download-free-forex-data/?/ascii/tick-data-quotes), downloaded one per pair and month into one folder and named like `HISTDATA_COM_ASCII_EURUSD_T201906.zip`. Each holds `DAT_ASCII_EURUSD_T_201906.csv`, with rows of `YYYYMMDD HHMMSSmmm,bid,ask,0` and no header, and a text status file that the step does not read.
 
 ```bash
 RAW=/path/to/data/forex/HistData
