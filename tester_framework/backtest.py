@@ -330,6 +330,7 @@ class _OpenTrade:
         self.next_target += 1
 
     def close(self, price: float, exit_spread: float, exit_i: int, exit_time, reason: ExitReason, gap_exit: bool = False) -> None:
+        self.update_peak(float(price) - float(exit_spread))
         self._fill(self.remaining_qty, price, exit_spread, exit_i, exit_time, reason, None, gap_exit)
 
     def _realized_r(self) -> float:
@@ -425,12 +426,21 @@ def _legs(path: tuple[float, ...]) -> list[Leg]:
     return list(zip(path, path[1:]))
 
 
+def _fraction_of_leg(price: float, leg: Leg) -> float:
+    start, end = leg
+    return min(max((price - start) / (end - start), 0.0), 1.0) if end != start else 0.0
+
+
+def _price_along(leg: Leg, fraction: float) -> float:
+    start, end = leg
+    return start + fraction * (end - start)
+
+
 def _spread_at(price: float, exit_leg: Leg, bid_leg: Leg) -> float:
     if exit_leg == bid_leg:
         return 0.0
-    (start, end), (bid_start, bid_end) = exit_leg, bid_leg
-    fraction = min(max((price - start) / (end - start), 0.0), 1.0) if end != start else 0.0
-    return start + fraction * (end - start) - (bid_start + fraction * (bid_end - bid_start))
+    fraction = _fraction_of_leg(price, exit_leg)
+    return _price_along(exit_leg, fraction) - _price_along(bid_leg, fraction)
 
 
 def _path_after_stop_entry(path: tuple[float, ...], level: float, side: Side) -> tuple[float, ...] | None:
@@ -441,6 +451,16 @@ def _path_after_stop_entry(path: tuple[float, ...], level: float, side: Side) ->
         if start * direction < level * direction <= end * direction:
             return (level, *path[leg + 1 :])
     return None
+
+
+def _other_path_after_stop_entry(
+    other_path: tuple[float, ...], entry_path: tuple[float, ...], path_after_entry: tuple[float, ...]
+) -> tuple[float, ...]:
+    if other_path == entry_path:
+        return path_after_entry
+    fill_leg = len(entry_path) - len(path_after_entry)
+    fraction = _fraction_of_leg(path_after_entry[0], _legs(entry_path)[fill_leg])
+    return (_price_along(_legs(other_path)[fill_leg], fraction), *other_path[fill_leg + 1 :])
 
 
 def run_backtest(
@@ -506,8 +526,6 @@ def run_backtest(
     uses_bid_ask = with_costs and asset_cfg.costs.uses_bid_ask
     if uses_bid_ask:
         require_ask_columns(data, f"{asset} {timeframe}")
-        if exit_mode != "fixed":
-            raise ValueError(f"{exit_mode} exits are not supported yet with costs spread bid_ask")
     bid_bars = _PriceBars.from_columns(data)
     ask_bars = _PriceBars.from_columns(data, "ask_") if uses_bid_ask else bid_bars
     annualization_timeframe = low_timeframe or timeframe
@@ -552,8 +570,6 @@ def run_backtest(
         raise ValueError(f"{asset} {timeframe}: {exc}") from exc
     if "setup_time" in signals.columns and high_bar is None:
         raise ValueError(f"Unknown high timeframe for setup_time: {timeframe}")
-    if uses_bid_ask and "stop_entry" in signals.columns and signals["stop_entry"].notna().any():
-        raise ValueError(f"{asset} {timeframe}: stop entries are not supported yet with costs spread bid_ask")
     if operation == "long_only":
         signals = signals[signals["side"] == Side.LONG]
     if operation == "short_only":
@@ -593,15 +609,21 @@ def run_backtest(
             discarded_signals += 1
             continue
         side = signal["side"]
-        exit_bars = bid_bars if side == Side.LONG else ask_bars
-        entry_path = bid_bars.path(entry_i, bid_bars.high_first(entry_i, side))
+        entry_bars, exit_bars = (ask_bars, bid_bars) if side == Side.LONG else (bid_bars, ask_bars)
+        entry_high_first = bid_bars.high_first(entry_i, side)
+        entry_path, exit_path_after_entry = (bars.path(entry_i, entry_high_first) for bars in (entry_bars, exit_bars))
         if stop_entry:
             level = float(signal["stop_entry"])
-            entry_path = _path_after_stop_entry(entry_path, level, side)
+            path_after_entry = _path_after_stop_entry(entry_path, level, side)
             stop_on_wrong_side = signal["stop"] >= level if side == Side.LONG else signal["stop"] <= level
-            if entry_path is None or stop_on_wrong_side:
+            if path_after_entry is None or stop_on_wrong_side:
                 discarded_signals += 1
                 continue
+            exit_path_after_entry = _other_path_after_stop_entry(exit_path_after_entry, entry_path, path_after_entry)
+            entry_path = path_after_entry
+        bid_path_after_entry, ask_path_after_entry = (
+            (exit_path_after_entry, entry_path) if side == Side.LONG else (entry_path, exit_path_after_entry)
+        )
 
         start_i = entry_i + int(close_entry)
         if last_bar_idx < start_i:
@@ -609,10 +631,13 @@ def run_backtest(
             bar_net_equity[last_bar_idx:start_i] = current_net
             last_bar_idx = start_i
 
-        bid_at_fill, ask_at_fill = (bars.closes[entry_i] if close_entry else bars.opens[entry_i] for bars in (bid_bars, ask_bars))
+        if close_entry:
+            bid_at_fill, ask_at_fill = bid_bars.closes[entry_i], ask_bars.closes[entry_i]
+        else:
+            bid_at_fill, ask_at_fill = bid_path_after_entry[0], ask_path_after_entry[0]
         quoted_spread = float(ask_at_fill - bid_at_fill)
         trade = _prepare_trade(
-            signal, signal["entry"] if close_entry else entry_path[0], quoted_spread, data.index[entry_i], asset_cfg, current_net, risk_pct,
+            signal, signal["entry"] if close_entry else bid_at_fill, quoted_spread, data.index[entry_i], asset_cfg, current_net, risk_pct,
             risk_reward_ratio, exit_mode, asset, timeframe, strategy, entry_i, with_costs, stop_distance_limits,
         )
         if trade is None:
@@ -627,8 +652,11 @@ def run_backtest(
         trailing = exit_mode == "trailing"
         for i in range(start_i, bar_count):
             high_first = bid_bars.high_first(i, side)
-            bid_path = entry_path if i == entry_i else bid_bars.path(i, high_first)
-            exit_path = bid_path if exit_bars is bid_bars else exit_bars.path(i, high_first)
+            if i == entry_i:
+                bid_path, exit_path = bid_path_after_entry, exit_path_after_entry
+            else:
+                bid_path = bid_bars.path(i, high_first)
+                exit_path = bid_path if exit_bars is bid_bars else exit_bars.path(i, high_first)
             opened = exit_path[0]
             open_spread = opened - bid_path[0]
             close_spread = exit_path[-1] - bid_path[-1]
