@@ -17,10 +17,13 @@ import pandas as pd
 
 MINUTE_MS = 60_000
 PRICES = ["open", "high", "low", "close"]
-KLINE_COLUMNS = ["open_time", *PRICES, "volume"]
 KLINE_DTYPES = {"open_time": "int64", **dict.fromkeys([*PRICES, "volume"], "float64")}
 KLINE_FILE_WIDTH = 12
 PRICE_ZIP_PREFIX = "BTCUSDT-1m"
+FUNDING_DTYPES = {"calc_time": "int64", "funding_interval_hours": "int64", "last_funding_rate": "float64"}
+FUNDING_FILE_WIDTH = 3
+FUNDING_ZIP_PREFIX = "BTCUSDT-fundingRate"
+LONGEST_EXPECTED_FUNDING_STEP_MS = 8 * 60 * MINUTE_MS
 
 
 @dataclass
@@ -122,23 +125,24 @@ def read_zipped_csv(content: bytes) -> bytes:
         return archive.read(members[0])
 
 
-def read_klines(content: bytes) -> pd.DataFrame:
+def read_monthly_rows(content: bytes, dtypes: dict[str, str], file_width: int) -> pd.DataFrame:
+    columns = list(dtypes)
     text = read_zipped_csv(content)
     has_header = not text[:1].isdigit()
     if has_header:
         header = text.split(b"\n", 1)[0].decode("utf-8").strip().split(",")
-        if header[: len(KLINE_COLUMNS)] != KLINE_COLUMNS:
+        if header[: len(columns)] != columns:
             raise ValueError(f"unexpected header {','.join(header)}")
     rows = pd.read_csv(
         io.BytesIO(text),
         header=None,
         skiprows=int(has_header),
-        dtype=dict(enumerate(KLINE_DTYPES.values())),
+        dtype=dict(enumerate(dtypes.values())),
         float_precision="round_trip",
     )
-    if rows.shape[1] != KLINE_FILE_WIDTH:
-        raise ValueError(f"expected {KLINE_FILE_WIDTH} columns, found {rows.shape[1]}")
-    return rows.iloc[:, : len(KLINE_COLUMNS)].set_axis(KLINE_COLUMNS, axis=1)
+    if rows.shape[1] != file_width:
+        raise ValueError(f"expected {file_width} columns, found {rows.shape[1]}")
+    return rows.iloc[:, : len(columns)].set_axis(columns, axis=1)
 
 
 def month_bounds_ms(first_month: str, last_month: str) -> tuple[int, int]:
@@ -147,21 +151,31 @@ def month_bounds_ms(first_month: str, last_month: str) -> tuple[int, int]:
     return int(start.astype("datetime64[ms]").astype("int64")), int(end.astype("datetime64[ms]").astype("int64"))
 
 
-def klines_in_month(file: MonthlyFile, report: Report) -> pd.DataFrame | None:
+def rows_in_month(
+    file: MonthlyFile, dtypes: dict[str, str], file_width: int, report: Report
+) -> pd.DataFrame | None:
+    time_column = next(iter(dtypes))
     try:
-        rows = read_klines(file.content)
+        rows = read_monthly_rows(file.content, dtypes, file_width)
     except (ValueError, zipfile.BadZipFile) as exc:
         report.fail(f"{file.name} cannot be read: {exc}")
         return None
     start, end = month_bounds_ms(file.month, file.month)
-    inside = rows["open_time"].between(start, end, inclusive="left")
-    outside = rows.loc[~inside, "open_time"]
+    inside = rows[time_column].between(start, end, inclusive="left")
+    outside = rows.loc[~inside, time_column]
     if len(outside):
         report.fail(
-            f"{file.name} has {len(outside)} open_time values outside {file.month} in milliseconds, "
+            f"{file.name} has {len(outside)} {time_column} values outside {file.month} in milliseconds, "
             f"first {outside.iloc[0]}"
         )
     return rows[inside]
+
+
+def merged_months(
+    files: list[MonthlyFile], dtypes: dict[str, str], file_width: int, report: Report
+) -> pd.DataFrame | None:
+    months = [rows for file in files if (rows := rows_in_month(file, dtypes, file_width, report)) is not None]
+    return pd.concat(months, ignore_index=True) if months else None
 
 
 def valid_ohlc(rows: pd.DataFrame) -> pd.Series:
@@ -210,10 +224,9 @@ def utc_days(milliseconds: np.ndarray) -> np.ndarray:
 
 def prepare_btcusdt_prices(args: argparse.Namespace, report: Report) -> Output | None:
     files = verified_monthly_files(args.raw, PRICE_ZIP_PREFIX, report)
-    months = [rows for file in files if (rows := klines_in_month(file, report)) is not None]
-    if not months:
+    rows = merged_months(files, KLINE_DTYPES, KLINE_FILE_WIDTH, report)
+    if rows is None:
         return None
-    rows = pd.concat(months, ignore_index=True)
     times = rows["open_time"].to_numpy()
     report.add(f"Rows: {len(rows)}")
     if rows.empty:
@@ -231,6 +244,36 @@ def prepare_btcusdt_prices(args: argparse.Namespace, report: Report) -> Output |
     prices = rows.drop(columns="open_time")
     prices.insert(0, "timestamp", iso_utc(times))
     return Output(Path("crypto", "BTCUSDT", f"BTCUSDT-{first[:10]}-{last[:10]}-OHLC-1M.csv"), prices)
+
+
+def list_long_funding_steps(times: np.ndarray, report: Report) -> None:
+    steps = np.diff(times)
+    long_steps = np.flatnonzero(steps > LONGEST_EXPECTED_FUNDING_STEP_MS)
+    report.add(f"Steps longer than 8 hours: {len(long_steps)}")
+    for step in long_steps:
+        start, end = iso_utc(times[[step, step + 1]])
+        report.add(f"  {start} to {end}, {steps[step] // MINUTE_MS} minutes")
+
+
+def prepare_btcusdt_funding(args: argparse.Namespace, report: Report) -> Output | None:
+    files = verified_monthly_files(args.raw, FUNDING_ZIP_PREFIX, report)
+    records = merged_months(files, FUNDING_DTYPES, FUNDING_FILE_WIDTH, report)
+    if records is None:
+        return None
+    recorded = records["calc_time"].to_numpy()
+    times = recorded - recorded % MINUTE_MS
+    rates = records["last_funding_rate"]
+    report.add(f"Rows: {len(records)}")
+    if records.empty:
+        return None
+    first, last = iso_utc(np.array([times.min(), times.max()]))
+    report.add(f"Range: {first} to {last}")
+    report.add(f"Times rounded down to the minute: {(times != recorded).sum()}")
+    validate_minute_rows(times, report)
+    report.fail_rows(times[~np.isfinite(rates)], "invalid rates")
+    list_long_funding_steps(times, report)
+    funding = pd.DataFrame({"timestamp": iso_utc(times), "rate": rates})
+    return Output(Path("crypto", "BTCUSDT", "funding", f"BTCUSDT-{first[:10]}-{last[:10]}-FUNDING.csv"), funding)
 
 
 def parse_dates(value: str) -> frozenset[date]:
@@ -253,6 +296,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     prices = steps.add_parser("btcusdt_prices", parents=[shared, accepting], help="merge Binance BTCUSDT 1m zips")
     prices.set_defaults(step=prepare_btcusdt_prices)
+    funding = steps.add_parser("btcusdt_funding", parents=[shared], help="merge Binance BTCUSDT funding zips")
+    funding.set_defaults(step=prepare_btcusdt_funding)
     return parser.parse_args(argv)
 
 
