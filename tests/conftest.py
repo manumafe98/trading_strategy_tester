@@ -4,6 +4,7 @@ import pandas as pd
 import pytest
 
 from tester_framework.models import AssetConfig
+from tests.asset_costs import fixed_costs
 
 
 pytest_plugins = ["pytester"]
@@ -17,9 +18,7 @@ def test_asset_cfg() -> AssetConfig:
         qty_step=1.0,
         min_qty=1.0,
         min_risk_ticks=1,
-        spread_points=0.0,
-        slippage_points=0.0,
-        commission_per_side=0.0,
+        costs=fixed_costs(),
         session_timezone="UTC",
         session_start="00:00",
         bars_per_year={"1h": 1716, "1d": 252},
@@ -34,9 +33,7 @@ def cost_asset_cfg() -> AssetConfig:
         qty_step=1.0,
         min_qty=1.0,
         min_risk_ticks=1,
-        spread_points=0.2,
-        slippage_points=0.1,
-        commission_per_side=0.1,
+        costs=fixed_costs(spread=0.2, slippage=0.1, commission=0.1),
         session_timezone="UTC",
         session_start="00:00",
         bars_per_year={"1h": 1716, "1d": 252},

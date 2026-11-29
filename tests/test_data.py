@@ -8,6 +8,7 @@ import pytest
 
 from tester_framework.data import load_data, load_local_data, normalize_data
 from tester_framework.models import AssetConfig
+from tests.asset_costs import fixed_costs
 
 
 def test_local_timestamp_csv_resamples_within_period_as_naive_utc():
@@ -85,7 +86,7 @@ def test_continuous_futures_keep_chosen_contract_through_resampling(timeframe):
         )
         cfg = AssetConfig(
             point_value=1, tick_size=0.1, qty_step=1, min_qty=1, min_risk_ticks=1,
-            spread_points=0, slippage_points=0, commission_per_side=0,
+            costs=fixed_costs(),
             session_timezone="UTC", session_start="00:00", bars_per_year={"1d": 252},
         )
         local = load_local_data("FUT", timeframe, "max", data_dir=data_dir, asset_cfg=cfg)
@@ -119,7 +120,7 @@ def test_daily_resample_uses_session_boundary_across_dst():
         )
         cfg = AssetConfig(
             point_value=1, tick_size=0.00001, qty_step=1, min_qty=1, min_risk_ticks=1,
-            spread_points=0, slippage_points=0, commission_per_side=0,
+            costs=fixed_costs(),
             session_timezone="America/New_York", session_start="17:00", bars_per_year={"1d": 252},
         )
         local = load_local_data("TEST", "1d", "max", data_dir=data_dir, asset_cfg=cfg)

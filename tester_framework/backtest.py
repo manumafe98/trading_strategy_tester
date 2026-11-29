@@ -120,12 +120,12 @@ def tick_price(price: float, tick_size: float, direction: int) -> float:
 
 
 def adjusted_entry(price: float, side: Side, cfg: AssetConfig, with_costs: bool) -> float:
-    extra = cfg.spread_points / 2 + cfg.slippage_points if with_costs else 0.0
+    extra = cfg.costs.spread_and_slippage_per_fill() if with_costs else 0.0
     return price + extra if side == Side.LONG else price - extra
 
 
 def adjusted_exit(price: float, side: Side, cfg: AssetConfig, with_costs: bool) -> float:
-    extra = cfg.spread_points / 2 + cfg.slippage_points if with_costs else 0.0
+    extra = cfg.costs.spread_and_slippage_per_fill() if with_costs else 0.0
     return price - extra if side == Side.LONG else price + extra
 
 
@@ -279,7 +279,7 @@ class _OpenTrade:
         trade, cfg = self.trade, self.cfg
         raw_exit = float(raw_exit_price)
         net_exit = adjusted_exit(raw_exit, trade["side"], cfg, self.with_costs)
-        commission = cfg.commission_per_side * qty * 2 if self.with_costs else 0.0
+        commission = cfg.costs.commission_per_side(qty) * 2 if self.with_costs else 0.0
         gross_pnl = (raw_exit - trade["raw_entry"]) * self.direction * qty * cfg.point_value
         net_pnl = (net_exit - trade["net_entry"]) * self.direction * qty * cfg.point_value - commission
         realized_r = (raw_exit - trade["raw_entry"]) * self.direction / trade["initial_risk"]
@@ -332,7 +332,7 @@ class _OpenTrade:
         net_exit = adjusted_exit(price, trade["side"], cfg, self.with_costs)
         net_mtm = (net_exit - trade["net_entry"]) * self.direction * self.remaining_qty * cfg.point_value
         if self.with_costs:
-            net_mtm -= cfg.commission_per_side * self.remaining_qty * 2
+            net_mtm -= cfg.costs.commission_per_side(self.remaining_qty) * 2
         return gross_cash + realized_gross + gross_mtm, net_cash + realized_net + net_mtm
 
     def finalize(self) -> dict:
@@ -422,6 +422,8 @@ def run_backtest(
     if max_trades is not None and max_trades < 1:
         raise ValueError("--max_trades must be a positive integer")
     validate_calendar_filters(days, months)
+    if with_costs:
+        asset_cfg.costs.require_supported()
     if data.empty:
         raise ValueError(f"No data for {asset} {timeframe}")
     if oos_cutoff is not None:
