@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from tester_framework.backtest import run_backtest
-from tester_framework.costs import Financing
+from tester_framework.costs import DataSpread, Financing
 from tester_framework.data import load_financing
 from tester_framework.financing import FinancingSchedule
 from tester_framework.models import ExitReason
@@ -141,6 +141,18 @@ def test_event_price_is_the_open_of_its_bar_or_the_last_close_before_it(funding_
     financing = _financing(data, {"stop": 90.0}, funding_cfg, _schedule((event, 0.01, 0.0)))
 
     assert financing == pytest.approx(0.01 * price * 10)
+
+
+@pytest.mark.parametrize(("side", "stop", "financing"), [("long", 99.0, 100.0), ("short", 101.0, -100.0)])
+def test_financing_of_a_bid_ask_asset_uses_bid_prices(funding_cfg, side, stop, financing):
+    cfg = replace(funding_cfg, costs=replace(funding_cfg.costs, spread=DataSpread.BID_ASK))
+    data = _flat_hours(7, 8, 9, 10)
+    data = data.assign(**{f"ask_{column}": data[column] + 0.5 for column in data})
+
+    _, (trade,) = _run(data, {"side": side, "stop": stop}, cfg, _schedule(("02 09:00", 0.01, -0.01)))
+
+    assert (trade["spread"], trade["financing"]) == (pytest.approx(50.0), pytest.approx(financing))
+    assert trade["net_pnl"] == pytest.approx(-50.0 - financing)
 
 
 def test_partial_exit_reduces_later_charges_and_each_exit_records_the_financing_of_its_own_size(funding_cfg):
