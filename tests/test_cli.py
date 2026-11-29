@@ -14,6 +14,7 @@ import tester_framework.reports as reports
 import tester_framework.runner as runner
 from tester_framework.__main__ import EXIT_MODES, exit_mode_variants, status_lines, worker_count
 from tester_framework.cli import RunConfig
+from tester_framework.costs import DataSpread
 
 
 def test_exit_mode_variants():
@@ -1193,3 +1194,15 @@ def test_each_asset_counts_its_own_stop_distances_against_max_variants(monkeypat
             asset="MGC,EURUSD,MNQ", risk_reward_ratio="1,2", stop_distance="MGC=0.1-0.5%,MGC=0.2-0.6%,EURUSD=5-20pips,0.1-0.4%",
             max_variants=7,
         ))
+
+
+def test_bid_ask_asset_without_ask_columns_fails_before_outputs_are_cleared(monkeypatch, base_data, test_asset_cfg):
+    cfg = replace(test_asset_cfg, costs=replace(test_asset_cfg.costs, spread=DataSpread.BID_ASK))
+    monkeypatch.setattr(cli, "load_assets", lambda: {"TEST": cfg})
+    monkeypatch.setattr(cli, "load_strategy", lambda _name: SimpleNamespace(generate_signals=None))
+    monkeypatch.setattr(cli, "load_data", lambda *_args: base_data)
+    monkeypatch.setattr(cli, "reset_output_dirs", lambda: pytest.fail("outputs should not be cleared"))
+    monkeypatch.setattr(cli, "ProcessPoolExecutor", _InlineExecutor)
+
+    with pytest.raises(ValueError, match="TEST 1h costs spread bid_ask needs ask prices; data missing columns: ask_open"):
+        cli.run(_config(with_costs=True))

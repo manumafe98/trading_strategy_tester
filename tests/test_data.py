@@ -225,3 +225,51 @@ def test_normalize_data_rejects_high_below_close():
     index = pd.to_datetime(["2025-01-01 00:00"])
     with pytest.raises(ValueError, match="invalid OHLC"):
         normalize_data(_bars(index, [[1, 1.5, 0, 2, 1]]))
+
+
+ASK_CSV_ROWS = [
+    "timestamp,ask_low,open,high,low,close,volume,Ask_Open,ask_high,ask_close",
+    "2025-01-01T00:00:00.000Z,10.1,10,11,9,10.5,1,10.2,11.9,10.9",
+    "2025-01-01T00:01:00.000Z,9.3,10.5,12,9.2,11,1,10.8,12.4,11.3",
+    "2025-01-01T00:02:00.000Z,11.1,11,11.5,10.8,11.2,1,11.4,11.8,11.6",
+]
+
+
+def _write_ask_csv(tmp_path, rows):
+    folder = tmp_path / "forex" / "TEST"
+    folder.mkdir(parents=True)
+    (folder / "TEST.csv").write_text("\n".join(rows), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("timeframe", "bid", "ask"),
+    [
+        ("1m", [10.0, 11.0, 9.0, 10.5, 1.0], [10.2, 11.9, 10.1, 10.9]),
+        ("2m", [10.0, 12.0, 9.0, 11.0, 2.0], [10.2, 12.4, 9.3, 11.3]),
+        ("1d", [10.0, 12.0, 9.0, 11.2, 3.0], [10.2, 12.4, 9.3, 11.6]),
+    ],
+)
+def test_ask_columns_load_after_the_bid_columns_and_resample_like_them(tmp_path, test_asset_cfg, timeframe, bid, ask):
+    _write_ask_csv(tmp_path, ASK_CSV_ROWS)
+
+    data = load_local_data("TEST", timeframe, "max", data_dir=tmp_path, asset_cfg=test_asset_cfg)
+
+    assert list(data.columns) == [
+        "open", "high", "low", "close", "volume", "ask_open", "ask_high", "ask_low", "ask_close"
+    ]
+    assert data.iloc[0].tolist() == bid + ask
+
+
+@pytest.mark.parametrize(
+    ("row", "message"),
+    [
+        ("2025-01-01T00:03:00.000Z,,11,11.5,10.8,11.2,1,11.4,11.8,11.6", "rows without ask prices"),
+        ("2025-01-01T00:03:00.000Z,11.5,11,11.5,10.8,11.2,1,11.4,11.8,11.6", "invalid ask OHLC ranges"),
+        ("2025-01-01T00:03:00.000Z,x,11,11.5,10.8,11.2,1,11.4,11.8,11.6", "column ask_low is not numeric"),
+    ],
+)
+def test_broken_ask_rows_fail_to_load(tmp_path, row, message):
+    _write_ask_csv(tmp_path, [*ASK_CSV_ROWS, row])
+
+    with pytest.raises(ValueError, match=message):
+        load_local_data("TEST", "1m", "max", data_dir=tmp_path)

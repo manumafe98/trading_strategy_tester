@@ -16,7 +16,7 @@ import pandas as pd
 from .analytics import format_duration
 from .backtest import BAR_DURATIONS, INTRABAR_RULES, TARGET_FILLS, result_columns, risk_for, risk_reward_ratios, validate_calendar_filters
 from .cli import RunConfig, days_arg, months_arg
-from .data import load_data, read_local_csv, time_period_args
+from .data import load_data, read_local_csv, require_ask_columns, time_period_args
 from .models import OPERATIONS, IntrabarRule, StopDistanceLimits, TargetFill
 from .reports import fill_rule_tags, format_metric, reset_output_dirs, write_results_html
 from .runner import batch_label, cache_data, run_variants
@@ -353,6 +353,8 @@ def run(config: RunConfig) -> None:
                 for data_timeframe, strategy_timeframes in timeframe_groups.items():
                     status.update(phase="Loading data", detail=f"{asset} {data_timeframe}", total=task_count)
                     data = load_data(asset, asset_cfg, data_timeframe, config.time_period)
+                    if config.with_costs and asset_cfg.costs.uses_bid_ask:
+                        require_ask_columns(data, f"{asset} {data_timeframe}")
                     cutoff = None
                     if split_mode:
                         try:
