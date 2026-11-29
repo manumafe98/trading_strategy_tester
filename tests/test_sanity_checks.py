@@ -9,6 +9,7 @@ from tester_framework.models import AssetConfig
 from tester_framework.sessions import parse_sessions
 from tester_framework.settings import STRATEGY_DIR, TIMEFRAMES
 from tester_framework.strategy_loader import load_strategy
+from tests.asset_costs import fixed_costs
 
 
 TICK = 0.25
@@ -28,9 +29,7 @@ SANITY_ASSET = AssetConfig(
     qty_step=1.0,
     min_qty=1.0,
     min_risk_ticks=1,
-    spread_points=0.25,
-    slippage_points=0.0,
-    commission_per_side=0.125,
+    costs=fixed_costs(spread=0.25, slippage=0.0, commission=0.125),
     session_timezone="UTC",
     session_start="00:00",
     bars_per_year={"1h": 8760, "1d": 252},

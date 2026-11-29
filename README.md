@@ -34,6 +34,8 @@ When `--operation all` is used, results include total, long, and short trade cou
 
 Tick/point values, trading-session boundaries, annualization factors, and cost assumptions live in `config/assets.json`. Every configured asset must provide every supported timeframe's `bars_per_year`; there are no cross-market fallbacks.
 
+Each asset's `costs` object states its spread, slippage per side, commission per side and financing, each in exactly one form. A missing cost, a cost with two units, a negative or non-finite value, or a form the engine does not support yet fails at config load. The engine supports a spread and slippage in `points`, a commission in `cash_per_unit`, and financing `"none"`.
+
 Every run reads one CSV per asset from `data/<any folder>/<ASSET>/*.csv` in the checkout, or under the folder the `TESTER_DATA_DIR` environment variable names, such as the main checkout's `data/` from a linked worktree.
 
 `BTCUSDT` is the Binance USDS-M perpetual and needs its own price file, and a run that includes it stops without one; the old `BTCUSD` spot file is not read. Results treat 1 USDT as 1 USD. Its tick size is 0.10 for the whole period, although Binance prices were quoted to 0.01 until 15 February 2022.

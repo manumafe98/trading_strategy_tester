@@ -511,6 +511,7 @@ def test_failing_runner_test_reports_its_assertion_instead_of_crashing(pytester)
         import pandas as pd
 
         import tester_framework.runner as runner
+        from tester_framework.costs import AssetCosts, CashPerUnit, Financing, Points
         from tester_framework.models import AssetConfig
         from tester_framework.runner import cache_data
 
@@ -544,9 +545,7 @@ def test_failing_runner_test_reports_its_assertion_instead_of_crashing(pytester)
                 qty_step=1.0,
                 min_qty=1.0,
                 min_risk_ticks=1,
-                spread_points=0.0,
-                slippage_points=0.0,
-                commission_per_side=0.0,
+                costs=AssetCosts(Points(0.0), Points(0.0), CashPerUnit(0.0), Financing.NONE),
                 session_timezone="UTC",
                 session_start="00:00",
                 bars_per_year={"1h": 1716, "1d": 252},

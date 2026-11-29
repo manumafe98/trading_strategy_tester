@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 
+from .costs import AssetCosts
 from .models import AssetConfig
 
 
@@ -62,15 +63,15 @@ def load_assets() -> dict[str, AssetConfig]:
             missing_bars = sorted(set(TIMEFRAMES) - raw_bars.keys())
             if missing_bars:
                 raise ValueError(f"bars_per_year missing timeframes: {', '.join(missing_bars)}")
+            costs = AssetCosts.from_config(raw["costs"])
+            costs.require_supported()
             assets[name.upper()] = AssetConfig(
                 point_value=float(raw["point_value"]),
                 tick_size=float(raw["tick_size"]),
                 qty_step=float(raw["qty_step"]),
                 min_qty=float(raw["min_qty"]),
                 min_risk_ticks=raw["min_risk_ticks"],
-                spread_points=float(raw["spread_points"]),
-                slippage_points=float(raw["slippage_points"]),
-                commission_per_side=float(raw["commission_per_side"]),
+                costs=costs,
                 session_timezone=str(raw["session_timezone"]),
                 session_start=str(raw["session_start"]),
                 bars_per_year={str(tf): value for tf, value in raw_bars.items()},

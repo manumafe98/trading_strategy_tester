@@ -18,6 +18,7 @@ from tester_framework.backtest import (
     risk_for,
     run_backtest,
 )
+from tester_framework.costs import DataSpread, Financing, Percent, TakerMakerPercent
 from tester_framework.models import ExitReason, Side, StopDistanceLimits
 from tester_framework.sessions import parse_sessions
 from tester_framework.split import walk_forward_efficiency
@@ -348,6 +349,23 @@ def test_empty_signals(base_data, test_asset_cfg):
     assert metrics["Max DD"] == 0
     assert math.isnan(metrics["Sharpe Ratio"])
     assert math.isnan(metrics["Return / DD"])
+
+
+@pytest.mark.parametrize(
+    ("cost", "form"),
+    [
+        ("spread", DataSpread.BID_ASK),
+        ("slippage", Percent(0.01)),
+        ("commission", TakerMakerPercent(0.05, 0.02)),
+        ("financing", Financing.FUNDING),
+    ],
+)
+def test_run_with_costs_rejects_a_cost_form_the_engine_does_not_support_yet(base_data, test_asset_cfg, cost, form):
+    cfg = replace(test_asset_cfg, costs=replace(test_asset_cfg.costs, **{cost: form}))
+    signals = [{"time": base_data.index[0], "side": "long", "stop": 99.0}]
+    with pytest.raises(ValueError, match=f"costs {cost} .* is not supported yet"):
+        _run(base_data, signals, cfg, with_costs=True)
+    assert _run(base_data, signals, cfg)[1] == _run(base_data, signals, test_asset_cfg)[1]
 
 
 def test_trade_open_at_data_end_exits_at_last_close_with_costs(cost_asset_cfg):
