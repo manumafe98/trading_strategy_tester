@@ -445,6 +445,7 @@ def run(config: RunConfig) -> None:
             split=split_mode,
             include_params=include_params,
             include_stop_distance=include_stop_distance,
+            with_costs=config.with_costs,
         )
         if not table.empty:
             strategy_order = {name: i for i, name in enumerate(strategies)}

@@ -1013,6 +1013,46 @@ def test_run_without_split_keeps_return_sort_and_adds_no_rank_columns(monkeypatc
     assert "IS Rank" not in table and "IS Rank" not in columns and "WFE" not in columns
 
 
+@pytest.mark.parametrize(
+    ("split", "expected_order"),
+    [({}, ["1", "3", "2"]), ({"oos_start": "2025-01-02", "select_top": 1}, ["2", "3", "1"])],
+)
+def test_run_with_costs_prints_the_break_even_cost_multiplier_without_ranking_by_it(
+    monkeypatch, tmp_path, capsys, test_asset_cfg, split, expected_order
+):
+    written = []
+    monkeypatch.setattr(cli, "load_assets", lambda: {"TEST": test_asset_cfg})
+    monkeypatch.setattr(cli, "load_strategy", lambda _name: SimpleNamespace(generate_signals=lambda *_args, **_kwargs: None))
+    monkeypatch.setattr(cli, "load_data", lambda *_args: _two_day_data())
+    monkeypatch.setattr(cli, "reset_output_dirs", lambda: None)
+    monkeypatch.setattr(cli, "ProcessPoolExecutor", _InlineExecutor)
+    monkeypatch.setattr(cli, "wait", lambda futures, **_kwargs: (set(futures), set()))
+    monkeypatch.setattr(cli, "write_results_html", lambda *args: written.append(args) or tmp_path / "results.html")
+    _ranked_rows(monkeypatch, [(3.0, 1.0, 2.0), (1.0, 3.0, 1.0), (2.0, 2.0, 3.0)])
+    run_variants = cli.run_variants
+    multipliers = (0.5, -7.25, 9.0)
+    monkeypatch.setattr(
+        cli, "run_variants",
+        lambda task: [{**row, "Break-even Cost Multiplier": value} for row, value in zip(run_variants(task), multipliers)],
+    )
+
+    cli.run(_config(risk_reward_ratio="1,2,3", with_costs=True, max_variants=3, **split))
+
+    table, _config_arg, columns, _splits = written[0]
+    assert list(table["RR"]) == expected_order
+    assert "Break-even Cost Multiplier" in columns
+    out = capsys.readouterr().out
+    assert "Break-even Cost Multiplier" in out
+    assert "-7.25x" in out
+    if split:
+        assert list(table["Selected"]) == [True, False, False]
+
+    cli.run(_config(risk_reward_ratio="1,2,3", max_variants=3, **split))
+
+    assert "Break-even Cost Multiplier" not in written[1][2]
+    assert "Break-even" not in capsys.readouterr().out
+
+
 def test_stop_distance_flag_defaults_off_and_maps_to_config(monkeypatch):
     assert cli.parser().parse_args([]).stop_distance is None
     configs = []
