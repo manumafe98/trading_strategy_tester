@@ -77,6 +77,10 @@ def old_rows(times: Iterable[pd.Timestamp]) -> list[str]:
     return [old_row(time) for time in times]
 
 
+def filler(*times: str) -> list[str]:
+    return [old_row(pd.Timestamp(time), volume="0") for time in times]
+
+
 def write_old(raw: Path, lines: list[str], header: str = HEADER) -> None:
     (raw.parent / "old.csv").write_text("\n".join([header, *lines]) + "\n")
 
@@ -243,7 +247,7 @@ def test_hours_unchanged_across_months_are_one_stretch(raw, prepare):
 @pytest.mark.parametrize(("in_old", "passes"), [(6, True), (5, False)])
 def test_hours_need_a_match_on_more_than_half_of_the_minutes_of_the_day(raw, prepare, in_old, passes):
     write_ticks(raw, minute_ticks(TEN))
-    write_old(raw, old_rows(TEN[:in_old]))
+    write_old(raw, old_rows(TEN[:in_old]) + filler("2024-01-10 10:09"))
     status, report = prepare()
     assert (status == 0) is passes
     assert ("2024-01: ambiguous hours from UTC on 2024-01-10" in report) is not passes
@@ -256,16 +260,111 @@ def test_day_matching_the_old_file_at_two_offsets_fails(raw, staging, prepare):
     assert_failed(prepare(), staging, "2024-01: ambiguous hours from UTC on 2024-01-10")
 
 
-def test_days_the_old_file_does_not_hold_fail_and_are_listed(raw, staging, prepare):
-    later = minutes("2024-01-11 10:00", 10) + minutes("2024-01-12 10:00", 10)
-    write_ticks(raw, minute_ticks(TEN + later))
+def test_ticks_outside_the_rows_of_the_old_file_are_dropped_and_counted(raw, staging, prepare):
+    times = minutes("2024-01-10 10:00", 60)
+    write_ticks(raw, [*minute_ticks(times), tick("2024-01-10 10:00:30", "1.1", "1.2")])
+    write_old(raw, old_rows(times[20:40]))
+    status, report = prepare()
+    assert status == 0, report
+    assert staged_times(staging) == [iso(time) for time in times[20:40]]
+    assert "20 shared with old.csv, 20 matching, 0 only in the ticks, 0 only in old.csv" in report
+    assert "Range of old.csv: 2024-01-10T10:20:00.000Z to 2024-01-10T10:39:00.000Z" in report
+    assert "Ticks outside the range of old.csv dropped: 41" in report
+
+
+def test_zero_volume_rows_of_the_old_file_widen_its_range(raw, staging, prepare):
+    write_ticks(raw, minute_ticks(TEN))
+    write_old(raw, filler("2024-01-10 10:01") + old_rows(TEN[2:8]) + filler("2024-01-10 10:08"))
+    status, report = prepare()
+    assert status == 0, report
+    assert staged_times(staging) == [iso(time) for time in TEN[1:9]]
+
+
+def test_days_outside_the_old_file_are_dropped_and_counted(raw, staging, prepare):
+    outside = [time for day in ("01-09", "01-11", "02-01") for time in minutes(f"2024-{day} 10:00", 10)]
+    write_ticks(raw, minute_ticks(outside + TEN))
     write_old(raw, old_rows(TEN))
-    assert_failed(prepare(), staging, "2024-01: ambiguous hours from UTC on 2024-01-11 to 2024-01-12")
+    status, report = prepare()
+    assert status == 0, report
+    assert staged_times(staging) == [iso(time) for time in TEN]
+    assert "Ticks outside the range of old.csv dropped: 30" in report
+
+
+def test_no_ticks_inside_the_range_of_the_old_file_fails(raw, staging, prepare):
+    write_ticks(raw, minute_ticks(TEN))
+    write_old(raw, old_rows(minutes("2024-03-10 10:00", 10)))
+    assert_failed(prepare(), staging, "No ticks aligned inside the range of old.csv")
+
+
+def test_old_file_without_rows_fails(raw, staging, prepare):
+    write_ticks(raw, minute_ticks(TEN))
+    write_old(raw, [])
+    assert_failed(prepare(), staging, "old.csv cannot be read: no rows")
+
+
+INNER_DAY = minutes("2024-01-11 22:00", 180)
+LAST_DAY = minutes("2024-01-15 10:00", 10)
+
+
+def write_inner_day_without_old_minutes(raw: Path) -> None:
+    write_ticks(raw, minute_ticks(TEN + INNER_DAY + LAST_DAY))
+    write_old(raw, old_rows(TEN + LAST_DAY))
+
+
+@pytest.mark.parametrize(("accepted", "unaccepted"), [
+    ("2024-01-10", "2024-01-11 to 2024-01-12"),
+    ("2024-01-11", "2024-01-12"),
+    ("2024-01-12", "2024-01-11"),
+])
+def test_inner_day_without_old_minutes_fails_until_every_date_is_accepted(
+    raw, staging, prepare, accepted, unaccepted
+):
+    write_inner_day_without_old_minutes(raw)
+    assert_failed(
+        prepare("--accept_dates", accepted),
+        staging,
+        f"2024-01: no minutes of old.csv for file day 2024-01-11, not accepted: {unaccepted}",
+    )
+
+
+def test_ticks_of_an_accepted_day_without_old_minutes_are_dropped_and_counted(raw, staging, prepare):
+    write_inner_day_without_old_minutes(raw)
+    status, report = prepare("--accept_dates", "2024-01-10,2024-01-11,2024-01-12,2024-01-14,2024-01-15")
+    assert status == 0, report
+    assert staged_times(staging) == [iso(time) for time in TEN + LAST_DAY]
+    assert "Ticks of accepted file day 2024-01-11 dropped, no minutes in old.csv: 180" in report
+    assert "Ticks outside the range of old.csv dropped: 0" in report
+
+
+def test_dropping_an_accepted_day_leaves_its_gap_to_accept(raw, staging, prepare):
+    write_inner_day_without_old_minutes(raw)
+    assert_failed(
+        prepare("--accept_dates", "2024-01-11,2024-01-12"), staging, "Gaps over 60 minutes on 2024-01-10, 2024-01-14"
+    )
+
+
+def test_accepting_dates_does_not_align_a_day_that_differs_from_the_old_file(raw, staging, prepare):
+    write_ticks(raw, minute_ticks(TEN + INNER_DAY + LAST_DAY))
+    write_old(raw, old_rows(TEN) + [old_row(time, shift=1) for time in INNER_DAY] + old_rows(LAST_DAY))
+    result = prepare("--accept_dates", "2024-01-10,2024-01-11,2024-01-12,2024-01-14,2024-01-15")
+    assert_failed(result, staging, "2024-01: ambiguous hours from UTC on 2024-01-11")
+
+
+@pytest.mark.parametrize("hours", [4, 5])
+def test_old_minutes_at_either_of_the_hours_around_a_day_make_it_ambiguous(raw, staging, prepare, hours):
+    friday, sunday = minutes("2026-03-27 20:00", 10), minutes("2026-03-29 22:00", 10)
+    saturday = minutes("2026-03-28 15:00", 10)
+    old_saturday = [time + pd.Timedelta(hours=hours) for time in saturday]
+    write_ticks(raw, minute_ticks(friday, 5) + minute_ticks(saturday, 0) + minute_ticks(sunday, 4))
+    write_old(raw, old_rows(friday) + [old_row(time, shift=1) for time in old_saturday] + old_rows(sunday))
+    result = prepare("--accept_dates", "2026-03-27,2026-03-28,2026-03-29")
+    assert_failed(result, staging, "2026-03: ambiguous hours from UTC on 2026-03-28")
 
 
 def test_offsets_other_than_whole_hours_are_not_found(raw, staging, prepare):
     write_ticks(raw, minute_ticks(TEN))
-    write_old(raw, [row.replace("T10:0", "T10:3") for row in old_rows(TEN)])
+    shifted = [row.replace("T10:0", "T10:3") for row in old_rows(TEN)]
+    write_old(raw, filler("2024-01-10 10:00") + shifted)
     assert_failed(prepare(), staging, "2024-01: ambiguous hours from UTC on 2024-01-10")
 
 
@@ -301,11 +400,44 @@ def test_difference_in_any_bid_price_is_not_a_match(raw, staging, prepare, colum
 
 def test_one_sided_minutes_are_counted_and_do_not_fail(raw, staging, prepare):
     write_ticks(raw, minute_ticks(TEN[:8]))
-    write_old(raw, old_rows(TEN[1:]))
+    write_old(raw, filler("2024-01-10 10:00") + old_rows(TEN[1:]))
     status, report = prepare()
     assert status == 0, report
     assert "7 shared with old.csv, 7 matching, 1 only in the ticks, 2 only in old.csv" in report
     assert staged_times(staging) == [iso(time) for time in TEN[:8]]
+
+
+@pytest.mark.parametrize(("missing", "last", "count"), [(30, "11:19", 1), (29, "11:18", 0)])
+def test_old_only_stretches_of_30_minutes_are_listed(raw, prepare, missing, last, count):
+    times = minutes("2024-01-10 10:00", 100)
+    write_ticks(raw, minute_ticks(times[:50] + times[50 + missing:]))
+    write_old(raw, old_rows(times))
+    status, report = prepare()
+    assert status == 0, report
+    stretch = f"  2024-01-10T10:50:00.000Z to 2024-01-10T{last}:00.000Z, {missing} minutes"
+    assert report.splitlines().count(stretch) == count
+    assert f"Stretches of 30 minutes or more only in old.csv: {count}" in report
+
+
+def test_old_only_stretch_continues_where_the_old_file_also_lacks_minutes(raw, prepare):
+    times = minutes("2024-01-10 10:00", 100)
+    write_ticks(raw, minute_ticks(times[:50] + times[85:]))
+    write_old(raw, old_rows(times[:65] + times[70:]))
+    assert "  2024-01-10T10:50:00.000Z to 2024-01-10T11:24:00.000Z, 30 minutes" in prepare()[1].splitlines()
+
+
+def test_old_only_stretch_ends_at_a_tick_minute(raw, prepare):
+    times = minutes("2024-01-10 10:00", 100)
+    write_ticks(raw, minute_ticks(times[:40] + times[60:61] + times[81:]))
+    write_old(raw, old_rows(times))
+    assert "Stretches of 30 minutes or more only in old.csv: 0" in prepare()[1]
+
+
+def test_old_only_stretch_crosses_the_file_time_month_end(raw, prepare):
+    times = minutes("2024-02-01 04:30", 100)
+    write_ticks(raw, minute_ticks(times[:10] + times[50:]))
+    write_old(raw, old_rows(times))
+    assert "  2024-02-01T04:40:00.000Z to 2024-02-01T05:19:00.000Z, 40 minutes" in prepare()[1].splitlines()
 
 
 def test_old_file_minutes_outside_the_months_of_the_zips_are_counted_apart(raw, prepare):

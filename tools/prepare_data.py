@@ -49,6 +49,7 @@ FX_WEEK_MINUTE = 17 * 60
 DAILY_BREAK_START_MINUTE = 16 * 60 + 45
 DAILY_BREAK_END_MINUTE = 18 * 60 + 15
 MAX_FX_GAP_MINUTES = 60
+LISTED_OLD_ONLY_MINUTES = 30
 ASK_COLUMNS = {price: f"ask_{price}" for price in PRICES}
 
 
@@ -93,13 +94,21 @@ class TickZip(NamedTuple):
 
 class OldBid(NamedTuple):
     name: str
+    first_row: int
+    last_row: int
     prices: pd.DataFrame
+
+    def in_range(self, times: np.ndarray) -> np.ndarray:
+        return (times >= self.first_row) & (times <= self.last_row)
 
 
 class FxMonth(NamedTuple):
+    name: str
     bars: pd.DataFrame
     hours_by_day: pd.Series
-    old_minutes: int
+    unaligned_ticks: pd.Series
+    ticks_outside_old: int
+    old_times: np.ndarray
 
 
 Step = Callable[[argparse.Namespace, Report], Output | None]
@@ -393,19 +402,22 @@ def read_old_bid(path: Path, report: Report) -> OldBid | None:
         rows = pd.read_csv(path, dtype=OLD_FX_DTYPES, float_precision="round_trip")
         if list(rows.columns) != OLD_FX_COLUMNS:
             raise ValueError(f"unexpected header {','.join(map(str, rows.columns))}")
+        if rows.empty:
+            raise ValueError("no rows")
         if rows["timestamp"].isna().any():
             raise ValueError("a row has no timestamp")
         times = pd.to_datetime(rows["timestamp"], format=OLD_FX_TIME_FORMAT, utc=True)
     except (ValueError, OSError) as exc:
         report.fail(f"{path.name} cannot be read: {exc}")
         return None
+    row_times = times.dt.as_unit("ms").astype("int64")
     traded = rows["volume"] > 0
-    prices = rows.loc[traded, PRICES].set_axis(times[traded].dt.as_unit("ms").astype("int64"))
+    prices = rows.loc[traded, PRICES].set_axis(row_times[traded])
     duplicated = prices.index.duplicated()
     if duplicated.any():
         report.fail_rows(prices.index[duplicated].to_numpy(), f"{path.name} duplicate minutes")
         return None
-    return OldBid(path.name, prices)
+    return OldBid(path.name, row_times.min(), row_times.max(), prices)
 
 
 def monthly_tick_zips(raw: Path, pair: str, report: Report) -> list[TickZip]:
@@ -477,16 +489,16 @@ def matching_minutes(bars: pd.DataFrame, times: np.ndarray, old: OldBid) -> np.n
     return (bars[PRICES].to_numpy() == old.prices.reindex(times).to_numpy()).all(axis=1)
 
 
-def hours_by_file_day(bars: pd.DataFrame, month: str, old: OldBid, report: Report) -> pd.Series:
+def hours_by_file_day(bars: pd.DataFrame, old: OldBid) -> pd.Series:
     file_times = bars.index.to_numpy()
-    matches = pd.DataFrame(
-        {hours: matching_minutes(bars, file_times + hours * HOUR_MS, old) for hours in CANDIDATE_HOURS}
-    )
-    candidates = matches.groupby(calendar_days(file_times)).mean() > 0.5
-    certain = candidates.sum(axis=1) == 1
-    if not certain.all():
-        report.fail(f"{month}: ambiguous hours from UTC on {describe_runs(index_days(candidates[~certain]))}")
-    return candidates[certain].idxmax(axis=1)
+    days = calendar_days(file_times)
+    matching, in_range = {}, {}
+    for hours in CANDIDATE_HOURS:
+        times = file_times + hours * HOUR_MS
+        matching[hours] = matching_minutes(bars, times, old)
+        in_range[hours] = old.in_range(times)
+    candidates = pd.DataFrame(matching).groupby(days).sum() * 2 > pd.DataFrame(in_range).groupby(days).sum()
+    return candidates[candidates.sum(axis=1) == 1].idxmax(axis=1)
 
 
 def index_days(rows: pd.DataFrame | pd.Series) -> np.ndarray:
@@ -495,11 +507,12 @@ def index_days(rows: pd.DataFrame | pd.Series) -> np.ndarray:
 
 def align_to_utc(bars: pd.DataFrame, hours_by_day: pd.Series) -> pd.DataFrame:
     hours = hours_by_day.reindex(calendar_days(bars.index.to_numpy())).to_numpy()
-    aligned = bars[~np.isnan(hours)]
-    return aligned.set_axis(aligned.index + hours[~np.isnan(hours)].astype("int64") * HOUR_MS)
+    return bars.set_axis(bars.index + hours * HOUR_MS)
 
 
 def old_minutes_in_month(old: OldBid, month: str, hours_by_day: pd.Series) -> np.ndarray:
+    if hours_by_day.empty:
+        return np.array([], dtype="int64")
     start, end = month_bounds_ms(month, month)
     first_hours, last_hours = hours_by_day.iloc[[0, -1]]
     times = old.prices.index.to_numpy()
@@ -528,13 +541,61 @@ def prepare_fx_month(file: TickZip, old: OldBid, report: Report) -> FxMonth | No
     if ticks is None:
         return None
     bars = minute_bars(ticks, file.month, report)
-    hours_by_day = hours_by_file_day(bars, file.month, old, report)
-    if hours_by_day.empty:
-        return None
-    aligned = align_to_utc(bars, hours_by_day)
+    hours_by_day = hours_by_file_day(bars, old)
+    has_hours = np.isin(calendar_days(bars.index.to_numpy()), index_days(hours_by_day))
+    aligned = align_to_utc(bars[has_hours], hours_by_day)
+    in_range = old.in_range(aligned.index.to_numpy())
+    kept = aligned[in_range]
     old_times = old_minutes_in_month(old, file.month, hours_by_day)
-    compare_with_old_bid(aligned, old, old_times, file.month, report)
-    return FxMonth(aligned, hours_by_day, len(old_times))
+    compare_with_old_bid(kept, old, old_times, file.month, report)
+    ticks_outside_old = aligned.loc[~in_range, "volume"].sum()
+    return FxMonth(file.month, kept, hours_by_day, bars.loc[~has_hours, "volume"], ticks_outside_old, old_times)
+
+
+def hours_around(day: np.datetime64, hours_by_day: pd.Series) -> set[int]:
+    days = index_days(hours_by_day)
+    before, after = hours_by_day[days < day], hours_by_day[days > day]
+    return {*before.iloc[-1:], *after.iloc[:1]} or set(CANDIDATE_HOURS)
+
+
+def drop_unaligned_days(
+    months: list[FxMonth], hours_by_day: pd.Series, old: OldBid, accepted: Iterable[date], report: Report
+) -> None:
+    accepted_days = np.array(sorted(accepted), dtype="datetime64[D]")
+    outside = sum(month.ticks_outside_old for month in months)
+    for month in months:
+        ambiguous = []
+        file_days = calendar_days(month.unaligned_ticks.index.to_numpy())
+        for day in np.unique(file_days):
+            minutes = month.unaligned_ticks[file_days == day]
+            possible = [minutes.index.to_numpy() + hours * HOUR_MS for hours in hours_around(day, hours_by_day)]
+            times = np.unique(np.concatenate(possible))
+            unaccepted = np.setdiff1d(calendar_days(times), accepted_days)
+            if not old.in_range(times).any():
+                outside += minutes.sum()
+            elif ((old.prices.index >= times[0]) & (old.prices.index <= times[-1])).any():
+                ambiguous.append(day)
+            elif len(unaccepted):
+                report.fail(
+                    f"{month.name}: no minutes of {old.name} for file day {day}, "
+                    f"not accepted: {describe_runs(unaccepted)}"
+                )
+            else:
+                report.add(f"Ticks of accepted file day {day} dropped, no minutes in {old.name}: {minutes.sum()}")
+        if ambiguous:
+            report.fail(f"{month.name}: ambiguous hours from UTC on {describe_runs(np.array(ambiguous))}")
+    first, last = iso_utc(np.array([old.first_row, old.last_row]))
+    report.add(f"Range of {old.name}: {first} to {last}")
+    report.add(f"Ticks outside the range of {old.name} dropped: {outside}")
+
+
+def report_old_only_stretches(old_times: np.ndarray, times: np.ndarray, old: OldBid, report: Report) -> None:
+    old_only = np.setdiff1d(old_times, times)
+    stretches = [run for run in runs_without_rows(old_only, times) if len(run) >= LISTED_OLD_ONLY_MINUTES]
+    report.add(f"Stretches of {LISTED_OLD_ONLY_MINUTES} minutes or more only in {old.name}: {len(stretches)}")
+    for stretch in stretches:
+        first, last = iso_utc(stretch[[0, -1]])
+        report.add(f"  {first} to {last}, {len(stretch)} minutes")
 
 
 def report_hours(hours_by_day: pd.Series, report: Report) -> None:
@@ -564,9 +625,12 @@ def in_daily_break(local: pd.DatetimeIndex) -> bool:
 def fx_week_gaps(times: np.ndarray) -> list[np.ndarray]:
     missing = np.setdiff1d(np.arange(times.min(), times.max(), MINUTE_MS), times)
     missing = missing[in_fx_week(new_york(missing))]
+    return [gap for gap in runs_without_rows(missing, times) if len(gap) > MAX_FX_GAP_MINUTES]
+
+
+def runs_without_rows(missing: np.ndarray, times: np.ndarray) -> list[np.ndarray]:
     previous_row = np.searchsorted(np.unique(times), missing)
-    gaps = np.split(missing, np.flatnonzero(np.diff(previous_row)) + 1)
-    return [gap for gap in gaps if len(gap) > MAX_FX_GAP_MINUTES]
+    return np.split(missing, np.flatnonzero(np.diff(previous_row)) + 1)
 
 
 def new_york(milliseconds: np.ndarray) -> pd.DatetimeIndex:
@@ -601,11 +665,17 @@ def prepare_fx_prices(args: argparse.Namespace, report: Report) -> Output | None
     months = [month for file in files if (month := prepare_fx_month(file, old, report)) is not None]
     if not months:
         return None
-    report_hours(pd.concat([month.hours_by_day for month in months]), report)
-    old_minutes = sum(month.old_minutes for month in months)
-    report.add(f"Minutes of {old.name} outside these months: {len(old.prices) - old_minutes}")
+    hours_by_day = pd.concat([month.hours_by_day for month in months])
+    report_hours(hours_by_day, report)
+    drop_unaligned_days(months, hours_by_day, old, args.accept_dates, report)
+    old_times = np.concatenate([month.old_times for month in months])
+    report.add(f"Minutes of {old.name} outside these months: {len(old.prices) - len(old_times)}")
     rows = pd.concat([month.bars for month in months]).rename_axis("timestamp").reset_index()
+    if rows.empty:
+        report.fail(f"No ticks aligned inside the range of {old.name}")
+        return None
     times = rows["timestamp"].to_numpy()
+    report_old_only_stretches(old_times, times, old, report)
     report.add(f"Rows: {len(rows)}")
     first, last = iso_utc(np.array([times.min(), times.max()]))
     report.add(f"Range: {first} to {last}")
