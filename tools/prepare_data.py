@@ -21,6 +21,14 @@ KLINE_COLUMNS = ["open_time", *PRICES, "volume"]
 KLINE_DTYPES = {"open_time": "int64", **dict.fromkeys([*PRICES, "volume"], "float64")}
 KLINE_FILE_WIDTH = 12
 PRICE_ZIP_PREFIX = "BTCUSDT-1m"
+FX_PAIRS = ["EURUSD", "GBPUSD"]
+FX_TIMEZONE = "America/New_York"
+FX_COLUMNS = ["timestamp", *PRICES, "volume"]
+FX_DTYPES = {"timestamp": "str", **dict.fromkeys([*PRICES, "volume"], "float64")}
+FX_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
+MAX_ONE_SIDED_PERCENT = 5
+MIN_ONE_SIDED_MINUTES = 30
+ASK_COLUMNS = {price: f"ask_{price}" for price in PRICES}
 
 
 @dataclass
@@ -171,10 +179,16 @@ def valid_ohlc(rows: pd.DataFrame) -> pd.Series:
     return finite & ordered & (low > 0)
 
 
-def validate_minute_rows(times: np.ndarray, report: Report) -> None:
-    report.fail_rows(times[times % MINUTE_MS != 0], "open_time values off a whole minute")
-    report.fail_rows(times[pd.Series(times).duplicated().to_numpy()], "duplicate minutes")
-    report.fail_rows(times[1:][np.diff(times) < 0], "unsorted rows")
+def validate_minute_rows(times: np.ndarray, report: Report, label: str = "") -> None:
+    report.fail_rows(times[times % MINUTE_MS != 0], f"{label}rows off a whole minute")
+    report.fail_rows(times[pd.Series(times).duplicated().to_numpy()], f"{label}duplicate minutes")
+    report.fail_rows(times[1:][np.diff(times) < 0], f"{label}unsorted rows")
+
+
+def validate_values(rows: pd.DataFrame, times: np.ndarray, report: Report, label: str = "") -> None:
+    report.fail_rows(times[~valid_ohlc(rows)], f"{label}invalid OHLC rows")
+    valid_volume = np.isfinite(rows["volume"]) & (rows["volume"] >= 0)
+    report.fail_rows(times[~valid_volume], f"{label}invalid volume rows")
 
 
 def consecutive_runs(values: np.ndarray, step: int) -> list[np.ndarray]:
@@ -223,14 +237,98 @@ def prepare_btcusdt_prices(args: argparse.Namespace, report: Report) -> Output |
     report.add(f"Zero-volume rows: {(rows['volume'] == 0).sum()}")
     report.add(f"Accepted dates: {', '.join(map(str, sorted(args.accept_dates))) or 'none'}")
     validate_minute_rows(times, report)
-    report.fail_rows(times[~valid_ohlc(rows)], "invalid OHLC rows")
-    valid_volume = np.isfinite(rows["volume"]) & (rows["volume"] >= 0)
-    report.fail_rows(times[~valid_volume], "invalid volume rows")
+    validate_values(rows, times, report)
     start, end = month_bounds_ms(files[0].month, files[-1].month)
     check_missing_minutes(times, start, end, args.accept_dates, report)
     prices = rows.drop(columns="open_time")
     prices.insert(0, "timestamp", iso_utc(times))
     return Output(Path("crypto", "BTCUSDT", f"BTCUSDT-{first[:10]}-{last[:10]}-OHLC-1M.csv"), prices)
+
+
+def read_dukascopy_prices(path: Path) -> pd.DataFrame:
+    rows = pd.read_csv(path, dtype=FX_DTYPES, float_precision="round_trip")
+    if list(rows.columns) != FX_COLUMNS:
+        raise ValueError(f"unexpected header {','.join(map(str, rows.columns))}")
+    if rows["timestamp"].isna().any():
+        raise ValueError("a row has no timestamp")
+    times = pd.to_datetime(rows["timestamp"], format=FX_TIME_FORMAT, utc=True)
+    return rows.assign(timestamp=times.dt.as_unit("ms").astype("int64"))
+
+
+def read_side(raw: Path, pair: str, side: str, report: Report) -> pd.DataFrame | None:
+    pattern = f"{pair.lower()}-m1-{side}-*.csv"
+    paths = sorted(raw.glob(pattern))
+    if len(paths) != 1:
+        report.fail(f"Expected 1 {pattern} file in {raw}, found {len(paths)}")
+        return None
+    return read_prices_or_fail(paths[0], report)
+
+
+def read_prices_or_fail(path: Path, report: Report) -> pd.DataFrame | None:
+    try:
+        return read_dukascopy_prices(path)
+    except (ValueError, OSError) as exc:
+        report.fail(f"{path.name} cannot be read: {exc}")
+        return None
+
+
+def check_one_sided_minutes(bid: pd.DataFrame, ask: pd.DataFrame, report: Report) -> None:
+    bid_traded, ask_traded = (np.unique(traded_rows(side)["timestamp"]) for side in (bid, ask))
+    bid_only = np.setdiff1d(bid_traded, ask_traded)
+    ask_only = np.setdiff1d(ask_traded, bid_traded)
+    traded = np.union1d(bid_traded, ask_traded)
+    zero_volume = np.setdiff1d(np.union1d(bid["timestamp"], ask["timestamp"]), traded)
+    days = pd.DataFrame({
+        "bid_only": minutes_per_day(bid_only),
+        "ask_only": minutes_per_day(ask_only),
+        "zero_volume": minutes_per_day(zero_volume),
+        "traded": minutes_per_day(traded),
+    }).fillna(0).astype("int64")
+    report.add(f"Dropped minutes: {len(bid_only) + len(ask_only) + len(zero_volume)}")
+    for day in days[days[["bid_only", "ask_only", "zero_volume"]].any(axis=1)].itertuples():
+        report.add(
+            f"  {day.Index.date()}: {day.bid_only} on bid only, {day.ask_only} on ask only, "
+            f"{day.zero_volume} zero-volume"
+        )
+    one_sided = days["bid_only"] + days["ask_only"]
+    over_share = one_sided * 100 > days["traded"] * MAX_ONE_SIDED_PERCENT
+    failing = days.index[over_share & (one_sided >= MIN_ONE_SIDED_MINUTES)]
+    if len(failing):
+        report.fail(f"Too many one-sided minutes on {describe_days(failing.to_numpy().astype('datetime64[D]'))}")
+
+
+def minutes_per_day(times: np.ndarray) -> pd.Series:
+    days, counts = np.unique(utc_days(times), return_counts=True)
+    return pd.Series(counts, index=pd.DatetimeIndex(days))
+
+
+def traded_rows(rows: pd.DataFrame) -> pd.DataFrame:
+    return rows[rows["volume"] > 0]
+
+
+def prepare_fx_prices(args: argparse.Namespace, report: Report) -> Output | None:
+    bid = read_side(args.raw, args.pair, "bid", report)
+    ask = read_side(args.raw, args.pair, "ask", report)
+    if bid is None or ask is None:
+        return None
+    for label, side in (("bid ", bid), ("ask ", ask)):
+        times = side["timestamp"].to_numpy()
+        validate_minute_rows(times, report, label)
+        validate_values(side, times, report, label)
+    check_one_sided_minutes(bid, ask, report)
+    ask_prices = traded_rows(ask).drop(columns="volume").rename(columns=ASK_COLUMNS)
+    rows = traded_rows(bid).merge(ask_prices, on="timestamp")
+    report.add(f"Rows: {len(rows)}")
+    if rows.empty:
+        report.fail("No minute has volume on both sides")
+        return None
+    times = rows["timestamp"].to_numpy()
+    first, last = iso_utc(np.array([times.min(), times.max()]))
+    ask_below_bid = (rows["ask_open"] < rows["open"]) | (rows["ask_close"] < rows["close"])
+    report.fail_rows(times[ask_below_bid], "rows with ask below bid")
+    report.add(f"Range: {first} to {last}")
+    path = Path("forex", args.pair, f"{args.pair}-{first[:10]}-{last[:10]}-BID-ASK-OHLC-1M.csv")
+    return Output(path, rows.assign(timestamp=iso_utc(times)))
 
 
 def parse_dates(value: str) -> frozenset[date]:
@@ -253,6 +351,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     prices = steps.add_parser("btcusdt_prices", parents=[shared, accepting], help="merge Binance BTCUSDT 1m zips")
     prices.set_defaults(step=prepare_btcusdt_prices)
+    fx = steps.add_parser("fx_prices", parents=[shared, accepting], help="merge Dukascopy bid and ask 1m CSVs")
+    fx.add_argument("--pair", choices=FX_PAIRS, required=True)
+    fx.set_defaults(step=prepare_fx_prices)
     return parser.parse_args(argv)
 
 
