@@ -44,7 +44,7 @@ With `"funding"`, longs pay the recorded rate and shorts receive it, reversed wh
 
 With a swap, every weekday 17:00 New York is an event, with three days' charge on Wednesday and one otherwise, holidays included. The yearly long charge is the quote currency's policy rate minus the base currency's plus the markup, and the short charge is the base rate minus the quote rate plus the markup, each in percent, divided by 365 and multiplied by the days. Rates come from the one CSV in `data/forex/rates/` (`date`, then a column in percent per year for each currency), using the latest row on or before the event's New York date. A run with costs stops and names the New York dates when an event inside its data falls before the first row or after the last one, or its row has no rate for one of the two currencies. Swap is an estimate from policy rates, not a broker's history. No configured asset uses it yet.
 
-An asset with spread `"bid_ask"` trades on the bid and ask prices in its CSV when costs are on (see Bid and ask under Execution Model). Its fills pay no half spread: the spread each trade records is the real one at its fills, and slippage is added on top for market and stop fills. Its data must have `ask_open`, `ask_high`, `ask_low` and `ask_close`, or the run stops.
+An asset with spread `"bid_ask"` trades on the bid and ask prices in its CSV when costs are on (see Bid and ask under Execution Model). Its fills pay no half spread: the spread each trade records is the real one at its fills, and slippage is added on top for market and stop fills. Its data must have `ask_open`, `ask_high`, `ask_low` and `ask_close`, none of them below its bid price, or the run stops.
 
 Futures commission per side is $0.75 for MNQ and MES and $1.15 for MGC, rounded averages of published all-in fees from three firms; their spread and slippage per side are one tick each.
 
@@ -143,11 +143,11 @@ for pair in EURUSD GBPUSD; do
 done
 ```
 
-The step reads the only `<pair>-m1-bid-*.csv` and the only `<pair>-m1-ask-*.csv` in `--raw`, with the header `timestamp,open,high,low,close,volume` and times like `2019-05-05T22:00:00.000Z`, and writes `timestamp,open,high,low,close,volume,ask_open,ask_high,ask_low,ask_close`. Unprefixed prices and volume are bid. Both sides resample the same way; strategies see only the bid columns, and the engine reads ask only with costs on and spread `"bid_ask"`. A row with a blank ask price or an invalid ask range fails to load.
+The step reads the only `<pair>-m1-bid-*.csv` and the only `<pair>-m1-ask-*.csv` in `--raw`, with the header `timestamp,open,high,low,close,volume` and times like `2019-05-05T22:00:00.000Z`, and writes `timestamp,open,high,low,close,volume,ask_open,ask_high,ask_low,ask_close`. Unprefixed prices and volume are bid. Both sides resample the same way; strategies see only the bid columns, and the engine reads ask only with costs on and spread `"bid_ask"`. A row with a blank ask price, an invalid ask range or an ask price below its bid price fails to load.
 
 - Only minutes with volume above zero on both sides are kept. Dropped minutes are counted per UTC day; a day fails when more than 5% of the minutes that traded on either side, and at least 30, are on one side only.
 - A gap of more than 60 missing minutes inside the FX week (Sunday 17:00 to Friday 17:00 New York, so a weekend only joins the minutes around it) fails unless it lies within the daily break (16:45-18:15 New York) or `--accept_dates` lists every UTC date its missing minutes fall on. All such gaps are reported. Minutes missing before the first or after the last kept row are not gaps; check the reported range.
-- Ask below bid at an open or close fails, and so do duplicate, unsorted or invalid rows on either side.
+- Ask below bid at an open, high, low or close fails, and so do duplicate, unsorted or invalid rows on either side.
 - `--old` compares the fresh bid with an earlier file wherever both have volume above zero, and reports matching, differing and one-sided minutes. Differences never fail the step; an unreadable old file does.
 
 ## Command Examples

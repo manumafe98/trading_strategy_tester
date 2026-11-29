@@ -9,7 +9,7 @@ import pandas as pd
 
 from .analytics import classify_outcome, trade_stats
 from .costs import CostsPaid, Financing
-from .data import BAR_DURATIONS, bar_closes, market_session_starts, require_ask_columns, session_labels
+from .data import BAR_DURATIONS, bar_closes, market_session_starts, reject_ask_below_bid, require_ask_columns, session_labels
 from .financing import NO_FINANCING, BarFinancing, FinancingSchedule, OpenTradeFinancing
 from .models import OPERATIONS, AssetConfig, ExitReason, IntrabarRule, Side, StopDistanceLimits, TargetFill
 from .sessions import SessionSpec, session_exit_bars
@@ -511,6 +511,8 @@ def run_backtest(
         require_ask_columns(data, f"{asset} {timeframe}")
     bid_bars = _PriceBars.from_columns(data)
     ask_bars = _PriceBars.from_columns(data, "ask_") if uses_bid_ask else bid_bars
+    if uses_bid_ask:
+        reject_ask_below_bid(data)
     annualization_timeframe = low_timeframe or timeframe
     if annualization_timeframe not in asset_cfg.bars_per_year:
         raise ValueError(f"Missing bars_per_year for {asset} {annualization_timeframe}")

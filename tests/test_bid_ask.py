@@ -133,15 +133,15 @@ def test_ask_follows_the_bid_order_when_its_own_distances_say_the_opposite(fx_cf
 
 
 def test_ask_takes_its_low_first_when_bid_does(fx_cfg):
-    data = _bars(FLAT, ((100.0, 100.9, 99.4, 100.0), (100.2, 101.0, 99.2, 100.4)))
+    data = _bars(FLAT, ((100.0, 100.9, 99.4, 100.0), (100.5, 101.0, 99.4, 100.7)))
 
     trade = _trade(data, fx_cfg, "short", 101.0, risk_reward_ratio=0.5)
 
-    _check(trade, exit_reason=ExitReason.TARGET, raw_exit=99.58, spread=-8.0)
+    _check(trade, exit_reason=ExitReason.TARGET, raw_exit=99.45454545, spread=4.54545455)
 
 
 def test_long_tie_takes_its_stop_first(fx_cfg):
-    data = _bars(FLAT, ((100.0, 100.6, 99.4, 100.0), (100.2, 100.4, 99.4, 100.2)))
+    data = _bars(FLAT, ((100.0, 100.6, 99.4, 100.0), (100.2, 100.8, 99.4, 100.2)))
 
     assert _trade(data, fx_cfg, "long", 99.5)["exit_reason"] == ExitReason.STOP
 
@@ -280,16 +280,30 @@ def test_open_trade_is_valued_at_its_exit_side(fx_cfg, side, stop, drawdown):
 
 
 @pytest.mark.parametrize(
-    ("ask", "exit_reason", "raw_exit", "spread"),
+    ("side", "stop", "risk_reward_ratio", "bid", "ask", "exit_reason", "raw_exit", "spread"),
     [
-        pytest.param((100.2, 101.7, 98.8, 100.0), ExitReason.STOP, 100.87241379, 12.75862069, id="ask reaches both"),
-        pytest.param((100.2, 100.9, 98.8, 100.0), ExitReason.TARGET, 99.05714286, -5.71428571, id="ask reaches only the target"),
+        pytest.param(
+            "short", 101.0, 1, (100.0, 101.5, 98.9, 100.0), (100.2, 101.7, 98.9, 100.0), ExitReason.STOP, 100.85, 15.0,
+            id="short, both sides reach both",
+        ),
+        pytest.param(
+            "short", 101.0, 0.5, (100.0, 100.9, 99.3, 100.0), (100.2, 101.3, 99.4, 100.2), ExitReason.STOP, 100.64736842,
+            35.26315789, id="short, only ask reaches the stop",
+        ),
+        pytest.param(
+            "short", 101.0, 1, (100.0, 100.7, 98.7, 100.0), (100.2, 100.9, 98.8, 100.0), ExitReason.TARGET, 98.89047619,
+            10.95238095, id="short, ask reaches only the target",
+        ),
+        pytest.param(
+            "long", 99.0, 0.5, (100.0, 100.7, 98.9, 99.5), (100.2, 100.9, 99.1, 99.7), ExitReason.STOP, 99.0, 20.0,
+            id="long, only bid reaches the stop",
+        ),
     ],
 )
-def test_stop_first_uses_the_exit_side_and_the_leg_reaching_the_stop(fx_cfg, ask, exit_reason, raw_exit, spread):
-    data = _bars(FLAT, ((100.0, 101.5, 98.9, 100.0), ask))
-
-    trade = _trade(data, fx_cfg, "short", 101.0, intrabar="stop_first")
+def test_stop_first_uses_the_exit_side_and_the_leg_reaching_the_stop(
+    fx_cfg, side, stop, risk_reward_ratio, bid, ask, exit_reason, raw_exit, spread
+):
+    trade = _trade(_bars(FLAT, (bid, ask)), fx_cfg, side, stop, risk_reward_ratio=risk_reward_ratio, intrabar="stop_first")
 
     _check(trade, exit_reason=exit_reason, raw_exit=raw_exit, spread=spread)
 
@@ -339,6 +353,26 @@ def test_costs_with_invalid_ask_prices_fail(fx_cfg, value, message):
     data.loc[data.index[1], "ask_high"] = value
     with pytest.raises(ValueError, match=message):
         _run(data, fx_cfg, "long", 99.0)
+
+
+@pytest.mark.parametrize(
+    "ask",
+    [
+        pytest.param((99.9, 100.6, 99.6, 100.3), id="open"),
+        pytest.param((100.1, 100.4, 99.6, 100.3), id="high"),
+        pytest.param((100.1, 100.6, 99.4, 100.3), id="low"),
+        pytest.param((100.1, 100.6, 99.6, 100.1), id="close"),
+    ],
+)
+def test_costs_with_ask_below_bid_fail(fx_cfg, ask):
+    with pytest.raises(ValueError, match="ask prices below bid"):
+        _run(_bars(FLAT, ((100.0, 100.5, 99.5, 100.2), ask)), fx_cfg, "long", 99.0)
+
+
+def test_costs_with_ask_equal_to_bid_run_without_spread(fx_cfg):
+    bar = (100.0, 100.5, 99.5, 100.2)
+
+    _check(_trade(_bars(FLAT, (bar, bar)), fx_cfg, "long", 99.0), exit_reason=ExitReason.END, spread=0.0)
 
 
 @pytest.mark.parametrize(("side", "stop"), [("long", 99.0), ("short", 101.0)])

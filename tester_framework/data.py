@@ -15,7 +15,7 @@ from .settings import TIMEFRAMES, default_data_dir
 
 __all__ = [
     "ASK_COLUMNS", "BAR_DURATIONS", "bar_closes", "load_data", "load_financing", "market_session_starts", "normalize_data",
-    "require_ask_columns", "session_labels", "time_period_args",
+    "reject_ask_below_bid", "require_ask_columns", "session_labels", "time_period_args",
 ]
 OHLCV = ["open", "high", "low", "close", "volume"]
 ASK_COLUMNS = ["ask_open", "ask_high", "ask_low", "ask_close"]
@@ -55,6 +55,11 @@ def require_ask_columns(df: pd.DataFrame, asset: str) -> None:
         raise ValueError(f"{asset} costs spread bid_ask needs ask prices; data missing columns: {', '.join(missing)}")
 
 
+def reject_ask_below_bid(df: pd.DataFrame) -> None:
+    if any((df[f"ask_{price}"] < df[price]).any() for price in ("open", "high", "low", "close")):
+        raise ValueError("Data contains ask prices below bid")
+
+
 def _has_invalid_ranges(df: pd.DataFrame, prefix: str = "") -> bool:
     opened, high, low, close = (f"{prefix}{price}" for price in ("open", "high", "low", "close"))
     invalid = (df[high] < df[[opened, low, close]].max(axis=1)) | (df[low] > df[[opened, high, close]].min(axis=1))
@@ -79,8 +84,10 @@ def normalize_data(df: pd.DataFrame) -> pd.DataFrame:
     ask_columns = [column for column in ASK_COLUMNS if column in df]
     if df[ask_columns].isna().any(axis=None):
         raise ValueError("Data has rows without ask prices")
-    if ask_columns == ASK_COLUMNS and _has_invalid_ranges(df, "ask_"):
-        raise ValueError("Data contains invalid ask OHLC ranges")
+    if ask_columns == ASK_COLUMNS:
+        if _has_invalid_ranges(df, "ask_"):
+            raise ValueError("Data contains invalid ask OHLC ranges")
+        reject_ask_below_bid(df)
     return df
 
 

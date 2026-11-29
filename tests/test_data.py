@@ -264,6 +264,10 @@ def test_ask_columns_load_after_the_bid_columns_and_resample_like_them(tmp_path,
     ("row", "message"),
     [
         ("2025-01-01T00:03:00.000Z,,11,11.5,10.8,11.2,1,11.4,11.8,11.6", "rows without ask prices"),
+        pytest.param("2025-01-01T00:03:00.000Z,10.9,11,11.5,10.8,11.2,1,10.9,11.8,11.6", "ask prices below bid", id="open below bid"),
+        pytest.param("2025-01-01T00:03:00.000Z,11.1,11,11.5,10.8,11.2,1,11.2,11.4,11.3", "ask prices below bid", id="high below bid"),
+        pytest.param("2025-01-01T00:03:00.000Z,10.7,11,11.5,10.8,11.2,1,11.4,11.8,11.6", "ask prices below bid", id="low below bid"),
+        pytest.param("2025-01-01T00:03:00.000Z,11.1,11,11.5,10.8,11.2,1,11.4,11.8,11.1", "ask prices below bid", id="close below bid"),
         ("2025-01-01T00:03:00.000Z,11.5,11,11.5,10.8,11.2,1,11.4,11.8,11.6", "invalid ask OHLC ranges"),
         ("2025-01-01T00:03:00.000Z,x,11,11.5,10.8,11.2,1,11.4,11.8,11.6", "column ask_low is not numeric"),
     ],
@@ -273,3 +277,9 @@ def test_broken_ask_rows_fail_to_load(tmp_path, row, message):
 
     with pytest.raises(ValueError, match=message):
         load_local_data("TEST", "1m", "max", data_dir=tmp_path)
+
+
+def test_ask_equal_to_bid_loads(tmp_path):
+    _write_ask_csv(tmp_path, [*ASK_CSV_ROWS, "2025-01-01T00:03:00.000Z,10.8,11,11.5,10.8,11.2,1,11,11.5,11.2"])
+
+    assert len(load_local_data("TEST", "1m", "max", data_dir=tmp_path)) == 4
