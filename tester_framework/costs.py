@@ -31,6 +31,10 @@ class Percent:
 class DataSpread(StrEnum):
     BID_ASK = "bid_ask"
 
+    @property
+    def points(self) -> float:
+        return 0.0
+
 
 @dataclass(frozen=True)
 class CashPerUnit:
@@ -97,7 +101,7 @@ FORMS = {
     "financing": (Financing.NONE, Swap, Financing.FUNDING),
 }
 SUPPORTED_FORMS = {
-    "spread": (Points,),
+    "spread": (Points, DataSpread.BID_ASK),
     "slippage": (Points,),
     "commission": (CashPerUnit,),
     "financing": (Financing.NONE,),
@@ -164,6 +168,10 @@ class AssetCosts:
             value = getattr(self, cost)
             if not _has_form(value, forms):
                 raise ValueError(f"costs {cost} {value} is not supported yet")
+
+    @property
+    def uses_bid_ask(self) -> bool:
+        return self.spread is DataSpread.BID_ASK
 
     def spread_and_slippage_per_fill(self) -> float:
         return self.spread.points / 2 + self.slippage.points

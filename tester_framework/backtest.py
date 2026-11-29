@@ -9,7 +9,7 @@ import pandas as pd
 
 from .analytics import classify_outcome, trade_stats
 from .costs import CostsPaid
-from .data import market_session_starts, session_labels
+from .data import market_session_starts, require_ask_columns, session_labels
 from .models import OPERATIONS, AssetConfig, ExitReason, IntrabarRule, Side, StopDistanceLimits, TargetFill
 from .sessions import SessionSpec, session_exit_bars
 from .split import entered_in_sample, walk_forward_efficiency
@@ -149,6 +149,7 @@ def partial_targets(qty: float, risk_reward_ratio: float, step: float, min_qty: 
 def _prepare_trade(
     signal: pd.Series,
     fill_price: float,
+    quoted_spread: float,
     entry_time,
     asset_cfg: AssetConfig,
     current_net: float,
@@ -168,8 +169,11 @@ def _prepare_trade(
     if not math.isfinite(raw_entry) or not math.isfinite(stop):
         return None
     stop = tick_price(stop, asset_cfg.tick_size, -1 if side == Side.LONG else 1)
-    net_entry = adjusted_entry(raw_entry, side, asset_cfg, with_costs)
+    ask = raw_entry + quoted_spread
+    net_entry = adjusted_entry(ask if side == Side.LONG else raw_entry, side, asset_cfg, with_costs)
     if (side == Side.LONG and stop >= raw_entry) or (side == Side.SHORT and stop <= raw_entry):
+        return None
+    if side == Side.SHORT and round((stop - ask) / asset_cfg.tick_size, 6) <= 0:
         return None
     risk_points = abs(raw_entry - stop)
     if round(risk_points / asset_cfg.tick_size, 6) < asset_cfg.min_risk_ticks:
@@ -226,6 +230,7 @@ class _OpenTrade:
     cfg: AssetConfig
     with_costs: bool
     target_fill: TargetFill = TargetFill.TICK_THROUGH
+    entry_spread: float = 0.0
     stop: float = field(init=False)
     remaining_qty: float = field(init=False)
     direction: int = field(init=False)
@@ -282,12 +287,16 @@ class _OpenTrade:
     def _target_costs(self, qty: float) -> CostsPaid:
         return self.cfg.costs.target_costs(qty) if self.with_costs else CostsPaid()
 
-    def _fill(self, qty: float, raw_exit_price: float, exit_i: int, exit_time, reason: ExitReason, target_r, gap_exit: bool) -> None:
+    def _quoted_spread_costs(self, exit_spread: float, qty: float) -> CostsPaid:
+        return CostsPaid(spread=(self.entry_spread + float(exit_spread)) * qty * self.cfg.point_value)
+
+    def _fill(self, qty: float, exit_price: float, exit_spread: float, exit_i: int, exit_time, reason: ExitReason, target_r, gap_exit: bool) -> None:
         trade, cfg = self.trade, self.cfg
-        raw_exit = float(raw_exit_price)
-        net_exit = adjusted_exit(raw_exit, trade["side"], cfg, self.with_costs, reason)
+        raw_exit = float(exit_price) - float(exit_spread)
+        net_exit = adjusted_exit(float(exit_price), trade["side"], cfg, self.with_costs, reason)
         entry_share = self._market_costs(qty)
         costs = entry_share + (self._target_costs(qty) if reason == ExitReason.TARGET else self._market_costs(qty))
+        costs += self._quoted_spread_costs(exit_spread, qty)
         gross_pnl = (raw_exit - trade["raw_entry"]) * self.direction * qty * cfg.point_value
         realized_r = (raw_exit - trade["raw_entry"]) * self.direction / trade["initial_risk"]
         self.exits.append(
@@ -309,13 +318,13 @@ class _OpenTrade:
         )
         self.remaining_qty = max(0.0, round(self.remaining_qty - qty, 8))
 
-    def fill_target(self, price: float, exit_i: int, exit_time, gap_exit: bool = False) -> None:
+    def fill_target(self, price: float, exit_spread: float, exit_i: int, exit_time, gap_exit: bool = False) -> None:
         target = self.target
-        self._fill(min(self.remaining_qty, target["qty"]), price, exit_i, exit_time, ExitReason.TARGET, target["r"], gap_exit)
+        self._fill(min(self.remaining_qty, target["qty"]), price, exit_spread, exit_i, exit_time, ExitReason.TARGET, target["r"], gap_exit)
         self.next_target += 1
 
-    def close(self, price: float, exit_i: int, exit_time, reason: ExitReason, gap_exit: bool = False) -> None:
-        self._fill(self.remaining_qty, price, exit_i, exit_time, reason, None, gap_exit)
+    def close(self, price: float, exit_spread: float, exit_i: int, exit_time, reason: ExitReason, gap_exit: bool = False) -> None:
+        self._fill(self.remaining_qty, price, exit_spread, exit_i, exit_time, reason, None, gap_exit)
 
     def _realized_r(self) -> float:
         return sum(fill["qty"] / self.trade["qty"] * fill["realized_r"] for fill in self.exits)
@@ -332,13 +341,13 @@ class _OpenTrade:
             next_stop = tick_price(favor - self.direction * risk_points * 0.5, self.cfg.tick_size, -self.direction)
             self.stop = max(self.stop, next_stop) if self.direction > 0 else min(self.stop, next_stop)
 
-    def marked_equity(self, price: float, gross_cash: float, net_cash: float) -> tuple[float, float]:
+    def marked_equity(self, price: float, exit_spread: float, gross_cash: float, net_cash: float) -> tuple[float, float]:
         trade, cfg = self.trade, self.cfg
         realized_gross = sum(fill["gross_pnl"] for fill in self.exits)
         realized_net = sum(fill["net_pnl"] for fill in self.exits)
         gross_mtm = (price - trade["raw_entry"]) * self.direction * self.remaining_qty * cfg.point_value
         entry_and_exit_costs = 2 * self._market_costs(self.remaining_qty).total
-        net_mtm = gross_mtm - entry_and_exit_costs
+        net_mtm = gross_mtm - entry_and_exit_costs - self._quoted_spread_costs(exit_spread, self.remaining_qty).total
         return gross_cash + realized_gross + gross_mtm, net_cash + realized_net + net_mtm
 
     def finalize(self) -> dict:
@@ -369,12 +378,50 @@ class _OpenTrade:
         return closed
 
 
-def _bar_path(opened: float, high: float, low: float, close: float, side: Side) -> tuple[float, float, float, float]:
-    high_distance = abs(high - opened)
-    low_distance = abs(opened - low)
-    if high_distance < low_distance or (high_distance == low_distance and side == Side.SHORT):
-        return opened, high, low, close
-    return opened, low, high, close
+Leg = tuple[float, float]
+
+
+@dataclass(frozen=True)
+class _PriceBars:
+    opens: np.ndarray
+    highs: np.ndarray
+    lows: np.ndarray
+    closes: np.ndarray
+
+    @classmethod
+    def from_columns(cls, data: pd.DataFrame, prefix: str = "") -> _PriceBars:
+        opens, highs, lows, closes = (
+            data[f"{prefix}{price}"].to_numpy(dtype=float, copy=False) for price in ("open", "high", "low", "close")
+        )
+        label = prefix.replace("_", " ")
+        if not all(np.isfinite(values).all() for values in (opens, highs, lows, closes)):
+            raise ValueError(f"Data {label}prices must be finite")
+        if any((highs < values).any() for values in (opens, lows, closes)) or any(
+            (lows > values).any() for values in (opens, highs, closes)
+        ):
+            raise ValueError(f"Data contains invalid {label}OHLC ranges")
+        return cls(opens, highs, lows, closes)
+
+    def high_first(self, i: int, side: Side) -> bool:
+        high_distance = abs(self.highs[i] - self.opens[i])
+        low_distance = abs(self.opens[i] - self.lows[i])
+        return bool(high_distance < low_distance or (high_distance == low_distance and side == Side.SHORT))
+
+    def path(self, i: int, high_first: bool) -> tuple[float, ...]:
+        opened, high, low, close = self.opens[i], self.highs[i], self.lows[i], self.closes[i]
+        return (opened, high, low, close) if high_first else (opened, low, high, close)
+
+
+def _legs(path: tuple[float, ...]) -> list[Leg]:
+    return list(zip(path, path[1:]))
+
+
+def _spread_at(price: float, exit_leg: Leg, bid_leg: Leg) -> float:
+    if exit_leg == bid_leg:
+        return 0.0
+    (start, end), (bid_start, bid_end) = exit_leg, bid_leg
+    fraction = min(max((price - start) / (end - start), 0.0), 1.0) if end != start else 0.0
+    return start + fraction * (end - start) - (bid_start + fraction * (bid_end - bid_start))
 
 
 def _path_after_stop_entry(path: tuple[float, ...], level: float, side: Side) -> tuple[float, ...] | None:
@@ -443,15 +490,13 @@ def run_backtest(
     missing_data = {"open", "high", "low", "close"} - set(data.columns)
     if missing_data:
         raise ValueError(f"Data missing columns: {', '.join(sorted(missing_data))}")
-    opens, highs, lows, closes = (
-        data[column].to_numpy(dtype=float, copy=False) for column in ("open", "high", "low", "close")
-    )
-    if not all(np.isfinite(values).all() for values in (opens, highs, lows, closes)):
-        raise ValueError("Data prices must be finite")
-    if any((highs < values).any() for values in (opens, lows, closes)) or any(
-        (lows > values).any() for values in (opens, highs, closes)
-    ):
-        raise ValueError("Data contains invalid OHLC ranges")
+    uses_bid_ask = with_costs and asset_cfg.costs.uses_bid_ask
+    if uses_bid_ask:
+        require_ask_columns(data, f"{asset} {timeframe}")
+        if exit_mode != "fixed":
+            raise ValueError(f"{exit_mode} exits are not supported yet with costs spread bid_ask")
+    bid_bars = _PriceBars.from_columns(data)
+    ask_bars = _PriceBars.from_columns(data, "ask_") if uses_bid_ask else bid_bars
     annualization_timeframe = low_timeframe or timeframe
     if annualization_timeframe not in asset_cfg.bars_per_year:
         raise ValueError(f"Missing bars_per_year for {asset} {annualization_timeframe}")
@@ -490,6 +535,8 @@ def run_backtest(
         raise ValueError(f"{asset} {timeframe}: {exc}") from exc
     if "setup_time" in signals.columns and high_bar is None:
         raise ValueError(f"Unknown high timeframe for setup_time: {timeframe}")
+    if uses_bid_ask and "stop_entry" in signals.columns and signals["stop_entry"].notna().any():
+        raise ValueError(f"{asset} {timeframe}: stop entries are not supported yet with costs spread bid_ask")
     if operation == "long_only":
         signals = signals[signals["side"] == Side.LONG]
     if operation == "short_only":
@@ -529,7 +576,8 @@ def run_backtest(
             discarded_signals += 1
             continue
         side = signal["side"]
-        entry_path = _bar_path(opens[entry_i], highs[entry_i], lows[entry_i], closes[entry_i], side)
+        exit_bars = bid_bars if side == Side.LONG else ask_bars
+        entry_path = bid_bars.path(entry_i, bid_bars.high_first(entry_i, side))
         if stop_entry:
             level = float(signal["stop_entry"])
             entry_path = _path_after_stop_entry(entry_path, level, side)
@@ -544,63 +592,76 @@ def run_backtest(
             bar_net_equity[last_bar_idx:start_i] = current_net
             last_bar_idx = start_i
 
+        bid_at_fill, ask_at_fill = (bars.closes[entry_i] if close_entry else bars.opens[entry_i] for bars in (bid_bars, ask_bars))
+        quoted_spread = float(ask_at_fill - bid_at_fill)
         trade = _prepare_trade(
-            signal, signal["entry"] if close_entry else entry_path[0], data.index[entry_i], asset_cfg, current_net, risk_pct,
+            signal, signal["entry"] if close_entry else entry_path[0], quoted_spread, data.index[entry_i], asset_cfg, current_net, risk_pct,
             risk_reward_ratio, exit_mode, asset, timeframe, strategy, entry_i, with_costs, stop_distance_limits,
         )
         if trade is None:
             discarded_signals += 1
             continue
 
-        open_trade = _OpenTrade(trade, asset_cfg, with_costs, target_fill)
+        open_trade = _OpenTrade(trade, asset_cfg, with_costs, target_fill, quoted_spread if side == Side.LONG else 0.0)
         trailing = exit_mode == "trailing"
         for i in range(start_i, bar_count):
-            path = entry_path if i == entry_i else _bar_path(opens[i], highs[i], lows[i], closes[i], side)
-            opened = path[0]
+            high_first = bid_bars.high_first(i, side)
+            bid_path = entry_path if i == entry_i else bid_bars.path(i, high_first)
+            exit_path = bid_path if exit_bars is bid_bars else exit_bars.path(i, high_first)
+            opened = exit_path[0]
+            open_spread = opened - bid_path[0]
+            close_spread = exit_path[-1] - bid_path[-1]
             bar_time = data.index[i]
 
             if open_trade.stop_gapped(opened):
-                open_trade.close(opened, i, bar_time, ExitReason.STOP, gap_exit=True)
+                open_trade.close(opened, open_spread, i, bar_time, ExitReason.STOP, gap_exit=True)
                 break
-            open_trade.update_peak(opened)
+            open_trade.update_peak(bid_path[0])
             while open_trade.target_gapped(opened):
-                open_trade.fill_target(open_trade.target_gap_price(opened), i, bar_time, gap_exit=True)
+                open_trade.fill_target(open_trade.target_gap_price(opened), open_spread, i, bar_time, gap_exit=True)
             if open_trade.closed:
                 break
             if trailing:
                 open_trade.trail(opened)
 
-            if intrabar == IntrabarRule.STOP_FIRST and open_trade.stop_and_target_reachable(opened, max(path), min(path)):
-                open_trade.close(open_trade.stop, i, bar_time, ExitReason.STOP)
+            legs = list(zip(_legs(exit_path), _legs(bid_path)))
+            if intrabar == IntrabarRule.STOP_FIRST and open_trade.stop_and_target_reachable(opened, max(exit_path), min(exit_path)):
+                stop_spread = next(
+                    _spread_at(open_trade.stop, exit_leg, bid_leg) for exit_leg, bid_leg in legs if open_trade.stop_between(*exit_leg)
+                )
+                open_trade.close(open_trade.stop, stop_spread, i, bar_time, ExitReason.STOP)
                 break
 
-            for start, end in zip(path, path[1:]):
+            for exit_leg, bid_leg in legs:
+                start, end = exit_leg
                 if (end - start) * open_trade.direction > 0:
                     while open_trade.target_between(start, end):
                         target_price = open_trade.target["price"]
-                        open_trade.update_peak(target_price)
-                        open_trade.fill_target(target_price, i, bar_time)
+                        target_spread = _spread_at(target_price, exit_leg, bid_leg)
+                        open_trade.update_peak(target_price - target_spread)
+                        open_trade.fill_target(target_price, target_spread, i, bar_time)
                     if open_trade.closed:
                         break
-                    open_trade.update_peak(end)
                     if trailing:
                         open_trade.trail(end)
                 elif open_trade.stop_between(start, end):
-                    open_trade.close(open_trade.stop, i, bar_time, ExitReason.STOP)
+                    open_trade.close(open_trade.stop, _spread_at(open_trade.stop, exit_leg, bid_leg), i, bar_time, ExitReason.STOP)
                     break
+                if (bid_leg[1] - bid_leg[0]) * open_trade.direction > 0:
+                    open_trade.update_peak(bid_leg[1])
 
             if open_trade.closed:
                 break
             if session_exit is not None and window_last_bar[i]:
-                open_trade.close(path[-1], i, bar_time, ExitReason.SESSION)
+                open_trade.close(exit_path[-1], close_spread, i, bar_time, ExitReason.SESSION)
                 break
             if roll_last_bar[i]:
-                open_trade.close(path[-1], i, bar_time, ExitReason.ROLL)
+                open_trade.close(exit_path[-1], close_spread, i, bar_time, ExitReason.ROLL)
                 break
             if i == bar_count - 1:
-                open_trade.close(path[-1], i, bar_time, ExitReason.END)
+                open_trade.close(exit_path[-1], close_spread, i, bar_time, ExitReason.END)
                 break
-            bar_gross_equity[i], bar_net_equity[i] = open_trade.marked_equity(path[-1], current_gross, current_net)
+            bar_gross_equity[i], bar_net_equity[i] = open_trade.marked_equity(bid_path[-1], close_spread, current_gross, current_net)
 
         trade = open_trade.finalize()
 

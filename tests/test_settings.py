@@ -151,7 +151,6 @@ def test_load_assets_fails_on_invalid_swap_currencies(load_mnq_costs, base, quot
     ("cost", "form"),
     [
         ("spread", {"percent": 0.01}),
-        ("spread", "bid_ask"),
         ("slippage", {"percent": 0.01}),
         ("commission", {"taker_percent": 0.05, "maker_percent": 0.02}),
         ("financing", SWAP),
@@ -161,3 +160,8 @@ def test_load_assets_fails_on_invalid_swap_currencies(load_mnq_costs, base, quot
 def test_load_assets_fails_on_a_cost_form_the_engine_does_not_support_yet(load_mnq_costs, cost, form):
     with pytest.raises(ValueError, match=f"MNQ invalid asset config: costs {cost} .* is not supported yet"):
         load_mnq_costs(MNQ_COSTS | {cost: form})
+
+
+def test_load_assets_accepts_a_bid_ask_spread(load_mnq_costs):
+    assert load_mnq_costs(MNQ_COSTS | {"spread": "bid_ask"}).uses_bid_ask
+    assert not load_mnq_costs(MNQ_COSTS).uses_bid_ask
