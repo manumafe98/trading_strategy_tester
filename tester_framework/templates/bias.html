@@ -6,7 +6,7 @@
 <title>Bias comparison</title>
 <style>
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-:root { --bg:#090c0b; --surface:#0f1312; --surface2:#161c1a; --border:#1e2422; --border2:#283230; --text:#ddd8c2; --sub:#7c8c88; --dim:#4a5552; --gold:#f0bb34; }
+:root { --bg:#090c0b; --surface:#0f1312; --surface2:#161c1a; --border:#1e2422; --border2:#283230; --text:#ddd8c2; --sub:#7c8c88; --dim:#4a5552; --gold:#f0bb34; --neutral-bg:rgba(255,255,255,.05); }
 body { font-family:Inter,Segoe UI,Arial,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; min-height:100vh; }
 main { max-width:1540px; margin:0 auto; padding:42px 52px 64px; }
 a { color:var(--gold); text-decoration:none; }
@@ -20,6 +20,10 @@ h1 { font:600 24px Consolas,'Cascadia Mono',ui-monospace,monospace; }
 .detail-table th:first-child { text-align:left; }
 .detail-table td { padding:10px 12px; text-align:right; color:var(--sub); border-bottom:1px solid var(--border); font:12px Consolas,'Cascadia Mono',ui-monospace,monospace; white-space:nowrap; }
 .detail-table td:first-child { text-align:left; color:var(--text); }
+tr[data-row="Baseline"] td { border-top:1px solid var(--border2); background:var(--neutral-bg); color:var(--text); }
+.pairs { margin-top:6px; color:var(--sub); font-size:14px; }
+.filter-bar { margin-top:28px; }
+$filter_styles
 .footer { margin-top:28px; text-align:right; color:var(--dim); font-size:11px; }
 @media (max-width:720px) { main { padding:28px 16px 44px; } h1 { font-size:19px; } }
 </style>
@@ -29,7 +33,9 @@ h1 { font:600 24px Consolas,'Cascadia Mono',ui-monospace,monospace; }
 <a class="back" href="index.html">&larr; All results</a>
 <header class="hdr">
 <h1>Bias comparison</h1>
+<p class="pairs">$pairs</p>
 </header>
+$filters
 <div class="detail-scroll">
 <table class="detail-table" id="bias-table">
 <thead>$columns</thead>
@@ -40,5 +46,10 @@ $rows
 </div>
 <p class="footer">generated $generated</p>
 </main>
+<script>
+const rows = Array.from(document.getElementById("bias-table").tBodies[0].rows);
+
+$filter_script
+</script>
 </body>
 </html>
