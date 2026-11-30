@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from .analytics import trade_stats
-from .backtest import normalize_signals, signal_entry_bars
+from .backtest import entries_in_calendar, normalize_signals, signal_entry_bars
 from .bias_methods import FLAT, LONG, SHORT
 from .bias_values import bias_at, bias_available
 from .models import Side
@@ -75,15 +75,24 @@ def _relation_masks(side_signs: np.ndarray, bias: np.ndarray) -> dict[BiasRelati
 
 
 def split_signals(
-    signals: pd.DataFrame, operation: str, index: pd.DatetimeIndex, bias: dict[str, pd.DataFrame], oos_cutoff: int | None = None
+    signals: pd.DataFrame,
+    operation: str,
+    index: pd.DatetimeIndex,
+    bias: dict[str, pd.DataFrame],
+    days: tuple[int, ...] = (),
+    months: tuple[int, ...] = (),
+    oos_cutoff: int | None = None,
 ) -> list[BiasTimeframeSignals]:
     traded, normalized = _traded_signals(signals, operation)
     starts = _own_bar_starts(normalized["time"], index)
     side_signs = normalized["side"].map({Side.LONG: LONG, Side.SHORT: SHORT}).to_numpy(dtype=float, na_value=np.nan)
-    in_sample = np.full(len(traded), True) if oos_cutoff is None else signal_entry_bars(normalized, index) < oos_cutoff
+    entry_bars = signal_entry_bars(normalized, index)
+    countable = entries_in_calendar(entry_bars, index, days, months)
+    if oos_cutoff is not None:
+        countable &= entry_bars < oos_cutoff
 
     def row_signals(method: str, name: str, kept: np.ndarray) -> RowSignals:
-        return RowSignals(method, name, traded, kept, int((kept & in_sample).sum()))
+        return RowSignals(method, name, traded, kept, int((kept & countable).sum()))
 
     groups = []
     for bias_timeframe, values in bias.items():
@@ -94,7 +103,7 @@ def split_signals(
             for relation, mask in _relation_masks(side_signs, bias_at(values, method, starts)).items()
         ]
         groups.append(
-            BiasTimeframeSignals(bias_timeframe, int((~available & in_sample).sum()), row_signals("", BASELINE, available), rows)
+            BiasTimeframeSignals(bias_timeframe, int((~available & countable).sum()), row_signals("", BASELINE, available), rows)
         )
     return groups
 

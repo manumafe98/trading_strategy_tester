@@ -224,7 +224,11 @@ def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
             )
             signals = filter_signals(signals, task["session"])
             bias = task.get("bias")
-            bias_groups = split_signals(signals, task["operation"], data.index, bias, task["oos_cutoff"]) if bias else []
+            bias_groups = (
+                split_signals(signals, task["operation"], data.index, bias, task["days"], task["months"], task["oos_cutoff"])
+                if bias
+                else []
+            )
         except MemoryError as exc:
             raise RuntimeError(f"{label}: insufficient memory; retry with fewer --workers") from exc
         except (FileNotFoundError, RuntimeError, ValueError) as exc:

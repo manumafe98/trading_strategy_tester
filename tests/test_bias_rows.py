@@ -295,7 +295,18 @@ def test_rows_keep_the_calendar_filters(run_batch):
     result = run_batch(rising_bars(), pd.concat([long_at(0, 4), short_at(8)]), bias_from((INDEX[0], LONG)), days=(0,))
 
     assert result.simulated[:2] == [[], []]
-    assert bias_table(result.rows[0], "Row", "Signals", "Trades")[1] == ("With", 2, 0)
+    assert bias_table(result.rows[0], "Row", "Signals", "Trades")[1] == ("With", 0, 0)
+
+
+@pytest.mark.parametrize("calendar", [{"days": (5,)}, {"months": (2,)}])
+def test_signals_and_unavailable_count_only_entries_on_the_calendar_days_and_months(run_batch, calendar):
+    index = pd.date_range("2025-01-31 23:30", periods=13, freq="5min", unit="ns")
+    bars = rising_bars().set_axis(index)
+    signals = long_at(0, 5, 8, 12).assign(time=index[[0, 5, 8, 12]])
+
+    (row,) = run_batch(bars, signals, bias_from((index[6], LONG)), **calendar).rows
+
+    assert bias_table(row, "Row", "Signals", "Trades", "Unavailable")[:2] == [("Baseline", 1, 1, 1), ("With", 1, 1, 1)]
 
 
 def test_max_trades_applies_to_each_row(run_batch):
