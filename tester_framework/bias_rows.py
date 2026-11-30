@@ -45,6 +45,8 @@ class BiasTimeframeSignals:
 
 def _traded_signals(signals: pd.DataFrame, operation: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     frame = pd.DataFrame(signals)
+    if frame.empty:
+        frame = pd.DataFrame()
     if "time" not in frame.columns:
         frame = frame.reset_index().rename(columns={frame.index.name or "index": "time"})
     frame = frame.reset_index(drop=True)

@@ -246,8 +246,9 @@ def test_the_first_listed_of_the_signals_at_the_same_time_trades_in_every_row(ru
     assert flat == []
 
 
-def test_a_batch_without_signals_has_empty_rows(run_batch):
-    (row,) = run_batch(rising_bars(), pd.DataFrame(), LONG_THEN_SHORT_THEN_FLAT).rows
+@pytest.mark.parametrize("signals", [pd.DataFrame(), pd.DataFrame(index=INDEX)])
+def test_a_batch_without_signals_has_empty_rows(run_batch, signals):
+    (row,) = run_batch(rising_bars(), signals, LONG_THEN_SHORT_THEN_FLAT).rows
 
     assert bias_table(row) == [(name, 0, 0) for name in ROW_NAMES]
 
