@@ -160,12 +160,20 @@ def out_of_sample_values(metrics: dict, trades: list[dict], with_costs: bool, oo
     }
 
 
+def baselines_by_bias_timeframe(rows: list[dict[str, object]]) -> dict[str, dict[str, object]]:
+    return {row["Bias TF"]: row for row in rows if row["Row"] == BASELINE}
+
+
+def gain(row: dict[str, object], baselines: dict[str, dict[str, object]]) -> float:
+    return row["_expectancy"] - baselines[row["Bias TF"]]["_expectancy"]
+
+
 def compare_with_baseline(rows: list[dict[str, object]]) -> list[dict[str, object]]:
-    baselines = {row["Bias TF"]: row for row in rows if row["Row"] == BASELINE}
-    return [{**row, "Vs Baseline R": round(row["Expectancy R"] - baselines[row["Bias TF"]]["Expectancy R"], 4)} for row in rows]
+    baselines = baselines_by_bias_timeframe(rows)
+    return [{**row, "Vs Baseline R": round(gain(row, baselines), 4)} for row in rows]
 
 
 __all__ = [
-    "BASELINE", "BiasRelation", "BiasTimeframeSignals", "RowSignals", "bias_row", "compare_with_baseline", "out_of_sample_values",
-    "row_statistics", "split_signals",
+    "BASELINE", "BiasRelation", "BiasTimeframeSignals", "RowSignals", "baselines_by_bias_timeframe", "bias_row", "compare_with_baseline",
+    "gain", "out_of_sample_values", "row_statistics", "split_signals",
 ]

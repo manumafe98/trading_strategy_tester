@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .bias_rows import BASELINE, BiasRelation
+from .bias_rows import BiasRelation, baselines_by_bias_timeframe, gain
 
 
 MIN_TRADES = 30
@@ -23,13 +23,10 @@ def has_too_few_trades(row: dict[str, object]) -> bool:
 
 
 def select_bias(rows: list[dict[str, object]]) -> BiasSelection:
-    baselines = {row["Bias TF"]: row for row in rows if row["Row"] == BASELINE}
+    baselines = baselines_by_bias_timeframe(rows)
     candidates = [row for row in rows if row["Row"] in CANDIDATE_ROWS and not has_too_few_trades(row)]
     if not candidates:
         return BiasSelection(None, None, TOO_FEW_TRADES)
-
-    def gain(row: dict[str, object]) -> float:
-        return row["_expectancy"] - baselines[row["Bias TF"]]["_expectancy"]
 
     methods = list(dict.fromkeys(row["Method"] for row in rows))
     bias_timeframes = list(dict.fromkeys(row["Bias TF"] for row in rows))
@@ -37,10 +34,10 @@ def select_bias(rows: list[dict[str, object]]) -> BiasSelection:
     def order(row: dict[str, object]) -> tuple[int, int, int]:
         return methods.index(row["Method"]), bias_timeframes.index(row["Bias TF"]), CANDIDATE_ROWS.index(row["Row"])
 
-    gaining = sorted((row for row in candidates if gain(row) > 0), key=order)
+    gaining = sorted((row for row in candidates if gain(row, baselines) > 0), key=order)
     if not gaining:
         return BiasSelection(None, None, NO_GAIN)
-    selected = max(gaining, key=gain)
+    selected = max(gaining, key=lambda row: gain(row, baselines))
     return BiasSelection(selected, baselines[selected["Bias TF"]], "")
 
 

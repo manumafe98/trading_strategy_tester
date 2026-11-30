@@ -54,8 +54,8 @@ def menu_options(html, key) -> list[str]:
 
 def test_each_row_shows_its_identity_statistics_and_difference_from_its_own_baseline(page):
     near, far = group("15m", "close_ema50"), group("1h", "close_ema50")
-    near[1] |= {"Expectancy R": 0.35}
-    far[0] |= {"Expectancy R": -0.1}
+    near[1] |= {"Expectancy R": 0.35, "_expectancy": 0.35}
+    far[0] |= {"Expectancy R": -0.1, "_expectancy": -0.1}
 
     rows = table_rows(page(variant(near, far)))
 
@@ -69,10 +69,18 @@ def test_each_row_shows_its_identity_statistics_and_difference_from_its_own_base
     }
 
 
+def test_the_difference_from_the_baseline_is_of_unrounded_expectancies(page):
+    rows = group("15m", "close_ema50")
+    rows[0] |= {"Expectancy R": 0.1, "_expectancy": 0.09996}
+    rows[1] |= {"Expectancy R": 0.1049, "_expectancy": 0.10494}
+
+    assert table_rows(page(variant(rows)))[1]["Vs Baseline R"] == "+0.01R"
+
+
 def test_statistics_without_enough_trades_are_blank(page):
     blank = {column: math.nan for column in ("Win Rate", "Expectancy R", "Std Error", "Long Expectancy R", "Short Expectancy R")}
     rows = group("15m", "close_ema50")
-    rows[4] |= blank
+    rows[4] |= blank | {"_expectancy": math.nan}
 
     flat_row = table_rows(page(variant(rows)))[4]
 
