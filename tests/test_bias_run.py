@@ -109,7 +109,7 @@ def run(monkeypatch, tmp_path, minute_cfg):
 def page_rows(bundle) -> list[dict[str, str]]:
     html = (bundle / "bias.html").read_text(encoding="utf-8")
     headers = re.findall(r"<th>(.*?)</th>", html)
-    return [dict(zip(headers, re.findall(r"<td>(.*?)</td>", row))) for row in re.findall(r"<tr>(<td>.*?)</tr>", html)]
+    return [dict(zip(headers, re.findall(r"<td>(.*?)</td>", row))) for row in re.findall(r"<tr[^>]*>(<td>.*?)</tr>", html)]
 
 
 @pytest.mark.parametrize(("high_timeframe", "near", "far"), [("1m", "5m", "15m"), ("2m", "15m", "1h"), ("5m", "15m", "1h")])

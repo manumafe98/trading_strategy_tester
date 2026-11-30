@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import StrEnum
+from statistics import stdev
 
 import numpy as np
 import pandas as pd
@@ -75,10 +77,20 @@ def split_signals(
     return groups
 
 
+def _standard_error(values: list[float]) -> float:
+    return stdev(values) / math.sqrt(len(values)) if len(values) > 1 else math.nan
+
+
+def _when_traded(stats: dict, column: str) -> float:
+    return stats[column] if stats["Trades"] else math.nan
+
+
 def bias_row(
     group: BiasTimeframeSignals, method: str, relation: str, signals: pd.DataFrame, metrics: dict, trades: list[dict], with_costs: bool
 ) -> dict[str, object]:
-    stats = trade_stats(trades, value_key="net_realized_r" if with_costs else "realized_r")
+    value_key = "net_realized_r" if with_costs else "realized_r"
+    stats = trade_stats(trades, value_key=value_key)
+    long, short = (trade_stats([trade for trade in trades if trade["side"] == side], value_key=value_key) for side in (Side.LONG, Side.SHORT))
     return {
         "Method": method,
         "Bias TF": group.bias_timeframe,
@@ -86,10 +98,22 @@ def bias_row(
         "Signals": len(signals),
         "Trades": stats["Trades"],
         "Discarded": metrics["Discarded"],
-        "Expectancy R": stats["Expectancy R"],
+        "Win Rate": _when_traded(stats, "Win Rate"),
+        "Expectancy R": _when_traded(stats, "Expectancy R"),
+        "Std Error": _standard_error([float(trade[value_key]) for trade in trades]),
         "Return": metrics["Return"],
+        "Return / DD": metrics["Return / DD"],
+        "Long": long["Trades"],
+        "Long Expectancy R": _when_traded(long, "Expectancy R"),
+        "Short": short["Trades"],
+        "Short Expectancy R": _when_traded(short, "Expectancy R"),
         "Unavailable": group.unavailable,
     }
 
 
-__all__ = ["BASELINE", "BiasRelation", "BiasTimeframeSignals", "bias_row", "split_signals"]
+def compare_with_baseline(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    baselines = {row["Bias TF"]: row for row in rows if row["Row"] == BASELINE}
+    return [{**row, "Vs Baseline R": round(row["Expectancy R"] - baselines[row["Bias TF"]]["Expectancy R"], 4)} for row in rows]
+
+
+__all__ = ["BASELINE", "BiasRelation", "BiasTimeframeSignals", "bias_row", "compare_with_baseline", "split_signals"]
