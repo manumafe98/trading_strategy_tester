@@ -166,7 +166,7 @@ A variant backtested on every signal whose bias is available, whatever its side;
 _Avoid_: no-bias run, control
 
 **Selected bias**:
-The bias row of a variant, with it or with it or flat, whose in-sample expectancy gains most over its baseline in split mode; a variant has none when no such row gains.
+The bias row of a variant, with it or with it or flat, whose in-sample expectancy gains most over its baseline in split mode; a variant has none when no such row with enough trades gains.
 _Avoid_: best bias, optimized bias
 
 **Walk-forward efficiency (WFE)**:
