@@ -263,7 +263,7 @@ must account for every variant tried:
   [PDF](https://people.duke.edu/~charvey/Research/Published_Papers/P120_Backtesting.PDF)).
 
 For a single fixed on/off flag the correction is small: two settings. It is not small here, because the rule
-is unknown: five methods at two bias timeframes are already ten trials, before any combination, length or macro series.
+is unknown: `--bias all` compares 11 method and bias timeframe pairs, 12 for a 1d high timeframe, before any other length or macro series.
 
 ## 3. Higher-timeframe pitfalls
 
@@ -357,8 +357,9 @@ must be shifted one bar before they are joined.
 - **What stays with the strategy.** Entries, stops and its own indicators. It never sees the bias. As in ADR
   0006, it cannot fall back to another setup when its signal is refused in a bias row.
 - **Where it runs.** `run_variants` (`tester_framework/runner.py`) loads the low-timeframe data, generates and
-  session-filters signals once, then loops over the RR, exit mode and stop distance variants. The bias is
-  computed after the session filter and stamped on the signals. No strategy changes.
+  session-filters signals once, then loops over the RR, exit mode and stop distance variants. The bias
+  values are calculated per asset before the batches run; `run_variants` splits the signals into rows after the
+  session filter. No strategy changes.
 - **How rows run.** Each bias row is its own simulation of the allowed signals, with the variant's own settings.
   The main result never changes.
 
@@ -391,16 +392,16 @@ took 52 s for `choch_sr`, 1.4 s for `ema50` and 2.5 s for ORB candle.
 ### Timeframes, warm-up and rolls
 
 - **4h does not exist here.** `TIMEFRAMES` goes from 1h to 1d, and `load_assets` requires a `bars_per_year` for
-  every entry. Bias bars need neither: the engine can resample the low-timeframe frame it already holds.
+  every entry. Bias bars need neither: the engine resamples the full local history.
 - **4h boundaries.** pandas `resample("4h")` anchors to midnight UTC (checked: a frame starting 23:00 UTC gives
-  bars at 20:00, 00:00, 04:00). Session-aligned 4h bars would start at `session_start` in the asset's timezone:
-  18:00 New York for MNQ, 17:00 for forex. Build them like `resample_data`'s 1D branch, which shifts by
+  bars at 20:00, 00:00, 04:00). Session-aligned 4h bars start at `session_start` in the asset's timezone:
+  18:00 New York for MNQ, 17:00 for forex. They are built like `resample_data`'s 1D branch, which shifts by
   `session_start`, and not with a UTC rule. Whether this matches TradingView's 4h bars is **unverified**.
 - **Previous range.** `session_labels` and `market_session_starts` (`tester_framework/data.py`) already
   give the market session boundaries it needs. Strategies do not receive them; the engine has them.
 - **Warm-up.** An EMA 50 keeps about 13.5% of its seed after 50 bars and 0.25% after 150. The bias reads all local
   data before the period, which the loader already holds, so it needs no warm-up mechanism. It counts as available
-  after 50 closed bars, because 150 monthly bars do not exist.
+  after 50 closed bars, because 150 monthly bars do not exist, and once a whole previous range exists.
 - **Weeks and months.** A market session belongs to the date of its last moment, so the Sunday evening session opens
   Monday's week and BTCUSDT's UTC day belongs to itself.
 - **Rolls.** ADR 0002 leaves the series unadjusted, so an average sees the jump. Restarting at each roll, as

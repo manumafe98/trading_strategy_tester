@@ -317,6 +317,59 @@ The result header (console and results page) also shows, for each strategy and a
 
 A trade still open on the last bar of the loaded data closes at that bar's close with exit reason `end`, after any partial fills it already banked; costs apply as for any exit, and it counts like any other trade. Signals skipped due to invalid stops, bad entries, a close entry on the last bar, a stop entry whose bar never reaches its level, minimum risk, overlap, a setup time before the first high-timeframe bar after the previous exit, a fill in the 60 minutes before a roll or across one, R outside the stop distance limits, or minimum-quantity filters are reported in `Discarded`.
 
+### Bias comparison
+
+`--bias METHOD,...` also backtests each variant on the signals in each relation to a bias, to show whether trading with a higher timeframe helps it. It takes a comma list of the methods below, or `all`; duplicates are dropped, the order is kept, and an unknown method fails before data loads. It is off by default. It adds no variants: the normal results, ranking, Selected, Tried and `--max_variants` stay the same, and strategies never see the bias. No reference script in `pine_scripts_examples/` has a bias, so there is nothing to compare it with. See `docs/adr/0008-engine-owned-bias-compared-by-simulation.md`.
+
+```bash
+"$PY" -m tester_framework --strategies ema50 --asset MGC --high_timeframe 1h --time_period 2021-2024 --oos_start 2023-01-01 --bias all --with_costs
+"$PY" -m tester_framework --strategies orb_candle --asset MNQ --high_timeframe 15m --sessions ny --bias close_ema50,vote
+```
+
+The bias timeframes follow the variant's high timeframe:
+
+| High timeframe | Near | Far |
+|---|---|---|
+| 1m | 5m | 15m |
+| 2m, 5m | 15m | 1h |
+| 10m, 15m | 1h | 4h |
+| 30m, 1h | 4h | 1d |
+| 1d | 1w | 1mo |
+
+4h, 1w and 1mo exist only for the bias and are not accepted as high or low timeframes. Each method gives long, short or flat for every closed bias bar, with fixed lengths:
+
+| Method | Long | Short | Flat |
+|---|---|---|---|
+| `close_ema50` | close above EMA 50 | below | equal |
+| `ema_stack` | EMA 9 > 21 > 50 | EMA 9 < 21 < 50 | otherwise |
+| `rsi50` | RSI 14 (Wilder) above 50 | below | equal |
+| `macd_hist` | MACD 12/26/9 histogram above 0 | below | equal |
+| `previous_range` | close above the previous range's high | below its low | otherwise |
+| `vote` | more long than short votes | more short than long | tie |
+
+`vote` counts three votes, whichever methods are listed: trend (the majority of `close_ema50`, `ema_stack` and `rsi50`), `macd_hist` and `previous_range`. The previous range is the high and low of the traded market session before the one containing the bias bar, or for a 1d high timeframe of the week before (near) or the month before (far). With an intraday high timeframe `previous_range` has rows on near only; `vote` uses it on both.
+
+**Bias bars.** The bias reads the prices strategies see, from the asset's full local history up to the end of the loaded period: bid for FX, with or without costs, never ask. Futures keep their roll jumps and indicators don't restart at a roll. Bars of 4h and 1d start at the market session start and follow its local clock; whether the session-aligned 4h bars match TradingView's is unverified. Weeks start on Monday and months on the 1st, and a market session belongs to the date of its last moment, so the one opening on Sunday evening is in Monday's week. A signal reads the last bias bar whose scheduled end is at or before the start of its own low-timeframe bar, for next-open, close and stop entries alike; nothing after entry reads the bias.
+
+**Availability.** On each bias timeframe every method becomes available once 50 bars have closed and a whole previous range exists. Until then the bias is unavailable, which is not flat. The first market session, week or month in the file is whole only if the data starts at or before its scheduled start. The EURUSD and GBPUSD files start an hour after their first scheduled opening (18:00 instead of 17:00 New York), so their first market session isn't used as a previous range. On today's files 1w is unavailable for about the first year and 1mo for about the first four, more than half of the history, so 1mo rows are thin.
+
+**Rows.** `bias.html`, linked from the results page, has for each variant, method and bias timeframe:
+
+- **With**: signals on the bias's side.
+- **With + flat**: those and the signals with a flat bias.
+- **Against**: signals on the opposite side.
+- **Flat**: signals with a flat bias.
+
+Each bias row is its own backtest, so a signal that an open trade blocks in the main run can fill in a row. The **Baseline** has every signal with an available bias and is shared by the methods of one bias timeframe. Signals whose bias is unavailable are in no row and are counted in `Unavailable`. Rows start from the signals left by the session filter and `--operation`, and keep the variant's settings, including the calendar filters; `--max_trades` applies to each row. With `--with_costs` they pay the same costs and financing as the main run, with the same bid and ask fills, and all their statistics are net. They run no strategy metrics and write no trade charts.
+
+`Signals` counts a row's signals before the calendar filters and the other discards. `Vs Baseline R` is the expectancy minus that of the baseline, and `Std Error` is the sample standard deviation of trade R divided by the square root of the trades, blank under 2 trades. The page also states how many method and bias timeframe pairs were compared per variant.
+
+**Selected bias.** In split mode the counts and statistics are in-sample. `Signals` and `Unavailable` are assigned by the engine's entry bar, as trades are: the next bar for a next-open entry, the signal's own bar for a close or stop entry. Each variant's selected bias is the With or With + flat row with the largest gain in in-sample expectancy over its own baseline, among those with a positive gain and at least 30 in-sample trades. A tie goes to the first listed method, then near before far, then With before With + flat. A variant without one shows the reason: `too few trades` when no With or With + flat row reaches 30, otherwise `no gain over baseline`. Any row under 30 in-sample trades is marked `too few trades`. Out-of-sample values are written for the selected row and its baseline only. The top of the page counts the variants whose selected row has a higher out-of-sample expectancy than its baseline; one where either has no out-of-sample trades doesn't count as beating it. Without a split, rows show full-period results, nothing is selected, and the page says the results are exploratory.
+
+**Limits.** Choosing the best of 11 or 12 method and bias timeframe pairs can pick a lucky one, and nothing tests that yet: a selected bias is a candidate, not proof.
+
+**Run time.** Each method and bias timeframe adds four simulations per variant, and each bias timeframe one more for its baseline when some signals are unavailable (otherwise the normal result is reused). `--bias all` therefore adds 44 simulations per variant for an intraday high timeframe and 48 for 1d, plus up to two baselines. Signals are generated once. One full-history MNQ simulation took about 52 s for `choch_sr`, 2.5 s for `orb_candle` and 1.4 s for `ema50`, so `--bias all` needs roughly 38 minutes per `choch_sr` variant on one worker.
+
 ## Strategy API
 
 Put local strategies in `strategy/<name>.py`:
