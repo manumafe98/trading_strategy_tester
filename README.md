@@ -347,7 +347,7 @@ The bias timeframes follow the variant's high timeframe:
 | `previous_range` | close above the previous range's high | below its low | otherwise |
 | `vote` | more long than short votes | more short than long | tie |
 
-`vote` counts three votes, whichever methods are listed: trend (the majority of `close_ema50`, `ema_stack` and `rsi50`), `macd_hist` and `previous_range`. The previous range is the high and low of the traded market session before the one containing the bias bar, or for a 1d high timeframe of the week before (near) or the month before (far). With an intraday high timeframe `previous_range` has rows on near only; `vote` uses it on both.
+`vote` counts three votes, whichever methods are listed: the majority of `close_ema50`, `ema_stack` and `rsi50`, then `macd_hist` and `previous_range`. The previous range is the high and low of the traded market session before the one containing the bias bar, or for a 1d high timeframe of the week before (near) or the month before (far). With an intraday high timeframe `previous_range` has rows on near only; `vote` uses it on both.
 
 **Bias bars.** The bias reads the prices strategies see, from the asset's full local history up to the end of the loaded period: bid for FX, with or without costs, never ask. Futures keep their roll jumps and indicators don't restart at a roll. Bars of 4h and 1d start at the market session start and follow its local clock; whether the session-aligned 4h bars match TradingView's is unverified. Weeks start on Monday and months on the 1st, and a market session belongs to the date of its last moment, so the one opening on Sunday evening is in Monday's week. A signal reads the last bias bar whose scheduled end is at or before the start of its own low-timeframe bar, for next-open, close and stop entries alike; nothing after entry reads the bias.
 
@@ -368,7 +368,7 @@ Each bias row is its own backtest, so a signal that an open trade blocks in the 
 
 **Limits.** Choosing the best of 11 or 12 method and bias timeframe pairs can pick a lucky one, and nothing tests that yet: a selected bias is a candidate, not proof.
 
-**Run time.** Each method and bias timeframe adds four simulations per variant, and each bias timeframe one more for its baseline when some signals are unavailable (otherwise the normal result is reused). `--bias all` therefore adds 44 simulations per variant for an intraday high timeframe and 48 for 1d, plus up to two baselines. Signals are generated once. One full-history MNQ simulation took about 52 s for `choch_sr`, 2.5 s for `orb_candle` and 1.4 s for `ema50`, so `--bias all` needs roughly 38 minutes per `choch_sr` variant on one worker.
+**Run time.** Each method and bias timeframe adds up to four simulations per variant, and each bias timeframe one more for its baseline when some signals are unavailable. Rows with the same signals share one simulation, and rows with every signal reuse the normal result. `--bias all` therefore adds at most 44 simulations per variant for an intraday high timeframe and 48 for 1d, plus up to two baselines. Signals are generated once. One full-history MNQ simulation took about 52 s for `choch_sr`, 2.5 s for `orb_candle` and 1.4 s for `ema50`, so `--bias all` needs up to roughly 38 minutes per `choch_sr` variant on one worker.
 
 ## Strategy API
 

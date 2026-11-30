@@ -6,19 +6,7 @@ import pytest
 
 from tester_framework.bias_methods import BIAS_METHODS, FLAT, LONG, SHORT
 from tester_framework.bias_values import bias_values
-
-START = pd.Timestamp("2025-01-06")
-
-
-def minute_bars(closes_by_bias_bar, minutes: int) -> pd.DataFrame:
-    closes = np.repeat(np.asarray(closes_by_bias_bar, dtype=float), minutes)
-    in_order = pd.date_range(START, periods=len(closes), freq="1min")
-    index = in_order.where(np.arange(len(closes)) >= minutes, in_order - pd.Timedelta(days=1))
-    return pd.DataFrame({"open": closes, "high": closes, "low": closes, "close": closes, "volume": 0.0}, index=index)
-
-
-def end_of(bars: pd.DataFrame) -> pd.Timestamp:
-    return bars.index[-1] + pd.Timedelta(minutes=1)
+from tests.bias_bars import end_of, minute_bars
 
 
 def bias_after(closes_by_bias_bar, method: str, asset_cfg) -> list[int]:
@@ -88,8 +76,8 @@ def test_macd_hist_matches_hand_computed_crossings_of_emas_started_at_the_first_
     assert bias_after(closes, "macd_hist", test_asset_cfg)[-1] == bias
 
 
-def steps(starts, levels) -> np.ndarray:
-    return np.repeat(levels, np.diff([0, *starts, 50]))
+def steps(starts, closes) -> np.ndarray:
+    return np.repeat(closes, np.diff([0, *starts, 50]))
 
 
 LOCATIONS = {LONG: (1.0, 2.0), FLAT: (1.0, 999.0), SHORT: (998.0, 999.0)}
@@ -112,7 +100,7 @@ NEAR_AND_FAR = pytest.mark.parametrize(("bias_timeframe", "minutes"), [("5m", 5)
 
 @NEAR_AND_FAR
 @pytest.mark.parametrize(
-    ("starts", "levels", "components", "trend"),
+    ("starts", "closes", "components", "majority"),
     [
         pytest.param([30, 47, 49], [100, 110, 140, 120], (LONG, LONG, LONG, LONG), LONG, id="three long"),
         pytest.param([46, 47, 49], [100, 60, 65, 60], (SHORT, SHORT, SHORT, SHORT), SHORT, id="three short"),
@@ -127,38 +115,38 @@ NEAR_AND_FAR = pytest.mark.parametrize(("bias_timeframe", "minutes"), [("5m", 5)
         pytest.param([30, 47, 48], [100, 80, 125, 90], (SHORT, FLAT, LONG, LONG), FLAT, id="short, flat and long tie"),
     ],
 )
-def test_vote_is_the_trend_majority_when_momentum_and_location_oppose(
-    test_asset_cfg, bias_timeframe, minutes, starts, levels, components, trend
+def test_vote_is_the_ema_and_rsi_majority_when_momentum_and_location_oppose(
+    test_asset_cfg, bias_timeframe, minutes, starts, closes, components, majority
 ):
     momentum = components[-1]
 
-    assert_vote(steps(starts, levels), -momentum, components, trend, bias_timeframe, minutes, test_asset_cfg)
+    assert_vote(steps(starts, closes), -momentum, components, majority, bias_timeframe, minutes, test_asset_cfg)
 
 
 @NEAR_AND_FAR
 @pytest.mark.parametrize(
-    ("starts", "levels", "components", "location", "vote"),
+    ("starts", "closes", "components", "location", "vote"),
     [
         pytest.param([30, 47, 49], [100, 110, 140, 120], (LONG, LONG, LONG, LONG), LONG, LONG, id="all long"),
         pytest.param([46, 47, 49], [100, 60, 65, 60], (SHORT, SHORT, SHORT, SHORT), SHORT, SHORT, id="all short"),
-        pytest.param([30, 47, 49], [100, 110, 140, 120], (LONG, LONG, LONG, LONG), FLAT, LONG, id="trend and momentum long, location flat"),
-        pytest.param([30, 46, 48], [100, 140, 125, 140], (LONG, LONG, LONG, SHORT), SHORT, SHORT, id="long trend outvoted"),
-        pytest.param([40, 46, 47], [100, 70, 70, 85], (SHORT, SHORT, SHORT, LONG), LONG, LONG, id="short trend outvoted"),
+        pytest.param([30, 47, 49], [100, 110, 140, 120], (LONG, LONG, LONG, LONG), FLAT, LONG, id="ema/rsi and momentum long, location flat"),
+        pytest.param([30, 46, 48], [100, 140, 125, 140], (LONG, LONG, LONG, SHORT), SHORT, SHORT, id="long ema/rsi outvoted"),
+        pytest.param([40, 46, 47], [100, 70, 70, 85], (SHORT, SHORT, SHORT, LONG), LONG, LONG, id="short ema/rsi outvoted"),
         pytest.param([30, 46, 48], [100, 140, 125, 140], (LONG, LONG, LONG, SHORT), LONG, LONG, id="short momentum outvoted"),
         pytest.param([40, 46, 47], [100, 70, 70, 85], (SHORT, SHORT, SHORT, LONG), SHORT, SHORT, id="long momentum outvoted"),
-        pytest.param([30, 46, 48], [100, 140, 125, 140], (LONG, LONG, LONG, SHORT), FLAT, FLAT, id="long trend, short momentum, flat location tie"),
-        pytest.param([40, 46, 47], [100, 70, 70, 85], (SHORT, SHORT, SHORT, LONG), FLAT, FLAT, id="short trend, long momentum, flat location tie"),
-        pytest.param([30, 46, 48], [100, 140, 60, 115], (LONG, FLAT, SHORT, SHORT), FLAT, SHORT, id="flat trend and location, short momentum"),
-        pytest.param([30, 47, 48], [100, 80, 125, 90], (SHORT, FLAT, LONG, LONG), FLAT, LONG, id="flat trend and location, long momentum"),
+        pytest.param([30, 46, 48], [100, 140, 125, 140], (LONG, LONG, LONG, SHORT), FLAT, FLAT, id="long ema/rsi, short momentum, flat location tie"),
+        pytest.param([40, 46, 47], [100, 70, 70, 85], (SHORT, SHORT, SHORT, LONG), FLAT, FLAT, id="short ema/rsi, long momentum, flat location tie"),
+        pytest.param([30, 46, 48], [100, 140, 60, 115], (LONG, FLAT, SHORT, SHORT), FLAT, SHORT, id="flat ema/rsi and location, short momentum"),
+        pytest.param([30, 47, 48], [100, 80, 125, 90], (SHORT, FLAT, LONG, LONG), FLAT, LONG, id="flat ema/rsi and location, long momentum"),
         pytest.param([20, 47, 49], [100] * 4, (FLAT, FLAT, FLAT, FLAT), LONG, LONG, id="only location long"),
         pytest.param([20, 47, 49], [100] * 4, (FLAT, FLAT, FLAT, FLAT), SHORT, SHORT, id="only location short"),
         pytest.param([20, 47, 49], [100] * 4, (FLAT, FLAT, FLAT, FLAT), FLAT, FLAT, id="all flat"),
     ],
 )
-def test_vote_is_the_majority_of_trend_momentum_and_location(
-    test_asset_cfg, bias_timeframe, minutes, starts, levels, components, location, vote
+def test_vote_is_the_majority_of_ema_and_rsi_momentum_and_location(
+    test_asset_cfg, bias_timeframe, minutes, starts, closes, components, location, vote
 ):
-    assert_vote(steps(starts, levels), location, components, vote, bias_timeframe, minutes, test_asset_cfg)
+    assert_vote(steps(starts, closes), location, components, vote, bias_timeframe, minutes, test_asset_cfg)
 
 
 @pytest.mark.parametrize(("bias_timeframe", "minutes"), [("5m", 5), ("15m", 15), ("1h", 60)])

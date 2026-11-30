@@ -7,19 +7,7 @@ import pytest
 from tester_framework.bias_methods import BIAS_METHODS, FLAT, LONG, SHORT
 from tester_framework.bias_values import bias_at, bias_values
 from tester_framework.settings import load_assets
-
-START = pd.Timestamp("2025-01-06")
-
-
-def minute_bars(closes_by_bias_bar, minutes: int) -> pd.DataFrame:
-    closes = np.repeat(np.asarray(closes_by_bias_bar, dtype=float), minutes)
-    in_order = pd.date_range(START, periods=len(closes), freq="1min")
-    index = in_order.where(np.arange(len(closes)) >= minutes, in_order - pd.Timedelta(days=1))
-    return pd.DataFrame({"open": closes, "high": closes, "low": closes, "close": closes, "volume": 0.0}, index=index)
-
-
-def end_of(bars: pd.DataFrame) -> pd.Timestamp:
-    return bars.index[-1] + pd.Timedelta(minutes=1)
+from tests.bias_bars import START, end_of, minute_bars
 
 
 def close_ema50(bars, asset_cfg, bias_timeframe="5m", end=None) -> pd.Series:
@@ -338,9 +326,9 @@ def test_cutting_the_bars_inside_an_open_week_or_month_changes_no_earlier_value(
         )
 
 
-def previous_range_biases(asset: str, bars: pd.DataFrame, bias_timeframe: str, close, levels: dict) -> list[int]:
+def previous_range_biases(asset: str, bars: pd.DataFrame, bias_timeframe: str, close, ranges: dict) -> list[int]:
     bars = bars.copy()
-    for time, (low, high) in levels.items():
+    for time, (low, high) in ranges.items():
         bars.loc[pd.Timestamp(time), ["low", "high"]] = low, high
     read = []
     for last_close in (90.0, 89.75, 110.0, 110.25, 100.0):
@@ -378,17 +366,17 @@ def test_previous_range_is_the_traded_market_session_before_the_one_containing_t
     earlier, later = pd.Timestamp(low) - FIVE_MINUTES, pd.Timestamp(high) + FIVE_MINUTES
     before = bars.index[bars.index <= earlier][-1]
     after = bars.index[bars.index >= later][0]
-    levels = {low: (90.0, 100.0), high: (100.0, 110.0), before: (70.0, 130.0), after: (70.0, 130.0)}
+    ranges = {low: (90.0, 100.0), high: (100.0, 110.0), before: (70.0, 130.0), after: (70.0, 130.0)}
 
-    assert previous_range_biases(asset, bars, bias_timeframe, close, levels) == AT_LOW_BELOW_AT_HIGH_ABOVE_INSIDE
+    assert previous_range_biases(asset, bars, bias_timeframe, close, ranges) == AT_LOW_BELOW_AT_HIGH_ABOVE_INSIDE
 
 
 def test_previous_range_skips_a_market_session_without_trades():
     bars = narrow(traded_bars("MNQ", "2025-02-01", "2025-03-13 14:00"))
     bars = bars[(bars.index < "2025-03-10 22:00") | (bars.index >= "2025-03-12 22:00")]
-    levels = {"2025-03-09 22:00": (90.0, 100.0), "2025-03-10 20:55": (100.0, 110.0)}
+    ranges = {"2025-03-09 22:00": (90.0, 100.0), "2025-03-10 20:55": (100.0, 110.0)}
 
-    assert previous_range_biases("MNQ", bars, "1h", "2025-03-13 14:00", levels) == AT_LOW_BELOW_AT_HIGH_ABOVE_INSIDE
+    assert previous_range_biases("MNQ", bars, "1h", "2025-03-13 14:00", ranges) == AT_LOW_BELOW_AT_HIGH_ABOVE_INSIDE
 
 
 @pytest.mark.parametrize(
@@ -405,9 +393,9 @@ def test_previous_range_of_a_1w_or_1mo_bar_is_the_week_or_month_before_it(asset,
     low, high = extremes
     before = bars.index[bars.index < low][-1]
     after = bars.index[bars.index > high][0]
-    levels = {low: (90.0, 100.0), high: (100.0, 110.0), before: (70.0, 130.0), after: (70.0, 130.0)}
+    ranges = {low: (90.0, 100.0), high: (100.0, 110.0), before: (70.0, 130.0), after: (70.0, 130.0)}
 
-    assert previous_range_biases(asset, bars, bias_timeframe, close, levels) == AT_LOW_BELOW_AT_HIGH_ABOVE_INSIDE
+    assert previous_range_biases(asset, bars, bias_timeframe, close, ranges) == AT_LOW_BELOW_AT_HIGH_ABOVE_INSIDE
 
 
 @pytest.mark.parametrize("methods", [("close_ema50",), ("previous_range",), tuple(BIAS_METHODS)])

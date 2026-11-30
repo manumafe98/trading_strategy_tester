@@ -55,8 +55,8 @@ def _majority(*votes: np.ndarray) -> np.ndarray:
 
 
 def _vote(bars: pd.DataFrame) -> np.ndarray:
-    trend = _majority(_close_ema50(bars), _ema_stack(bars), _rsi50(bars))
-    return _majority(trend, _macd_hist(bars), _previous_range(bars))
+    ema_and_rsi = _majority(_close_ema50(bars), _ema_stack(bars), _rsi50(bars))
+    return _majority(ema_and_rsi, _macd_hist(bars), _previous_range(bars))
 
 
 BIAS_METHODS: dict[str, Callable[[pd.DataFrame], np.ndarray]] = {

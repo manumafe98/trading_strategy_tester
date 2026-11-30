@@ -491,7 +491,7 @@ def alternating_longs() -> pd.DataFrame:
     return pd.DataFrame({"time": ALTERNATING[0:158:2], "side": "long", "stop": 99.0})
 
 
-def bias_following_the_winners() -> pd.DataFrame:
+def bias_with_every_other_signal() -> pd.DataFrame:
     return pd.DataFrame({"close_ema50": [LONG, SHORT] * 40}, index=ALTERNATING[0:160:2], dtype="int8")
 
 
@@ -504,7 +504,7 @@ def test_out_of_sample_values_are_only_on_the_selected_row_and_its_baseline(run_
     bars.loc[ALTERNATING[141], "high"] = 100.0
     bars.loc[ALTERNATING[141], "low"] = 98.0
 
-    (row,) = run_batch(bars, alternating_longs(), bias_following_the_winners(), never_with_on_far(), oos_cutoff=130).rows
+    (row,) = run_batch(bars, alternating_longs(), bias_with_every_other_signal(), never_with_on_far(), oos_cutoff=130).rows
 
     with_oos = {
         (bias_row["Bias TF"], bias_row["Row"]): bias_row for bias_row in row["_bias"] if any("oos" in column.lower() for column in bias_row)
@@ -523,7 +523,7 @@ def test_out_of_sample_values_are_net_with_costs(run_batch, five_minute_cfg):
     cfg = replace(five_minute_cfg, costs=fixed_costs(spread=0.1))
 
     (row,) = run_batch(
-        alternating_bars(), alternating_longs(), bias_following_the_winners(), cfg=cfg, with_costs=True, oos_cutoff=130
+        alternating_bars(), alternating_longs(), bias_with_every_other_signal(), cfg=cfg, with_costs=True, oos_cutoff=130
     ).rows
 
     baseline, selected = row["_bias"][:2]
@@ -545,6 +545,6 @@ def test_the_selected_bias_is_not_chosen_on_out_of_sample_trades(run_batch):
 
 
 def test_without_a_split_no_row_has_out_of_sample_values(run_batch):
-    (row,) = run_batch(alternating_bars(), alternating_longs(), bias_following_the_winners()).rows
+    (row,) = run_batch(alternating_bars(), alternating_longs(), bias_with_every_other_signal()).rows
 
     assert not any("oos" in column.lower() for bias_row in row["_bias"] for column in bias_row)

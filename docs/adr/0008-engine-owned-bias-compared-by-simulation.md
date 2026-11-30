@@ -11,6 +11,6 @@ The bias is an engine feature (`--bias`), not a strategy filter: every strategy 
 
 ## Consequences
 
-- Each method and bias timeframe costs four simulations per variant, and each bias timeframe one more for its baseline when some signals have no bias available, so the bias is off unless asked for.
+- Each method and bias timeframe costs up to four simulations per variant (rows with the same signals share one), and each bias timeframe one more for its baseline when some signals have no bias available, so the bias is off unless asked for.
 - Choosing among many rows can still pick a lucky one. Nothing tests that yet; permutation tests are separate work.
 - The bias reads history before the loaded time period, so it doesn't depend on the period start.
