@@ -421,3 +421,76 @@ def test_with_a_split_every_statistic_is_in_sample_and_a_spanning_trade_counts_a
     assert with_row["Std Error"] == pytest.approx(pd.Series([1, 1, -1]).std() / math.sqrt(3))
     assert (with_row["Return"], with_row["Return / DD"]) == pytest.approx((row["Return"], row["Return / DD"]), nan_ok=True)
     assert with_row["Return"] > 0 > row["OOS Return"]
+
+
+ALTERNATING = pd.date_range("2025-01-02 08:00", periods=160, freq="5min", unit="ns")
+
+
+def alternating_bars() -> pd.DataFrame:
+    bars = pd.DataFrame({"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0, "volume": 0.0}, index=ALTERNATING)
+    bars.loc[ALTERNATING[1::4], "high"] = 102.0
+    bars.loc[ALTERNATING[3::4], "low"] = 98.0
+    return bars
+
+
+def alternating_longs() -> pd.DataFrame:
+    return pd.DataFrame({"time": ALTERNATING[0:158:2], "side": "long", "stop": 99.0})
+
+
+def bias_following_the_winners() -> pd.DataFrame:
+    return pd.DataFrame({"close_ema50": [LONG, SHORT] * 40}, index=ALTERNATING[0:160:2], dtype="int8")
+
+
+def never_with_on_far() -> pd.DataFrame:
+    return pd.DataFrame({"close_ema50": [SHORT]}, index=ALTERNATING[:1], dtype="int8")
+
+
+def test_out_of_sample_values_are_only_on_the_selected_row_and_its_baseline(run_batch):
+    bars = alternating_bars()
+    bars.loc[ALTERNATING[141], "high"] = 100.0
+    bars.loc[ALTERNATING[141], "low"] = 98.0
+
+    (row,) = run_batch(bars, alternating_longs(), bias_following_the_winners(), never_with_on_far(), oos_cutoff=130).rows
+
+    with_oos = {
+        (bias_row["Bias TF"], bias_row["Row"]): bias_row for bias_row in row["_bias"] if any("oos" in column.lower() for column in bias_row)
+    }
+    assert list(with_oos) == [("15m", "Baseline"), ("15m", "With")]
+    baseline, selected = with_oos.values()
+    assert (selected["Trades"], selected["OOS Trades"]) == (33, 7)
+    assert selected["OOS Expectancy R"] == pytest.approx(5 / 7, abs=1e-4)
+    assert (baseline["OOS Trades"], baseline["OOS Return"], baseline["OOS Return / DD"]) == (
+        row["OOS Trades"], row["OOS Return"], row["OOS Return / DD"]
+    )
+    assert selected["OOS Return"] > baseline["OOS Return"]
+
+
+def test_out_of_sample_values_are_net_with_costs(run_batch, five_minute_cfg):
+    cfg = replace(five_minute_cfg, costs=fixed_costs(spread=0.1))
+
+    (row,) = run_batch(
+        alternating_bars(), alternating_longs(), bias_following_the_winners(), cfg=cfg, with_costs=True, oos_cutoff=130
+    ).rows
+
+    baseline, selected = row["_bias"][:2]
+    trades = [trade for trade in decode_analytics(row["_analytics"])["trades"] if trade["entry_i"] >= 130]
+    assert baseline["OOS Expectancy R"] == pytest.approx(sum(trade["net_realized_r"] for trade in trades) / len(trades), abs=1e-4)
+    assert (baseline["OOS Return"], baseline["OOS Return / DD"]) == (row["OOS Return"][1], row["OOS Return / DD"][1])
+    assert selected["OOS Expectancy R"] < 1
+
+
+def test_the_selected_bias_is_not_chosen_on_out_of_sample_trades(run_batch):
+    bias = pd.DataFrame({"close_ema50": [SHORT, LONG]}, index=ALTERNATING[[0, 90]], dtype="int8")
+    bars = alternating_bars()
+    bars.loc[ALTERNATING[1:90:2], ["high", "low"]] = 100.0, 98.0
+    bars.loc[ALTERNATING[91::2], ["high", "low"]] = 102.0, 100.0
+
+    (row,) = run_batch(bars, alternating_longs(), bias, oos_cutoff=90).rows
+
+    assert not any("OOS Trades" in bias_row for bias_row in row["_bias"])
+
+
+def test_without_a_split_no_row_has_out_of_sample_values(run_batch):
+    (row,) = run_batch(alternating_bars(), alternating_longs(), bias_following_the_winners()).rows
+
+    assert not any("oos" in column.lower() for bias_row in row["_bias"] for column in bias_row)

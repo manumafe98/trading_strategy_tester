@@ -8,7 +8,8 @@ import pandas as pd
 
 from .analytics import analyze_trades, break_even_cost_multiplier, encode_analytics, estimated_ask_trades, strategy_metrics
 from .backtest import add_trade_counts, run_backtest
-from .bias_rows import BiasTimeframeSignals, bias_row, split_signals
+from .bias_rows import BiasTimeframeSignals, bias_row, out_of_sample_values, split_signals
+from .bias_selection import select_bias
 from .data import ASK_COLUMNS, ASK_ESTIMATED
 from .models import StopDistanceLimits
 from .reports import write_trade_html
@@ -102,13 +103,19 @@ def _bias_rows(
     variant: tuple[float, str, StopDistanceLimits | None],
     normal_result: tuple[dict, list[dict]],
 ) -> list[dict[str, object]]:
-    rows = []
+    oos_cutoff = task["oos_cutoff"]
+    rows, out_of_sample = [], []
     for group in groups:
         for row in (group.baseline, *group.rows):
             reuses_normal_result = row is group.baseline and group.all_available
             result = normal_result if reuses_normal_result else _backtest(task, data, row.signals, *variant)
-            rows.append(bias_row(group, row, *result, task["with_costs"], task["oos_cutoff"]))
-    return rows
+            rows.append(bias_row(group, row, *result, task["with_costs"], oos_cutoff))
+            if oos_cutoff is not None:
+                out_of_sample.append(out_of_sample_values(*result, task["with_costs"], oos_cutoff))
+    if oos_cutoff is None:
+        return rows
+    selection = select_bias(rows)
+    return [row | values if row is selection.row or row is selection.baseline else row for row, values in zip(rows, out_of_sample)]
 
 
 def _run_variant(

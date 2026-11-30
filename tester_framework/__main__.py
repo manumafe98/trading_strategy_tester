@@ -310,8 +310,6 @@ def run(config: RunConfig) -> None:
         )
         validate_selection_args(config.select_by, config.select_top)
     bias_methods = parse_bias_methods(config.bias)
-    if bias_methods and split_mode:
-        raise ValueError("--bias cannot be combined with a split")
     if config.trade_html is not None and (
         isinstance(config.trade_html, bool) or not isinstance(config.trade_html, int) or config.trade_html < 0
     ):
@@ -491,7 +489,7 @@ def run(config: RunConfig) -> None:
             console[column] = console[column].map(lambda value, column=column: format_metric(column, value))
         result_path = write_results_html(table, config, columns, splits)
         if bias_methods:
-            write_bias_html(table, columns, result_path.parent)
+            write_bias_html(table, columns, result_path.parent, split=split_mode)
     finally:
         status.close()
 

@@ -14,6 +14,7 @@ import tester_framework.reports as reports
 import tester_framework.runner as runner
 from tester_framework.analytics import decode_analytics
 from tester_framework.bias_methods import parse_bias_methods
+from tester_framework.bias_selection import select_bias
 from tester_framework.cli import RunConfig
 from tester_framework.costs import DataSpread
 from tests.asset_costs import fixed_costs
@@ -22,7 +23,9 @@ PERIOD_START = pd.Timestamp("2021-01-01")
 HISTORY_START = PERIOD_START - pd.Timedelta(hours=60)
 FALL = PERIOD_START + pd.Timedelta(hours=3)
 HISTORY_END = PERIOD_START + pd.Timedelta(hours=6)
+CUTOFF = pd.Timestamp("2021-01-04")
 ROW_NAMES = ["Baseline", "With", "With + flat", "Against", "Flat"]
+BIAS_LINK = '<a class="details-link" href="bias.html">Bias</a>\n'
 METHODS = ("close_ema50", "ema_stack", "rsi50", "macd_hist", "previous_range", "vote")
 METHODS_WITH_FAR_ROWS = ("close_ema50", "ema_stack", "rsi50", "macd_hist", "vote")
 
@@ -111,8 +114,9 @@ def run(monkeypatch, tmp_path, minute_cfg):
 
 def page_rows(bundle) -> list[dict[str, str]]:
     html = (bundle / "bias.html").read_text(encoding="utf-8")
-    headers = re.findall(r"<th>(.*?)</th>", html)
-    return [dict(zip(headers, re.findall(r"<td>(.*?)</td>", row))) for row in re.findall(r"<tr[^>]*>(<td>.*?)</tr>", html)]
+    table = re.search(r'id="bias-table".*?</table>', html, re.S).group(0)
+    headers = re.findall(r"<th>(.*?)</th>", table)
+    return [dict(zip(headers, re.findall(r"<td>(.*?)</td>", row))) for row in re.findall(r"<tr[^>]*>(<td>.*?)</tr>", table)]
 
 
 @pytest.mark.parametrize(
@@ -321,11 +325,108 @@ def test_bias_adds_only_its_page_and_link_and_leaves_every_normal_result_unchang
     assert [len(rows) for rows in bias_rows] == [46] * 7
     assert normal_with_bias == normal
     assert files_with_bias.pop("bias.html")
-    link = '<a class="details-link" href="bias.html">Bias</a>\n'
-    assert files_with_bias["index.html"].count(link) == 1
+    assert files_with_bias["index.html"].count(BIAS_LINK) == 1
     assert "bias" not in files["index.html"].lower()
-    files_with_bias["index.html"] = files_with_bias["index.html"].replace(link, "")
+    files_with_bias["index.html"] = files_with_bias["index.html"].replace(BIAS_LINK, "")
     assert files_with_bias == files
+
+
+def waves(seed_after_cutoff=None) -> pd.DataFrame:
+    index = pd.date_range(HISTORY_START, CUTOFF + pd.Timedelta(days=2), freq="1min", inclusive="left")
+    minutes = np.arange(len(index))
+    closes = 10_000 + 200 * np.sin(minutes * 2 * np.pi / 1_900)
+    if seed_after_cutoff is not None:
+        after = index >= CUTOFF
+        steps = np.random.default_rng(seed_after_cutoff).normal(0, 1.5, after.sum())
+        closes[after] = closes[~after][-1] + np.cumsum(steps)
+    return pd.DataFrame(
+        {"open": closes, "high": closes + 0.5, "low": closes - 0.5, "close": closes, "volume": 1}, index=index
+    ).round(1)
+
+
+def longs_in_the_first_half_of_each_hour(df, **_kwargs) -> pd.DataFrame:
+    return longs_at(df.index[df.index.minute.isin([0, 10, 20, 30])], df)
+
+
+def in_sample_outcome(result):
+    selection = select_bias(result.rows[0]["_bias"])
+    chosen = selection.row and tuple(selection.row[column] for column in ("Method", "Bias TF", "Row"))
+    statistics = [
+        {column: value for column, value in row.items() if not column.lower().removeprefix("_").startswith("oos") and column != "Discarded"}
+        for row in result.rows[0]["_bias"]
+    ]
+    return chosen, str(statistics)
+
+
+def out_of_sample_labels(rows) -> list[tuple[str, str, str]]:
+    return labels([row for row in rows if row["OOS Trades"]])
+
+
+def without_out_of_sample(rows) -> list[dict[str, str]]:
+    return [{column: value for column, value in row.items() if not column.startswith("OOS")} for row in rows]
+
+
+def test_changing_only_out_of_sample_bars_changes_no_selected_bias_and_no_in_sample_statistic(run):
+    overrides = {"generate": longs_in_the_first_half_of_each_hour, "trade_html": 0, "bias": "all", "oos_start": str(CUTOFF.date())}
+
+    before = run(waves(), **overrides)
+    rows_before = page_rows(before.bundle)
+    after = run(waves(1), **overrides)
+    rows_after = page_rows(after.bundle)
+
+    assert [result.rows[0]["Spanning"] for result in (before, after)] == [0, 0]
+    chosen, statistics = in_sample_outcome(before)
+    method, bias_timeframe, name = chosen
+    assert in_sample_outcome(after) == (chosen, statistics)
+    assert before.rows[0]["OOS Return"] != after.rows[0]["OOS Return"]
+    expected = [(bias_timeframe, "", "Baseline"), (bias_timeframe, method, name)]
+    assert out_of_sample_labels(rows_before) == out_of_sample_labels(rows_after) == expected
+    assert without_out_of_sample(rows_before) == without_out_of_sample(rows_after)
+
+
+def test_bias_in_split_mode_leaves_ranking_selected_tried_and_every_other_result_unchanged(run, capsys):
+    overrides = {
+        "generate": longs_in_the_first_half_of_each_hour, "risk_reward_ratio": "1,2,3", "exit_mode": "all", "max_variants": 7,
+        "oos_start": str(CUTOFF.date()), "select_top": 2, "trade_html": 2,
+    }
+
+    def outcome(**bias):
+        result = run(waves(1), **overrides, **bias)
+        files = {path.relative_to(result.bundle).as_posix(): without_generated_time(path) for path in result.bundle.rglob("*.html")}
+        console = [line for line in capsys.readouterr().out.splitlines() if not line.startswith(("elapsed", "results"))]
+        analytics = [str(decode_analytics(row.pop("_analytics"))) for row in result.rows]
+        bias_rows = [row.pop("_bias", None) for row in result.rows]
+        return bias_rows, (str(result.rows), analytics, console), files
+
+    _, normal, files = outcome()
+    bias_rows, normal_with_bias, files_with_bias = outcome(bias="vote")
+
+    assert any("Tried 7" in line for line in normal[2])
+    assert [len(rows) for rows in bias_rows] == [10] * 7
+    assert normal_with_bias == normal
+    assert files_with_bias.pop("bias.html")
+    files_with_bias["index.html"] = files_with_bias["index.html"].replace(BIAS_LINK, "")
+    assert "Selected" in files["index.html"]
+    assert files_with_bias == files
+
+
+def test_the_page_of_a_split_run_names_the_selected_bias_and_a_run_without_a_split_is_exploratory(run):
+    overrides = {"generate": longs_in_the_first_half_of_each_hour, "trade_html": 0, "bias": "vote,macd_hist"}
+
+    split = run(waves(), **overrides, oos_start=str(CUTOFF.date()))
+    chosen, _ = in_sample_outcome(split)
+    split_html = (split.bundle / "bias.html").read_text(encoding="utf-8")
+    split_rows = page_rows(split.bundle)
+    marked = [(row["Method"], row["Bias TF"], row["Row"]) for row in split_rows if row["Selection"] == "selected"]
+    full = run(waves(), **overrides)
+    full_rows = page_rows(full.bundle)
+    full_html = (full.bundle / "bias.html").read_text(encoding="utf-8")
+
+    assert marked == [chosen]
+    assert "of 1 variant with a selected bias" in split_html
+    assert "Exploratory" in full_html and "Exploratory" not in split_html
+    assert full_rows == without_out_of_sample(full_rows)
+    assert int(split_rows[0]["Trades"]) < int(full_rows[0]["Trades"])
 
 
 def test_bias_page_lists_the_variants_in_the_order_of_the_results_page(run):
@@ -352,8 +453,6 @@ def test_each_high_timeframe_reads_its_own_bias_timeframes_from_shared_data(run)
         ({"bias": "close_ema50,nope"}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, previous_range, vote, or all; got: nope"),
         ({"bias": "all,nope"}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, previous_range, vote, or all; got: nope"),
         ({"bias": ","}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, previous_range, vote, or all; got: ,"),
-        ({"bias": "close_ema50", "oos_start": "2021-01-02"}, "--bias cannot be combined with a split"),
-        ({"bias": "close_ema50", "oos_fraction": 0.5}, "--bias cannot be combined with a split"),
     ],
 )
 def test_run_rejects_an_unsupported_bias_before_loading_data(monkeypatch, minute_cfg, overrides, message):

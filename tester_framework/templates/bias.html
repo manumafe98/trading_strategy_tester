@@ -22,6 +22,11 @@ h1 { font:600 24px Consolas,'Cascadia Mono',ui-monospace,monospace; }
 .detail-table td:first-child { text-align:left; color:var(--text); }
 tr[data-row="Baseline"] td { border-top:1px solid var(--border2); background:var(--neutral-bg); color:var(--text); }
 .pairs { margin-top:6px; color:var(--sub); font-size:14px; }
+tr.selected-bias td { border-bottom-color:var(--gold); background:rgba(240,187,52,.12); color:var(--text); }
+tr.selected-bias td:first-child { box-shadow:inset 3px 0 0 var(--gold); }
+.beat { margin-top:18px; color:var(--gold); font-size:15px; }
+.selections { max-height:320px; }
+.selections .detail-table { width:auto; }
 .filter-bar { margin-top:28px; }
 $filter_styles
 .footer { margin-top:28px; text-align:right; color:var(--dim); font-size:11px; }
@@ -34,6 +39,7 @@ $filter_styles
 <header class="hdr">
 <h1>Bias comparison</h1>
 <p class="pairs">$pairs</p>
+$selection
 </header>
 $filters
 <div class="detail-scroll">

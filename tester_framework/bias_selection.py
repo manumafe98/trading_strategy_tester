@@ -44,4 +44,8 @@ def select_bias(rows: list[dict[str, object]]) -> BiasSelection:
     return BiasSelection(best, baselines[best["Bias TF"]], "")
 
 
-__all__ = ["BiasSelection", "TOO_FEW_TRADES", "has_too_few_trades", "select_bias"]
+def beat_baseline_out_of_sample(selection: BiasSelection) -> bool:
+    return selection.row["_oos_expectancy"] > selection.baseline["_oos_expectancy"]
+
+
+__all__ = ["BiasSelection", "TOO_FEW_TRADES", "beat_baseline_out_of_sample", "has_too_few_trades", "select_bias"]

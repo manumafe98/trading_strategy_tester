@@ -18,7 +18,7 @@ def bias_row(method, bias_timeframe, row, **values) -> dict:
     defaults = {
         "Method": method, "Bias TF": bias_timeframe, "Row": str(row), "Signals": 50, "Trades": 40, "Discarded": 10, "Win Rate": 55.0,
         "Expectancy R": 0.1, "Std Error": 0.16, "Return": 4.0, "Return / DD": 1.5, "Long": 30, "Long Expectancy R": 0.2,
-        "Short": 10, "Short Expectancy R": -0.2, "Unavailable": 3,
+        "Short": 10, "Short Expectancy R": -0.2, "Unavailable": 3, "_expectancy": 0.1,
     }
     return defaults | values
 
@@ -34,15 +34,16 @@ def variant(*groups, **identity) -> dict:
 
 @pytest.fixture
 def page(tmp_path):
-    def write(*variants, columns=COLUMNS) -> str:
-        return write_bias_html(pd.DataFrame(variants), columns, tmp_path).read_text(encoding="utf-8")
+    def write(*variants, columns=COLUMNS, split=False) -> str:
+        return write_bias_html(pd.DataFrame(variants), columns, tmp_path, split=split).read_text(encoding="utf-8")
 
     return write
 
 
-def table_rows(html) -> list[dict[str, str]]:
-    headers = re.findall(r"<th>(.*?)</th>", html)
-    rows = re.findall(r"<tr([^>]*)>(<td>.*?)</tr>", html)
+def table_rows(html, table_id="bias-table") -> list[dict[str, str]]:
+    table = re.search(rf'id="{table_id}".*?</table>', html, re.S).group(0)
+    headers = re.findall(r"<th>(.*?)</th>", table)
+    rows = re.findall(r"<tr([^>]*)>(<td>.*?)</tr>", table)
     return [dict(zip(headers, re.findall(r"<td>(.*?)</td>", cells))) | dict(re.findall(r'data-([\w-]+)="(.*?)"', tag)) for tag, cells in rows]
 
 
@@ -162,3 +163,96 @@ def test_break_even_and_estimated_ask_columns_stay_on_the_results_page(page):
 
     assert BREAK_EVEN_COLUMN not in html
     assert ESTIMATED_ASK_COLUMN not in html
+
+
+OOS_COLUMNS = ("OOS Trades", "OOS Expectancy R", "OOS Return", "OOS Return / DD")
+
+
+def oos(expectancy, trades=12) -> dict:
+    return {
+        "OOS Trades": trades, "OOS Expectancy R": expectancy, "OOS Return": 7.77, "OOS Return / DD": 1.11, "_oos_expectancy": expectancy,
+    }
+
+
+def selecting(selected, baseline) -> list[dict]:
+    rows = group("15m", "close_ema50")
+    rows[0] |= baseline
+    rows[1] |= {"_expectancy": 0.4, "Expectancy R": 0.4} | selected
+    return rows
+
+
+def gaining_nothing() -> list[dict]:
+    return group("15m", "close_ema50")
+
+
+def top_count(html) -> str:
+    return re.search(r"Selected bias beat its baseline out-of-sample, by expectancy, in ([^<]*)<", html).group(1)
+
+
+def test_the_selected_row_and_its_baseline_show_their_out_of_sample_values_and_no_other_row_does(page):
+    html = page(variant(selecting(oos(0.5), oos(0.25)), group("1h", "close_ema50")), split=True)
+
+    rows = table_rows(html)
+    assert [tuple(row[column] for column in OOS_COLUMNS) for row in rows] == [
+        ("12", "+0.25R", "+7.77%", "1.11"), ("12", "+0.50R", "+7.77%", "1.11"), *[("", "", "", "")] * 8
+    ]
+    assert [row["Selection"] for row in rows] == ["", "selected", *[""] * 8]
+    assert re.findall(r'<tr class="selected-bias"', html) == ['<tr class="selected-bias"']
+    assert "Counts and statistics are in-sample" in html
+    assert "exploratory" not in html.lower()
+
+
+def test_rows_under_thirty_trades_are_marked(page):
+    rows = gaining_nothing()
+    rows[1] |= {"Trades": 29}
+    rows[2] |= {"Trades": 30}
+
+    marks = [row["Selection"] for row in table_rows(page(variant(rows), split=True))]
+
+    assert marks == ["", "too few trades", "", "", ""]
+
+
+def test_each_variant_shows_its_selected_bias_or_the_reason_it_has_none(page):
+    too_few = group("15m", "close_ema50", Trades=3)
+
+    html = page(
+        variant(selecting(oos(0.5), oos(0.25))), variant(selecting(oos(0.1), oos(0.25)), RR="2"), variant(gaining_nothing(), RR="3"),
+        variant(too_few, RR="4"), split=True,
+    )
+
+    assert [tuple(row.values())[4:] for row in table_rows(html, "selection-table")] == [
+        ("1", "fixed", "close_ema50 15m With", "yes"),
+        ("2", "fixed", "close_ema50 15m With", "no"),
+        ("3", "fixed", "none: no gain over baseline", ""),
+        ("4", "fixed", "none: too few trades", ""),
+    ]
+    assert top_count(html) == "1 of 2 variants with a selected bias"
+
+
+@pytest.mark.parametrize(
+    ("selected", "baseline", "count"),
+    [
+        (oos(0.2500001), oos(0.25), "1 of 1 variant with a selected bias"),
+        (oos(0.25), oos(0.25), "0 of 1 variant with a selected bias"),
+        (oos(math.nan, 0), oos(-0.25), "0 of 1 variant with a selected bias"),
+        (oos(0.5), oos(math.nan, 0), "0 of 1 variant with a selected bias"),
+    ],
+)
+def test_a_selected_row_beats_its_baseline_by_strictly_more_unrounded_expectancy(page, selected, baseline, count):
+    assert top_count(page(variant(selecting(selected, baseline)), split=True)) == count
+
+
+def test_a_run_without_a_split_is_exploratory_and_selects_nothing(page):
+    rows = selecting({}, {})
+    rows[2] |= {"Trades": 3}
+
+    html = page(variant(rows))
+
+    assert "Exploratory" in html
+    assert not any(column in row for row in table_rows(html) for column in ("Selection", *OOS_COLUMNS))
+    assert not re.search("selected|in-sample|out-of-sample|too few", re.sub("<style>.*?</style>|<script>.*?</script>", "", html, flags=re.S).replace("no bias is selected", ""))
+    assert "selection-table" not in html
+
+
+def test_a_split_run_without_variants_still_writes_the_page(page):
+    assert top_count(page(split=True)) == "0 of 0 variants with a selected bias"
