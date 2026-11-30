@@ -23,7 +23,7 @@ HISTORY_START = PERIOD_START - pd.Timedelta(hours=60)
 FALL = PERIOD_START + pd.Timedelta(hours=3)
 HISTORY_END = PERIOD_START + pd.Timedelta(hours=6)
 ROW_NAMES = ["Baseline", "With", "With + flat", "Against", "Flat"]
-METHODS = ("close_ema50", "ema_stack", "rsi50", "macd_hist")
+METHODS = ("close_ema50", "ema_stack", "rsi50", "macd_hist", "previous_range")
 
 
 @pytest.fixture
@@ -132,14 +132,62 @@ def test_bias_page_shows_every_row_of_the_near_and_far_bias_timeframes(run, high
     }
 
 
-@pytest.mark.parametrize("high_timeframe", ["1m", "2m", "5m"])
-@pytest.mark.parametrize("bias", [*METHODS, "all"])
-def test_each_named_method_has_its_own_rows_under_one_baseline_per_bias_timeframe(run, high_timeframe, bias):
-    rows = page_rows(run(rising_with_a_fall(), high_timeframe=high_timeframe, bias=bias).bundle)
+def row_labels(bias_timeframe, *methods) -> list[tuple[str, str, str]]:
+    return [(bias_timeframe, "", "Baseline"), *((bias_timeframe, method, name) for method in methods for name in ROW_NAMES[1:])]
 
-    methods = METHODS if bias == "all" else (bias,)
-    labels = [("", "Baseline"), *((method, name) for method in methods for name in ROW_NAMES[1:])]
-    assert [(row["Method"], row["Row"]) for row in rows] == labels * 2
+
+def labels(rows) -> list[tuple[str, str, str]]:
+    return [(row["Bias TF"], row["Method"], row["Row"]) for row in rows]
+
+
+@pytest.mark.parametrize(
+    ("high_timeframe", "near", "far"),
+    [
+        ("1m", "5m", "15m"), ("2m", "15m", "1h"), ("5m", "15m", "1h"), ("10m", "1h", "4h"),
+        ("15m", "1h", "4h"), ("30m", "4h", "1d"), ("1h", "4h", "1d"), ("1d", "1w", "1mo"),
+    ],
+)
+def test_all_methods_share_one_baseline_and_previous_range_has_far_rows_only_for_the_1d_high_timeframe(run, high_timeframe, near, far):
+    result = run(rising_with_a_fall(), high_timeframe=high_timeframe, bias="all")
+
+    far_methods = METHODS if high_timeframe == "1d" else METHODS[:-1]
+    assert labels(page_rows(result.bundle)) == row_labels(near, *METHODS) + row_labels(far, *far_methods)
+    assert f">{len(METHODS) + len(far_methods)} method and bias timeframe pairs compared per variant<" in (
+        result.bundle / "bias.html"
+    ).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("method", METHODS[:-1])
+def test_a_named_method_has_its_own_rows_on_both_bias_timeframes(run, method):
+    rows = page_rows(run(rising_with_a_fall(), bias=method).bundle)
+
+    assert labels(rows) == row_labels("15m", method) + row_labels("1h", method)
+
+
+@pytest.mark.parametrize(("high_timeframe", "near", "far"), [("5m", "15m", None), ("1d", "1w", "1mo")])
+def test_previous_range_alone_has_no_far_baseline_for_an_intraday_high_timeframe(run, high_timeframe, near, far):
+    rows = page_rows(run(rising_with_a_fall(), high_timeframe=high_timeframe, bias="previous_range").bundle)
+
+    assert labels(rows) == row_labels(near, "previous_range") + (row_labels(far, "previous_range") if far else [])
+
+
+def test_previous_range_is_near_for_one_high_timeframe_and_has_no_rows_where_the_same_bias_timeframe_is_far(run):
+    rows = page_rows(run(rising_with_a_fall(), high_timeframe="5m,10m", bias="previous_range").bundle)
+
+    assert {(row["High TF"], row["Bias TF"]) for row in rows} == {("5m", "15m"), ("10m", "1h")}
+
+
+def test_listing_previous_range_changes_no_baseline(run):
+    bars = rising_with_a_fall(PERIOD_START - pd.Timedelta(hours=23))
+
+    def baselines(bias):
+        return [row for row in page_rows(run(bars, bias=bias).bundle) if row["Row"] == "Baseline"]
+
+    without = baselines("close_ema50")
+
+    assert [row["Unavailable"] for row in without] == ["6", "6"]
+    assert baselines("close_ema50,previous_range") == without
+    assert baselines("previous_range") == without[:1]
 
 
 def test_bias_from_history_before_the_period_is_available_from_its_first_bar_and_the_period_does_not_move(run):
@@ -154,9 +202,11 @@ def test_bias_from_history_before_the_period_is_available_from_its_first_bar_and
 @pytest.mark.parametrize(("bars_before_the_first_signal", "near_unavailable"), [(49, "1"), (50, "0")])
 def test_a_signal_is_unavailable_until_fifty_bias_bars_have_closed(run, bars_before_the_first_signal, near_unavailable):
     first_signal = PERIOD_START + pd.Timedelta(minutes=30)
-    start = first_signal - pd.Timedelta(minutes=15 * bars_before_the_first_signal)
+    start = first_signal - pd.Timedelta(minutes=15 * (bars_before_the_first_signal - 1))
+    bars = rising_with_a_fall(start)
+    a_day_earlier = bars.iloc[:15].set_axis(pd.date_range("2020-12-30", periods=15, freq="1min"))
 
-    result = run(rising_with_a_fall(start), bias="close_ema50")
+    result = run(pd.concat([a_day_earlier, bars]), bias="close_ema50")
 
     assert [row["Unavailable"] for row in page_rows(result.bundle)] == [near_unavailable] * 5 + ["6"] * 5
 
@@ -235,7 +285,7 @@ def without_generated_time(path) -> str:
 
 def test_bias_adds_only_its_page_and_link_and_leaves_every_normal_result_unchanged(run, capsys):
     overrides = {"risk_reward_ratio": "1,2,3", "exit_mode": "all", "max_variants": 7}
-    bars = rising_with_a_fall(PERIOD_START - pd.Timedelta(minutes=45 * 15))
+    bars = rising_with_a_fall(PERIOD_START - pd.Timedelta(hours=48))
 
     def outcome(**bias):
         result = run(bars, **overrides, **bias)
@@ -280,9 +330,9 @@ def test_each_high_timeframe_reads_its_own_bias_timeframes_from_shared_data(run)
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"bias": "close_ema20"}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, or all; got: close_ema20"),
-        ({"bias": "close_ema50,nope"}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, or all; got: nope"),
-        ({"bias": ","}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, or all; got: ,"),
+        ({"bias": "close_ema20"}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, previous_range, or all; got: close_ema20"),
+        ({"bias": "close_ema50,nope"}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, previous_range, or all; got: nope"),
+        ({"bias": ","}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, previous_range, or all; got: ,"),
         ({"bias": "close_ema50", "oos_start": "2021-01-02"}, "--bias cannot be combined with a split"),
         ({"bias": "close_ema50", "oos_fraction": 0.5}, "--bias cannot be combined with a split"),
     ],

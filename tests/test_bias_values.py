@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tester_framework.bias_methods import FLAT, LONG, SHORT
+from tester_framework.bias_methods import BIAS_METHODS, FLAT, LONG, SHORT
 from tester_framework.bias_values import bias_at, bias_values
 from tester_framework.settings import load_assets
 
@@ -13,7 +13,8 @@ START = pd.Timestamp("2025-01-06")
 
 def minute_bars(closes_by_bias_bar, minutes: int) -> pd.DataFrame:
     closes = np.repeat(np.asarray(closes_by_bias_bar, dtype=float), minutes)
-    index = pd.date_range(START, periods=len(closes), freq="1min")
+    in_order = pd.date_range(START, periods=len(closes), freq="1min")
+    index = in_order.where(np.arange(len(closes)) >= minutes, in_order - pd.Timedelta(days=1))
     return pd.DataFrame({"open": closes, "high": closes, "low": closes, "close": closes, "volume": 0.0}, index=index)
 
 
@@ -335,3 +336,150 @@ def test_cutting_the_bars_inside_an_open_week_or_month_changes_no_earlier_value(
         pd.testing.assert_series_equal(
             asset_bias(asset, bias_timeframe, kept, cut_end), full[full.index <= cut_end], check_freq=False
         )
+
+
+def previous_range_biases(asset: str, bars: pd.DataFrame, bias_timeframe: str, close, levels: dict) -> list[int]:
+    bars = bars.copy()
+    for time, (low, high) in levels.items():
+        bars.loc[pd.Timestamp(time), ["low", "high"]] = low, high
+    read = []
+    for last_close in (90.0, 89.75, 110.0, 110.25, 100.0):
+        bars.loc[bars.index[bars.index < pd.Timestamp(close)][-1], ["low", "close", "high"]] = 80.0, last_close, 120.0
+        values = bias_values(bars, bias_timeframe, ("previous_range",), load_assets()[asset], pd.Timestamp(close))
+        read.append(int(bias_at(values, "previous_range", pd.DatetimeIndex([close]))[0]))
+    return read
+
+
+def narrow(bars: pd.DataFrame) -> pd.DataFrame:
+    return bars.assign(open=100.0, high=100.0, low=100.0, close=100.0)
+
+
+AT_LOW_BELOW_AT_HIGH_ABOVE_INSIDE = [FLAT, SHORT, FLAT, LONG, FLAT]
+
+
+@pytest.mark.parametrize(
+    ("asset", "bias_timeframe", "close", "extremes"),
+    [
+        pytest.param("BTCUSDT", "5m", "2025-03-11 12:00", ["2025-03-10 00:00", "2025-03-10 23:55"], id="a day earlier"),
+        pytest.param("BTCUSDT", "5m", "2025-03-11 00:05", ["2025-03-10 00:00", "2025-03-10 23:55"], id="first bar of a session"),
+        pytest.param("BTCUSDT", "1h", "2025-03-11 00:00", ["2025-03-09 00:00", "2025-03-09 23:55"], id="last bar of a session"),
+        pytest.param("MNQ", "15m", "2025-03-11 12:00", ["2025-03-09 22:00", "2025-03-10 20:55"], id="Tuesday reads Monday's session from Sunday evening"),
+        pytest.param("MNQ", "15m", "2025-03-09 22:15", ["2025-03-06 23:00", "2025-03-07 21:55"], id="Sunday evening reads Friday's session"),
+        pytest.param("MNQ", "1h", "2025-03-10 14:00", ["2025-03-06 23:00", "2025-03-07 21:55"], id="Monday reads Friday's session"),
+        pytest.param("MNQ", "4h", "2025-03-07 23:00", ["2025-03-05 23:00", "2025-03-06 21:55"], id="a 4h bar closing at the end of Friday's session reads Thursday's"),
+        pytest.param("EURUSD", "4h", "2025-03-10 01:00", ["2025-03-06 22:00", "2025-03-07 21:55"], id="a 4h bar on Sunday evening reads Friday's session"),
+        pytest.param("MNQ", "1d", "2025-03-07 23:00", ["2025-03-05 23:00", "2025-03-06 21:55"], id="Friday's 1d bar reads Thursday's session"),
+        pytest.param("MNQ", "1d", "2025-03-10 22:00", ["2025-03-06 23:00", "2025-03-07 21:55"], id="Monday's 1d bar reads Friday's session"),
+    ],
+)
+def test_previous_range_is_the_traded_market_session_before_the_one_containing_the_bias_bar(asset, bias_timeframe, close, extremes):
+    bars = narrow(traded_bars(asset, "2024-12-01", close))
+    low, high = extremes
+    earlier, later = pd.Timestamp(low) - FIVE_MINUTES, pd.Timestamp(high) + FIVE_MINUTES
+    before = bars.index[bars.index <= earlier][-1]
+    after = bars.index[bars.index >= later][0]
+    levels = {low: (90.0, 100.0), high: (100.0, 110.0), before: (70.0, 130.0), after: (70.0, 130.0)}
+
+    assert previous_range_biases(asset, bars, bias_timeframe, close, levels) == AT_LOW_BELOW_AT_HIGH_ABOVE_INSIDE
+
+
+def test_previous_range_skips_a_market_session_without_trades():
+    bars = narrow(traded_bars("MNQ", "2025-02-01", "2025-03-13 14:00"))
+    bars = bars[(bars.index < "2025-03-10 22:00") | (bars.index >= "2025-03-12 22:00")]
+    levels = {"2025-03-09 22:00": (90.0, 100.0), "2025-03-10 20:55": (100.0, 110.0)}
+
+    assert previous_range_biases("MNQ", bars, "1h", "2025-03-13 14:00", levels) == AT_LOW_BELOW_AT_HIGH_ABOVE_INSIDE
+
+
+@pytest.mark.parametrize(
+    ("asset", "bias_timeframe", "close", "extremes"),
+    [
+        ("MNQ", "1w", "2025-03-16 22:00", ["2025-03-02 23:00", "2025-03-07 21:00"]),
+        ("BTCUSDT", "1w", "2025-03-17 00:00", ["2025-03-03 00:00", "2025-03-09 23:00"]),
+        ("MNQ", "1mo", "2025-03-31 22:00", ["2025-02-02 23:00", "2025-02-28 21:00"]),
+        ("BTCUSDT", "1mo", "2025-04-01 00:00", ["2025-02-01 00:00", "2025-02-28 23:00"]),
+    ],
+)
+def test_previous_range_of_a_1w_or_1mo_bar_is_the_week_or_month_before_it(asset, bias_timeframe, close, extremes):
+    bars = narrow(hourly_bars(asset, pd.Timestamp(close) - pd.DateOffset(months=60), close))
+    low, high = extremes
+    before = bars.index[bars.index < low][-1]
+    after = bars.index[bars.index > high][0]
+    levels = {low: (90.0, 100.0), high: (100.0, 110.0), before: (70.0, 130.0), after: (70.0, 130.0)}
+
+    assert previous_range_biases(asset, bars, bias_timeframe, close, levels) == AT_LOW_BELOW_AT_HIGH_ABOVE_INSIDE
+
+
+@pytest.mark.parametrize("methods", [("close_ema50",), ("previous_range",), tuple(BIAS_METHODS)])
+@pytest.mark.parametrize(
+    ("first_bar", "first_close"),
+    [
+        pytest.param("2025-03-10 00:00", "2025-03-11 00:05", id="50 bars close before the first market session ends"),
+        pytest.param("2025-03-10 00:05", "2025-03-12 00:05", id="a first market session missing its first bar is not whole"),
+        pytest.param("2025-03-10 20:00", "2025-03-12 00:05", id="a partial first market session"),
+    ],
+)
+def test_every_method_is_unavailable_until_the_whole_previous_range_exists(methods, first_bar, first_close):
+    bars = traded_bars("BTCUSDT", first_bar, "2025-03-13")
+
+    values = bias_values(bars, "5m", methods, load_assets()["BTCUSDT"], bars.index[-1] + FIVE_MINUTES)
+
+    assert values.index[0] == pd.Timestamp(first_close)
+
+
+@pytest.mark.parametrize(
+    ("asset", "first_bar", "first_close"),
+    [
+        ("MNQ", "2025-03-09 22:00", "2025-03-10 22:05"),
+        ("MNQ", "2025-03-09 22:05", "2025-03-11 22:05"),
+        ("EURUSD", "2025-03-09 21:00", "2025-03-10 21:05"),
+        ("EURUSD", "2025-03-09 22:00", "2025-03-11 21:05"),
+    ],
+)
+def test_the_first_market_session_is_whole_only_from_its_start_in_the_assets_timezone(asset, first_bar, first_close):
+    bars = traded_bars(asset, first_bar, "2025-03-13")
+
+    assert asset_bias(asset, "5m", bars, "2025-03-13").index[0] == pd.Timestamp(first_close)
+
+
+@pytest.mark.parametrize(
+    ("asset", "bias_timeframe", "first_bar", "first_close"),
+    [
+        ("MNQ", "1w", "2025-03-02 23:00", "2025-03-16 22:00"),
+        ("MNQ", "1w", "2025-03-03 00:00", "2025-03-23 22:00"),
+        ("MNQ", "1w", "2025-03-05 00:00", "2025-03-23 22:00"),
+        ("BTCUSDT", "1mo", "2025-01-01 00:00", "2025-03-01 00:00"),
+        ("BTCUSDT", "1mo", "2025-01-01 01:00", "2025-04-01 00:00"),
+        ("BTCUSDT", "1mo", "2025-01-15 00:00", "2025-04-01 00:00"),
+    ],
+)
+def test_the_first_week_or_month_is_whole_only_from_its_start(monkeypatch, asset, bias_timeframe, first_bar, first_close):
+    monkeypatch.setattr("tester_framework.bias_values.BARS_UNTIL_AVAILABLE", 1)
+    bars = hourly_bars(asset, first_bar, "2025-05-05")
+
+    assert asset_bias(asset, bias_timeframe, bars, "2025-05-05").index[0] == pd.Timestamp(first_close)
+
+
+@pytest.mark.parametrize(
+    ("asset", "bias_timeframe", "start"),
+    [
+        (asset, bias_timeframe, start)
+        for asset in ("BTCUSDT", "EURUSD", "MNQ")
+        for bias_timeframe, start in (("1h", "2025-05-01"), ("4h", "2025-04-01"), ("1d", "2024-12-01"), ("1w", "2023-06-01"), ("1mo", "2018-06-01"))
+    ],
+)
+def test_cutting_the_bars_inside_an_open_bias_bar_changes_no_earlier_previous_range_value(asset, bias_timeframe, start):
+    end = pd.Timestamp("2025-06-28")
+    bars = hourly_bars(asset, start, end)
+    bars["close"] = 1_000 + np.cumsum(np.random.default_rng(0).integers(-4, 5, len(bars))) * 0.25
+    bars["high"], bars["low"] = bars["close"] + 0.25, bars["close"] - 0.25
+
+    def values(kept, end):
+        return bias_values(kept, bias_timeframe, ("previous_range",), load_assets()[asset], end)
+
+    full = values(bars, end)
+    assert {LONG, SHORT} <= set(full["previous_range"])
+    for cut in np.random.default_rng(1).integers(len(bars) * 4 // 5, len(bars), 10):
+        kept = bars.iloc[:cut]
+        cut_end = kept.index[-1] + pd.Timedelta(hours=1)
+        pd.testing.assert_frame_equal(values(kept, cut_end), full[full.index <= cut_end], check_freq=False)

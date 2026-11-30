@@ -17,7 +17,7 @@ from .analytics import format_duration
 from .backtest import INTRABAR_RULES, TARGET_FILLS, result_columns, risk_for, risk_reward_ratios, validate_calendar_filters
 from .bias_methods import BIAS_METHODS, parse_bias_methods
 from .bias_page import write_bias_html
-from .bias_values import BIAS_TIMEFRAMES, bias_values
+from .bias_values import BIAS_TIMEFRAMES, bias_values, methods_with_rows
 from .cli import RunConfig, days_arg, months_arg
 from .data import BAR_DURATIONS, bar_closes, load_data, load_financing, load_history, read_local_csv, require_ask_columns, time_period_args
 from .models import OPERATIONS, AssetConfig, IntrabarRule, StopDistanceLimits, TargetFill
@@ -255,7 +255,14 @@ def load_bias(
     history = history[history.index < end]
     bias_timeframes = dict.fromkeys(itertools.chain.from_iterable(BIAS_TIMEFRAMES[timeframe] for timeframe in timeframes))
     values = {bias_timeframe: bias_values(history, bias_timeframe, methods, asset_cfg, end) for bias_timeframe in bias_timeframes}
-    return {timeframe: {bias_timeframe: values[bias_timeframe] for bias_timeframe in BIAS_TIMEFRAMES[timeframe]} for timeframe in timeframes}
+    return {
+        timeframe: {
+            bias_timeframe: values[bias_timeframe][with_rows]
+            for bias_timeframe in BIAS_TIMEFRAMES[timeframe]
+            if (with_rows := methods_with_rows(methods, timeframe, bias_timeframe))
+        }
+        for timeframe in timeframes
+    }
 
 
 def run(config: RunConfig) -> None:

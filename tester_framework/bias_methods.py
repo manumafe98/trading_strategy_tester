@@ -10,6 +10,7 @@ from .utils import csv_items
 
 LONG, FLAT, SHORT = 1, 0, -1
 RSI_LENGTH = 14
+PREVIOUS_RANGE = "previous_range"
 
 
 def _ema(values: pd.Series, length: int) -> pd.Series:
@@ -44,11 +45,17 @@ def _macd_hist(bars: pd.DataFrame) -> np.ndarray:
     return np.sign((macd - _ema(macd, 9)).to_numpy())
 
 
+def _previous_range(bars: pd.DataFrame) -> np.ndarray:
+    closes = bars["close"]
+    return np.select([closes > bars["previous_high"], closes < bars["previous_low"]], [LONG, SHORT], FLAT)
+
+
 BIAS_METHODS: dict[str, Callable[[pd.DataFrame], np.ndarray]] = {
     "close_ema50": _close_ema50,
     "ema_stack": _ema_stack,
     "rsi50": _rsi50,
     "macd_hist": _macd_hist,
+    PREVIOUS_RANGE: _previous_range,
 }
 
 
@@ -64,4 +71,4 @@ def parse_bias_methods(value: str | None) -> tuple[str, ...]:
     return tuple(methods)
 
 
-__all__ = ["BIAS_METHODS", "FLAT", "LONG", "SHORT", "parse_bias_methods"]
+__all__ = ["BIAS_METHODS", "FLAT", "LONG", "PREVIOUS_RANGE", "SHORT", "parse_bias_methods"]

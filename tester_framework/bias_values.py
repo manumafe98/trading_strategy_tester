@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from .bias_methods import BIAS_METHODS
+from .bias_methods import BIAS_METHODS, PREVIOUS_RANGE
 from .data import RESAMPLE_AGG, bar_closes, market_session_starts, resample_data, session_labels, session_offset
 from .models import AssetConfig
 from .settings import TIMEFRAMES
@@ -20,8 +20,10 @@ BIAS_TIMEFRAMES = {
     "1d": ("1w", "1mo"),
 }
 PERIOD_FREQUENCIES = {"1w": "W-SUN", "1mo": "M"}
+MARKET_SESSION_FREQUENCY = "D"
 ONE_DAY = pd.Timedelta(days=1)
 FOUR_HOURS = pd.Timedelta(hours=4)
+ONE_MOMENT = pd.Timedelta(1, unit="ns")
 BARS_UNTIL_AVAILABLE = 50
 
 
@@ -49,10 +51,17 @@ def _market_session_openings(dates: pd.DatetimeIndex, asset_cfg: AssetConfig) ->
     return market_session_starts(dates - _days_to_last_moment(asset_cfg), asset_cfg)
 
 
+def _periods(times: pd.DatetimeIndex, frequency: str, asset_cfg: AssetConfig) -> pd.PeriodIndex:
+    return _market_session_dates(times, asset_cfg).to_period(frequency)
+
+
+def _period_openings(periods: pd.PeriodIndex, asset_cfg: AssetConfig) -> pd.DatetimeIndex:
+    return _market_session_openings(periods.start_time, asset_cfg)
+
+
 def _calendar_bars(bars: pd.DataFrame, frequency: str, asset_cfg: AssetConfig) -> pd.DataFrame:
-    periods = _market_session_dates(bars.index, asset_cfg).to_period(frequency)
-    resampled = bars.groupby(periods).agg(RESAMPLE_AGG)
-    return resampled.set_axis(_market_session_openings((resampled.index + 1).start_time, asset_cfg))
+    resampled = bars.groupby(_periods(bars.index, frequency, asset_cfg)).agg(RESAMPLE_AGG)
+    return resampled.set_axis(_period_openings(resampled.index + 1, asset_cfg))
 
 
 def _bars_at_closes(bars: pd.DataFrame, bias_timeframe: str, asset_cfg: AssetConfig) -> pd.DataFrame:
@@ -69,12 +78,35 @@ def bias_bars(bars: pd.DataFrame, bias_timeframe: str, asset_cfg: AssetConfig, e
     return at_closes[at_closes.index <= end]
 
 
+def _whole_ranges(bars: pd.DataFrame, frequency: str, asset_cfg: AssetConfig) -> pd.DataFrame:
+    ranges = bars.groupby(_periods(bars.index, frequency, asset_cfg)).agg({"high": "max", "low": "min"})
+    first_is_whole = bars.index[0] <= _period_openings(ranges.index[:1], asset_cfg)[0]
+    return ranges if first_is_whole else ranges.iloc[1:]
+
+
+def _previous_ranges(closes: pd.DatetimeIndex, bars: pd.DataFrame, bias_timeframe: str, asset_cfg: AssetConfig) -> pd.DataFrame:
+    frequency = PERIOD_FREQUENCIES.get(bias_timeframe, MARKET_SESSION_FREQUENCY)
+    ranges = _whole_ranges(bars, frequency, asset_cfg)
+    before = ranges.index.searchsorted(_periods(closes - ONE_MOMENT, frequency, asset_cfg)) - 1
+    return ranges.take(before[before >= 0]).set_axis(closes[before >= 0])
+
+
 def bias_values(
     bars: pd.DataFrame, bias_timeframe: str, methods: tuple[str, ...], asset_cfg: AssetConfig, end: pd.Timestamp
 ) -> pd.DataFrame:
     closed = bias_bars(bars, bias_timeframe, asset_cfg, end)
+    previous = _previous_ranges(closed.index, bars, bias_timeframe, asset_cfg)
+    closed = closed.assign(previous_high=previous["high"], previous_low=previous["low"])
     values = pd.DataFrame({method: BIAS_METHODS[method](closed) for method in methods}, index=closed.index, dtype="int8")
-    return values.iloc[BARS_UNTIL_AVAILABLE - 1 :]
+    bars_without_a_previous_range = len(closed) - len(previous)
+    return values.iloc[max(BARS_UNTIL_AVAILABLE - 1, bars_without_a_previous_range) :]
+
+
+def methods_with_rows(methods: tuple[str, ...], high_timeframe: str, bias_timeframe: str) -> list[str]:
+    _, far = BIAS_TIMEFRAMES[high_timeframe]
+    if high_timeframe == "1d" or bias_timeframe != far:
+        return list(methods)
+    return [method for method in methods if method != PREVIOUS_RANGE]
 
 
 def bias_at(values: pd.DataFrame, method: str, times: pd.DatetimeIndex) -> np.ndarray:
@@ -86,4 +118,4 @@ def bias_available(values: pd.DataFrame, times: pd.DatetimeIndex) -> np.ndarray:
     return values.index.searchsorted(times, side="right") > 0
 
 
-__all__ = ["BIAS_TIMEFRAMES", "bias_at", "bias_available", "bias_values"]
+__all__ = ["BIAS_TIMEFRAMES", "bias_at", "bias_available", "bias_values", "methods_with_rows"]
