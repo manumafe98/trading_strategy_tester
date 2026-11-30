@@ -7,49 +7,68 @@ import re
 
 import pandas as pd
 
+from .costs import Financing, Swap
+from .financing import FinancingSchedule, funding_schedule, swap_schedule
 from .models import AssetConfig
 from .settings import TIMEFRAMES, default_data_dir
 
 
-__all__ = ["load_data", "market_session_starts", "normalize_data", "session_labels", "time_period_args"]
+__all__ = [
+    "ASK_COLUMNS", "ASK_ESTIMATED", "BAR_DURATIONS", "bar_closes", "load_data", "load_financing", "market_session_starts", "normalize_data",
+    "reject_ask_below_bid", "require_ask_columns", "session_labels", "time_period_args",
+]
 OHLCV = ["open", "high", "low", "close", "volume"]
+ASK_COLUMNS = ["ask_open", "ask_high", "ask_low", "ask_close"]
+ASK_SOURCE = "ask_source"
+REAL_ASK_SOURCE = "histdata"
+ASK_ESTIMATED = "ask_estimated"
 RESAMPLE_AGG = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
-LOCAL_RESAMPLE_RULES = {
-    "1m": None,
-    "2m": "2min",
-    "5m": "5min",
-    "10m": "10min",
-    "15m": "15min",
-    "30m": "30min",
-    "1h": "1h",
-    "1d": "1D",
+OPTIONAL_RESAMPLE_AGG = {
+    "contract": "last", "ask_open": "first", "ask_high": "max", "ask_low": "min", "ask_close": "last", ASK_ESTIMATED: "max",
+}
+BAR_DURATIONS = {
+    timeframe: pd.Timedelta(minutes=minutes)
+    for timeframe, minutes in {"1m": 1, "2m": 2, "5m": 5, "10m": 10, "15m": 15, "30m": 30, "1h": 60, "1d": 1440}.items()
 }
 CALENDAR_PERIOD = re.compile(r"^(\d{4})(?:-(\d{4}))?$")
-ROLLING_PERIOD = re.compile(r"^[1-9]\d*(d|wk|mo|y)$")
+ROLLING_PERIOD = re.compile(r"^[1-9]\d*(d|mo|y)$")
+SUPPORTED_PERIODS = "--time_period must use Nd, Nmo, Ny, max, YYYY, or YYYY-YYYY"
 
 
-def time_period_args(period: str, data_source: str) -> dict[str, str]:
-    if data_source not in {"yfinance", "local"}:
-        raise ValueError(f"Unknown data_source {data_source}")
+def time_period_args(period: str) -> dict[str, str]:
     value = str(period).strip().lower()
     match = CALENDAR_PERIOD.fullmatch(value)
     if match:
         start_year = int(match.group(1))
         end_year = int(match.group(2) or start_year)
         if end_year < start_year:
-            raise ValueError("--time_period year range must increase")
+            raise ValueError(f"{SUPPORTED_PERIODS}; the year range must increase")
         try:
             start = date(start_year, 1, 1)
             end = date(end_year + 1, 1, 1)
         except ValueError:
-            raise ValueError("--time_period contains an unsupported year") from None
+            raise ValueError(f"{SUPPORTED_PERIODS}; it contains an unsupported year") from None
         return {"start": start.isoformat(), "end": end.isoformat()}
-    if data_source == "yfinance" and (value in {"ytd", "max"} or ROLLING_PERIOD.fullmatch(value)):
+    if value == "max" or ROLLING_PERIOD.fullmatch(value):
         return {"period": value}
-    if data_source == "local" and (value == "max" or re.fullmatch(r"[1-9]\d*(d|mo|y)", value)):
-        return {"period": value}
-    supported = "Nd, Nwk, Nmo, Ny, ytd, max" if data_source == "yfinance" else "Nd, Nmo, Ny, max"
-    raise ValueError(f"--time_period for {data_source} must use {supported}, YYYY, or YYYY-YYYY")
+    raise ValueError(SUPPORTED_PERIODS)
+
+
+def require_ask_columns(df: pd.DataFrame, asset: str) -> None:
+    missing = [column for column in ASK_COLUMNS if column not in df]
+    if missing:
+        raise ValueError(f"{asset} costs spread bid_ask needs ask prices; data missing columns: {', '.join(missing)}")
+
+
+def reject_ask_below_bid(df: pd.DataFrame) -> None:
+    if any((df[f"ask_{price}"] < df[price]).any() for price in ("open", "high", "low", "close")):
+        raise ValueError("Data contains ask prices below bid")
+
+
+def _has_invalid_ranges(df: pd.DataFrame, prefix: str = "") -> bool:
+    opened, high, low, close = (f"{prefix}{price}" for price in ("open", "high", "low", "close"))
+    invalid = (df[high] < df[[opened, low, close]].max(axis=1)) | (df[low] > df[[opened, high, close]].min(axis=1))
+    return bool(invalid.any())
 
 
 def normalize_data(df: pd.DataFrame) -> pd.DataFrame:
@@ -61,15 +80,19 @@ def normalize_data(df: pd.DataFrame) -> pd.DataFrame:
     if missing:
         raise ValueError(f"Data missing columns: {', '.join(missing)}")
     idx = pd.to_datetime(df.index, utc=True).tz_convert(None)
-    df = df[OHLCV + (["contract"] if "contract" in df else [])]
+    df = df[OHLCV + [column for column in ("contract", *ASK_COLUMNS, ASK_ESTIMATED) if column in df]]
     df.index = idx
     df.index.name = "time"
     df = df.dropna(subset=["open", "high", "low", "close"]).sort_index()
-    invalid = (df["high"] < df[["open", "low", "close"]].max(axis=1)) | (
-        df["low"] > df[["open", "high", "close"]].min(axis=1)
-    )
-    if invalid.any():
+    if _has_invalid_ranges(df):
         raise ValueError("Data contains invalid OHLC ranges")
+    ask_columns = [column for column in ASK_COLUMNS if column in df]
+    if df[ask_columns].isna().any(axis=None):
+        raise ValueError("Data has rows without ask prices")
+    if ask_columns == ASK_COLUMNS:
+        if _has_invalid_ranges(df, "ask_"):
+            raise ValueError("Data contains invalid ask OHLC ranges")
+        reject_ask_below_bid(df)
     return df
 
 
@@ -92,9 +115,16 @@ def market_session_starts(labels: pd.DatetimeIndex, asset_cfg: AssetConfig) -> p
     )
 
 
+def bar_closes(starts: pd.DatetimeIndex, low_timeframe: str, asset_cfg: AssetConfig) -> pd.DatetimeIndex:
+    if low_timeframe != "1d":
+        return starts + BAR_DURATIONS[low_timeframe]
+    labels = session_labels(starts, asset_cfg.session_timezone, asset_cfg.session_start)
+    return market_session_starts(labels + pd.Timedelta(days=1), asset_cfg)
+
+
 def resample_data(df: pd.DataFrame, rule: str | None, asset_cfg: AssetConfig | None = None) -> pd.DataFrame:
     if rule:
-        agg = RESAMPLE_AGG | ({"contract": "last"} if "contract" in df else {})
+        agg = RESAMPLE_AGG | {column: how for column, how in OPTIONAL_RESAMPLE_AGG.items() if column in df}
         if rule == "1D" and asset_cfg is not None:
             df = df.copy()
             offset = _session_offset(asset_cfg.session_start)
@@ -110,59 +140,16 @@ def resample_data(df: pd.DataFrame, rule: str | None, asset_cfg: AssetConfig | N
     return df
 
 
-def load_data(asset: str, asset_cfg: AssetConfig, timeframe: str, period: str, data_source: str = "yfinance") -> pd.DataFrame:
-    if data_source == "yfinance":
-        return load_yfinance_data(asset_cfg.ticker, timeframe, period)
-    if data_source == "local":
-        return load_local_data(asset, timeframe, period, asset_cfg=asset_cfg)
-    raise ValueError(f"Unknown data_source {data_source}")
-
-
-def load_yfinance_data(ticker: str, timeframe: str, period: str) -> pd.DataFrame:
-    import yfinance as yf
-
+def load_data(asset: str, asset_cfg: AssetConfig, timeframe: str, period: str, data_dir: Path | None = None) -> pd.DataFrame:
     if timeframe not in TIMEFRAMES:
         raise ValueError(f"Unknown timeframe {timeframe}. Add it to TIMEFRAMES in tester_framework/settings.py")
-    base_interval, resample_rule = TIMEFRAMES[timeframe]
-    period_args = time_period_args(period, "yfinance")
-    try:
-        df = yf.Ticker(ticker).history(interval=base_interval, auto_adjust=False, actions=False, **period_args)
-    except Exception as exc:
-        raise RuntimeError(f"Failed to download {ticker} {timeframe} {period} from yfinance: {exc}") from exc
-    if df.empty:
-        raise ValueError(f"No data for {ticker} {timeframe} {period}")
-    try:
-        df = normalize_data(df)
-    except ValueError as exc:
-        raise ValueError(f"{ticker} {timeframe}: {exc}") from exc
-    df = resample_data(df, resample_rule)
-    if df.empty:
-        raise ValueError(f"No data for {ticker} {timeframe} {period}")
-    return df
-
-
-def load_local_data(
-    asset: str,
-    timeframe: str,
-    period: str,
-    data_dir: Path | None = None,
-    asset_cfg: AssetConfig | None = None,
-) -> pd.DataFrame:
-    if timeframe not in LOCAL_RESAMPLE_RULES:
-        raise ValueError(f"Unknown timeframe {timeframe}. Add it to local timeframe rules in tester_framework/data.py")
     path = local_csv_path(asset, data_dir or default_data_dir())
     try:
-        df = read_local_csv(
-            path,
-            asset_cfg.session_timezone if asset_cfg else "UTC",
-            asset_cfg.session_start if asset_cfg else "00:00",
-        )
+        df = read_local_csv(path, asset_cfg.session_timezone, asset_cfg.session_start)
     except ValueError as exc:
         raise ValueError(f"{asset} {timeframe}: {exc}") from exc
-    rule = LOCAL_RESAMPLE_RULES[timeframe]
+    rule = TIMEFRAMES[timeframe]
     if rule == "1D":
-        if asset_cfg is None:
-            raise ValueError("asset config is required for local daily data")
         df = filter_local_period(resample_data(df, rule, asset_cfg), period)
     else:
         df = resample_data(filter_local_period(df, period), rule, asset_cfg)
@@ -171,13 +158,59 @@ def load_local_data(
     return df
 
 
+def load_financing(
+    asset: str,
+    asset_cfg: AssetConfig,
+    low_timeframe: str,
+    data: pd.DataFrame,
+    data_dir: Path | None = None,
+) -> FinancingSchedule | None:
+    financing = asset_cfg.costs.financing
+    if financing == Financing.NONE:
+        return None
+    data_dir = data_dir or default_data_dir()
+    path = policy_rates_csv_path(asset, data_dir) if isinstance(financing, Swap) else funding_csv_path(asset, data_dir)
+    try:
+        data_end = bar_closes(data.index[-1:], low_timeframe, asset_cfg)[0]
+        if isinstance(financing, Swap):
+            rates = read_rates(path, "date", [financing.base_currency, financing.quote_currency])
+            return swap_schedule(financing, rates, data.index[0], data_end)
+        return funding_schedule(read_rates(path, "timestamp", ["rate"])["rate"], data.index[0], data_end)
+    except ValueError as exc:
+        raise ValueError(f"{asset} {low_timeframe}: {exc}") from exc
+
+
+def read_rates(path: Path, time_column: str, rate_columns: list[str]) -> pd.DataFrame:
+    df = pd.read_csv(path)
+    missing = [column for column in (time_column, *rate_columns) if column not in df]
+    if missing:
+        raise ValueError(f"{path} missing columns: {', '.join(missing)}")
+    for column in rate_columns:
+        if not df.empty and not pd.api.types.is_numeric_dtype(df[column]):
+            raise ValueError(f"{path} column {column} is not numeric")
+    times = pd.DatetimeIndex(pd.to_datetime(df[time_column], utc=True)).tz_convert(None)
+    return df[rate_columns].astype(float).set_index(times)
+
+
 def local_csv_path(asset: str, data_dir: Path) -> Path:
-    matches = sorted(data_dir.glob(f"*/{asset.upper()}/*.csv"))
+    return _only_csv("local", asset, data_dir, f"*/{asset.upper()}/*.csv")
+
+
+def funding_csv_path(asset: str, data_dir: Path) -> Path:
+    return _only_csv("funding", asset, data_dir, f"*/{asset.upper()}/funding/*.csv")
+
+
+def policy_rates_csv_path(asset: str, data_dir: Path) -> Path:
+    return _only_csv("policy rates", asset, data_dir, "forex/rates/*.csv")
+
+
+def _only_csv(kind: str, asset: str, data_dir: Path, pattern: str) -> Path:
+    matches = sorted(data_dir.glob(pattern))
     if not matches:
-        raise FileNotFoundError(f"No local CSV for {asset} under {data_dir}")
+        raise FileNotFoundError(f"No {kind} CSV for {asset} under {data_dir}")
     if len(matches) > 1:
         found = ", ".join(str(path) for path in matches)
-        raise ValueError(f"Multiple local CSVs for {asset}: {found}")
+        raise ValueError(f"Multiple {kind} CSVs for {asset}: {found}")
     return matches[0]
 
 
@@ -211,27 +244,33 @@ def read_local_csv(path: Path, session_timezone: str = "UTC", session_start: str
     if missing:
         raise ValueError(f"{path} missing columns: {', '.join(missing)}")
     symbol_column = original.get("symbol")
-    usecols = [time_column] + [original[column] for column in OHLCV]
+    price_columns = OHLCV + [column for column in ASK_COLUMNS if column in original]
+    usecols = [time_column] + [original[column] for column in price_columns]
+    source_column = original.get(ASK_SOURCE)
+    if source_column is not None:
+        usecols.append(source_column)
     if symbol_column is not None:
         usecols.append(symbol_column)
     try:
         df = pd.read_csv(path, usecols=usecols, index_col=time_column)
     except pd.errors.ParserError as exc:
         raise ValueError(f"{path} is not a valid CSV: {exc}") from exc
-    renames = {original[column]: column for column in OHLCV}
+    renames = {original[column]: column for column in price_columns}
     if symbol_column is not None:
         renames[symbol_column] = "symbol"
     df = df.rename(columns=renames)
-    for column in OHLCV:
+    for column in price_columns:
         if not pd.api.types.is_numeric_dtype(df[column]):
             raise ValueError(f"{path} column {original[column]} is not numeric")
+    if source_column is not None:
+        df[ASK_ESTIMATED] = (df.pop(source_column) != REAL_ASK_SOURCE).astype(float)
     if symbol_column is not None:
         df = _continuous_futures(df, session_timezone, session_start)
     return normalize_data(df)
 
 
 def filter_local_period(df: pd.DataFrame, period: str) -> pd.DataFrame:
-    period_args = time_period_args(period, "local")
+    period_args = time_period_args(period)
     if "start" in period_args:
         start = pd.Timestamp(period_args["start"])
         end = pd.Timestamp(period_args["end"])

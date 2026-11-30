@@ -4,20 +4,19 @@ from dataclasses import replace
 
 import pytest
 
+from tester_framework.costs import AssetCosts, CashPerUnit, DataSpread, Financing, Points
 from tester_framework.models import AssetConfig
+from tests.asset_costs import fixed_costs
 
 
 def config() -> AssetConfig:
     return AssetConfig(
-        ticker="TEST",
         point_value=1,
         tick_size=0.1,
         qty_step=1,
         min_qty=1,
         min_risk_ticks=1,
-        spread_points=0,
-        slippage_points=0,
-        commission_per_side=0,
+        costs=fixed_costs(),
         session_timezone="UTC",
         session_start="00:00",
         bars_per_year={"1h": 252},
@@ -26,11 +25,22 @@ def config() -> AssetConfig:
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("point_value", 0), ("tick_size", float("nan")), ("qty_step", -1), ("spread_points", -0.1)],
+    [("point_value", 0), ("tick_size", float("nan")), ("qty_step", -1)],
 )
 def test_asset_config_rejects_invalid_numbers(field, value):
     with pytest.raises(ValueError):
         replace(config(), **{field: value})
+
+
+@pytest.mark.parametrize("costs", [None, {"spread": {"points": 0.25}}])
+def test_asset_config_rejects_costs_of_another_type(costs):
+    with pytest.raises(ValueError, match="costs must be an AssetCosts"):
+        replace(config(), costs=costs)
+
+
+def test_asset_costs_reject_a_form_another_cost_uses():
+    with pytest.raises(ValueError, match="costs slippage must be exactly one of"):
+        AssetCosts(Points(0.0), DataSpread.BID_ASK, CashPerUnit(0.0), Financing.NONE)
 
 
 def test_asset_config_rejects_invalid_session():

@@ -14,9 +14,9 @@ from time import perf_counter
 import pandas as pd
 
 from .analytics import format_duration
-from .backtest import BAR_DURATIONS, INTRABAR_RULES, TARGET_FILLS, result_columns, risk_for, risk_reward_ratios, validate_calendar_filters
+from .backtest import INTRABAR_RULES, TARGET_FILLS, result_columns, risk_for, risk_reward_ratios, validate_calendar_filters
 from .cli import RunConfig, days_arg, months_arg
-from .data import load_data, read_local_csv, time_period_args
+from .data import BAR_DURATIONS, load_data, load_financing, read_local_csv, require_ask_columns, time_period_args
 from .models import OPERATIONS, IntrabarRule, StopDistanceLimits, TargetFill
 from .reports import fill_rule_tags, format_metric, reset_output_dirs, write_results_html
 from .runner import batch_label, cache_data, run_variants
@@ -24,7 +24,9 @@ from .sessions import SessionSpec, parse_sessions
 from .split import (
     SELECT_BY, Split, oos_cutoff, rank_variants, selection_tags, split_tags, validate_selection_args, validate_split_args,
 )
-from .settings import DEFAULT_MAX_VARIANTS, DEFAULT_SELECT_BY, DEFAULT_SELECT_TOP, DEFAULT_TIMEFRAMES, TIMEFRAMES, load_assets
+from .settings import (
+    DEFAULT_MAX_VARIANTS, DEFAULT_SELECT_BY, DEFAULT_SELECT_TOP, DEFAULT_TIMEFRAMES, ESTIMATED_ASK_COLUMN, TIMEFRAMES, load_assets,
+)
 from .strategy_loader import load_strategy
 from .strategy_params import combination_count, expand_strategy_params, params_label, strategy_param_values
 from .types import VariantBatchTask
@@ -218,7 +220,7 @@ def trade_html_count(value: str) -> int:
 
 def time_period_value(value: str) -> str:
     try:
-        time_period_args(value, "yfinance")
+        time_period_args(value)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc)) from None
     return str(value).strip().lower()
@@ -247,7 +249,7 @@ def run(config: RunConfig) -> None:
     asset_configs = load_assets()
     if not config.strategies:
         raise ValueError("--strategies is required")
-    time_period_args(config.time_period, config.data_source)
+    time_period_args(config.time_period)
     if config.operation not in OPERATIONS:
         raise ValueError(f"--operation must be one of {', '.join(OPERATIONS)}; got: {config.operation}")
     if config.target_fill not in TARGET_FILLS:
@@ -352,7 +354,10 @@ def run(config: RunConfig) -> None:
                     timeframe_groups.setdefault(low_timeframe, []).append((strategy_name, strategy, timeframe))
                 for data_timeframe, strategy_timeframes in timeframe_groups.items():
                     status.update(phase="Loading data", detail=f"{asset} {data_timeframe}", total=task_count)
-                    data = load_data(asset, asset_cfg, data_timeframe, config.time_period, config.data_source)
+                    data = load_data(asset, asset_cfg, data_timeframe, config.time_period)
+                    if config.with_costs and asset_cfg.costs.uses_bid_ask:
+                        require_ask_columns(data, f"{asset} {data_timeframe}")
+                    financing = load_financing(asset, asset_cfg, data_timeframe, data) if config.with_costs else None
                     cutoff = None
                     if split_mode:
                         try:
@@ -377,6 +382,7 @@ def run(config: RunConfig) -> None:
                                     variants=asset_variants[asset],
                                     asset=asset,
                                     asset_cfg=asset_cfg,
+                                    financing=financing,
                                     timeframe=timeframe,
                                     low_timeframe=data_timeframe,
                                     operation=config.operation,
@@ -384,7 +390,6 @@ def run(config: RunConfig) -> None:
                                     capital=config.capital,
                                     with_costs=config.with_costs,
                                     time_period=config.time_period,
-                                    data_source=config.data_source,
                                     max_trades=config.max_trades,
                                     trade_html=config.trade_html,
                                     session=session,
@@ -400,8 +405,7 @@ def run(config: RunConfig) -> None:
                             )
                     del data
 
-                if config.data_source == "local":
-                    read_local_csv.cache_clear()
+                read_local_csv.cache_clear()
                 status.update(phase="Backtesting", detail=f"{workers} workers | {asset}", total=task_count)
                 pending_tasks = iter(tasks)
                 active: dict[object, int] = {}
@@ -445,6 +449,8 @@ def run(config: RunConfig) -> None:
             split=split_mode,
             include_params=include_params,
             include_stop_distance=include_stop_distance,
+            with_costs=config.with_costs,
+            include_estimated_ask=ESTIMATED_ASK_COLUMN in table,
         )
         if not table.empty:
             strategy_order = {name: i for i, name in enumerate(strategies)}
@@ -506,7 +512,6 @@ def parser() -> argparse.ArgumentParser:
         default="60d",
         help="rolling period, calendar year, or inclusive year range such as 2020-2021",
     )
-    p.add_argument("--data_source", default="yfinance", choices=["yfinance", "local"])
     p.add_argument("--days", type=days_arg, default=(), help="comma list of weekdays, e.g. monday,wed")
     p.add_argument("--months", type=months_arg, default=(), help="comma list of months, e.g. january,sep")
     p.add_argument("--operation", default="all", choices=OPERATIONS)
@@ -582,7 +587,6 @@ def main() -> None:
             high_timeframe=args.high_timeframe,
             sessions=args.sessions,
             time_period=args.time_period,
-            data_source=args.data_source,
             operation=args.operation,
             risk_reward_ratio=args.risk_reward_ratio,
             exit_mode=args.exit_mode,

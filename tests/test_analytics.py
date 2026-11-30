@@ -7,6 +7,7 @@ import pytest
 
 from tester_framework.analytics import (
     analyze_trades,
+    break_even_cost_multiplier,
     classify_outcome,
     decode_analytics,
     encode_analytics,
@@ -42,6 +43,20 @@ def test_trade_stats_counts_and_expectancy():
     assert stats["Max Losing Streak"] == 2
     assert stats["Avg Duration"] == "2h 30m"
     assert stats["Median Duration"] == "2h 30m"
+
+
+def _cost_trade(initial_risk, spread, slippage, commission, financing, net_realized_r):
+    return {
+        "initial_risk": initial_risk, "qty": 5.0, "point_value": 10.0, "spread": spread, "slippage": slippage,
+        "commission": commission, "financing": financing, "net_realized_r": net_realized_r,
+    }
+
+
+@pytest.mark.parametrize(("scales_spread", "expected"), [(True, 2.25), (False, 2.875)])
+def test_break_even_cost_multiplier_averages_r_per_trade_and_leaves_commission_and_financing_fixed(scales_spread, expected):
+    trades = [_cost_trade(2.0, 10.0, 10.0, 5.0, 15.0, 0.5), _cost_trade(4.0, 20.0, 60.0, 7.0, -30.0, 0.25)]
+
+    assert break_even_cost_multiplier(trades, scales_spread) == pytest.approx(expected)
 
 
 def test_analyze_trades_periods_and_outcomes():

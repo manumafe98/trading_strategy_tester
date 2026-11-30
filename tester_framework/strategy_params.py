@@ -30,7 +30,6 @@ RESERVED_PARAMS = (
     "capital",
     "with_costs",
     "time_period",
-    "data_source",
 )
 PARAM_VALUE_TYPES = (int, float, bool, str)
 

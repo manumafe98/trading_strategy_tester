@@ -16,7 +16,7 @@ if len(sys.argv) < 2:
 tv_labels_path = Path(sys.argv[1])
 
 cfg = load_assets()["MGC"]
-data = load_data("MGC", cfg, "1m", "2026", "local").loc["2026-05-10 22:00":"2026-06-03 02:59"]
+data = load_data("MGC", cfg, "1m", "2026").loc["2026-05-10 22:00":"2026-06-03 02:59"]
 structure = market_structure(data, 20)
 
 ours = []

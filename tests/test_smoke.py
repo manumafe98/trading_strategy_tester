@@ -10,20 +10,20 @@ from tester_framework.settings import ROOT, default_data_dir
 
 pytestmark = pytest.mark.smoke
 
-COMMON_ARGS = ("--asset", "MGC", "--time_period", "2021", "--data_source", "local", "--operation", "all",
+COMMON_ARGS = ("--asset", "MGC", "--time_period", "2021", "--operation", "all",
                "--risk", "1", "--capital", "10000", "--trade_html", "0")
 
 REFERENCE_RUNS = {
     "ema50": (
         ("--strategies", "ema50", "--high_timeframe", "1h", "--risk_reward_ratio", "1", "--with_costs"),
-        "ema50 MGC 1h 1h 1 fixed 139 361 63 76 66 / 66 0 / 0 73 / 73 47.48% / 47.48% -0.05R / -0.15R 8h 10m "
-        "-5.62% / -14.86% 14.95% / 21.35% -0.59 / -1.60 -0.38 / -0.70",
+        "ema50 MGC 1h 1h 1 fixed 140 360 64 76 66 / 66 0 / 0 74 / 74 47.14% / 47.14% -0.06R / -0.14R 8h 9m "
+        "-6.87% / -14.63% 15.35% / 20.88% -0.73 / -1.55 -0.45 / -0.70 -2.40x",
     ),
     "ema50_touch_path": (
         ("--strategies", "ema50", "--high_timeframe", "1h", "--risk_reward_ratio", "1", "--with_costs",
          "--target_fill", "touch", "--intrabar", "path"),
-        "ema50 MGC 1h 1h 1 fixed 139 361 63 76 66 / 66 0 / 0 73 / 73 47.48% / 47.48% -0.05R / -0.15R 8h 9m "
-        "-5.62% / -14.86% 14.95% / 21.35% -0.59 / -1.60 -0.38 / -0.70",
+        "ema50 MGC 1h 1h 1 fixed 140 360 64 76 66 / 66 0 / 0 74 / 74 47.14% / 47.14% -0.06R / -0.14R 8h 8m "
+        "-6.87% / -14.63% 15.35% / 20.88% -0.73 / -1.55 -0.45 / -0.70 -2.40x",
     ),
     "choch_sr": (
         ("--strategies", "choch_sr", "--high_timeframe", "15m", "--risk_reward_ratio", "2",

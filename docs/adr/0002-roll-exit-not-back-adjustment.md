@@ -5,4 +5,4 @@ Our continuous series stays unadjusted, so prices match TradingView's default co
 ## Considered Options
 
 - **Back-adjust the series** (what the price action lab does): removes the jump from indicators too, but shifts every historical price away from what TradingView shows, which breaks Pine comparisons and absolute levels. Revisit if indicator jumps at rolls show up in real results.
-- **Roll handling for yfinance data**: not possible, because yfinance continuous futures don't expose their roll dates. Those series keep hidden roll gaps.
+- **Roll handling for yfinance data** (historical: yfinance is no longer a data source): not possible, because yfinance continuous futures didn't expose their roll dates. Those series kept hidden roll gaps.

@@ -32,9 +32,142 @@ Each normal run clears `results/` and `trades/` first, then writes a result bund
 
 When `--operation all` is used, results include total, long, and short trade counts. For `long_only` or `short_only`, only total trades is shown.
 
-Asset aliases, tick/point values, trading-session boundaries, annualization factors, and cost assumptions live in `config/assets.json`. Every configured asset must provide every supported timeframe's `bars_per_year`; there are no cross-market fallbacks.
+Tick/point values, trading-session boundaries, annualization factors, and cost assumptions live in `config/assets.json`. Every configured asset must provide every supported timeframe's `bars_per_year`; there are no cross-market fallbacks.
 
-`--data_source local` reads one CSV per asset from `data/<any folder>/<ASSET>/*.csv` in the checkout, or under the folder the `TESTER_DATA_DIR` environment variable names, such as the main checkout's `data/` from a linked worktree.
+Each asset's `costs` object states its spread, slippage per side, commission per side and financing, each in exactly one form. A missing cost, a cost with two units, or a negative or non-finite value fails at config load. The engine supports a spread in `points`, in `percent` or as `"bid_ask"`, slippage in `points` or `percent`, a commission in `cash_per_unit` or as `taker_percent` and `maker_percent`, and financing `"none"`, `"funding"` or a swap with `base_currency`, `quote_currency` and `annual_markup_percent`. A percentage is a percentage of that fill's price before spread and slippage (with `"bid_ask"`, its bid or ask price before slippage), written as a number of percent: 0.05 means 0.05%.
+
+With `--with_costs`, every fill pays commission: where an asset has both rates, targets pay the maker rate and every other fill the taker rate. Entries, stops, session exits, roll exits and end exits also pay half the spread plus slippage; a target, filled as a limit order, pays neither, also when it is gapped. Each exit books the entry costs of the size it closes, at the entry price, and its own costs at its exit price. Net equity values an open trade with slippage, spread, both commissions and the financing accrued so far, as if it closed at the market at the taker rate. Each trade, and each of its exits, records `commission`, `spread`, `slippage` and `financing` in account currency; net PnL is gross PnL minus the four, which are 0 without `--with_costs`.
+
+With `--with_costs`, an asset with financing pays or earns it from a schedule of events, each with a time and a long and a short rate as fractions of notional; the holder pays a positive rate and receives a negative one. An event applies to the size open at its time, so the entry must fill strictly before it and a partial exit reduces later charges. A close entry fills at its bar's close, and any other entry counts as filled at its bar's start. An exit inside a bar counts as happening at that bar's start: an event at the start applies and later ones in the bar don't. A session, roll or end exit, and net equity at a bar's close, include the events strictly before that close. The notional uses the open of the bar containing the event, or the last close before it when no bar contains it, on bid for a `"bid_ask"` asset. Each exit books the financing accrued by the size it closes, as a positive cost when paid. Financing is never in Gross.
+
+With `"funding"`, longs pay the recorded rate and shorts receive it, reversed when negative, at each record of `data/<any folder>/<ASSET>/funding/*.csv` (`timestamp,rate`, with the rate as a fraction). A run with costs stops and names the UTC dates when the records don't cover its data: a step of more than 8 hours between records, or before the first or after the last one, counts as missing from 8 hours after its start. Intervals shorter than 8 hours are charged as recorded, but a record missing from them is not detected. The real charge uses the mark price, which the bar price approximates.
+
+With a swap, every weekday 17:00 New York is an event, with three days' charge on Wednesday and one otherwise, holidays included. The yearly long charge is the quote currency's policy rate minus the base currency's plus the markup, and the short charge is the base rate minus the quote rate plus the markup, each in percent, divided by 365 and multiplied by the days. Rates come from the one CSV in `data/forex/rates/` (`date`, then a column in percent per year for each currency), using the latest row on or before the event's New York date. A run with costs stops and names the New York dates when an event inside its data falls before the first row or after the last one, or its row has no rate for one of the two currencies. Swap is an estimate from policy rates, not a broker's history.
+
+An asset with spread `"bid_ask"` trades on the bid and ask prices in its CSV when costs are on (see Bid and ask under Execution Model). Its fills pay no half spread: the spread each trade records is the real one at its fills, and slippage is added on top for market and stop fills. Its data must have `ask_open`, `ask_high`, `ask_low` and `ask_close`, none of them below its bid price, or the run stops.
+
+Futures commission per side is $0.75 for MNQ and MES and $1.15 for MGC, rounded averages of published all-in fees from three firms; their spread and slippage per side are one tick each.
+
+`EURUSD` and `GBPUSD` trade on bid and ask, with 0.2 pip slippage per side, $0.00005 commission per unit and side ($5 per 100,000 units, a midpoint between two brokers) and a swap with a 1% markup. Their slippage is an assumption. About 2% of their asks, mostly from February to July 2023, are estimated from the typical HistData spread, which has no spikes; the Estimated Ask Trades column counts the trades that used one. The bid CSVs run from 2019-05-05 to 2026-06-17 and the policy rates from 2019-05-01 to 2026-06-30.
+
+`BTCUSDT` pays a 0.10-point spread, 0.01% slippage per side, and 0.05% taker and 0.02% maker commission; its spread and slippage are assumptions. Its financing is `"funding"`, so a run with costs needs its funding file and stops where the records do not cover its data: they run from 2020-01-01 to 2026-10-31.
+
+Every run reads one CSV per asset from `data/<any folder>/<ASSET>/*.csv` in the checkout, or under the folder the `TESTER_DATA_DIR` environment variable names, such as the main checkout's `data/` from a linked worktree.
+
+`BTCUSDT` is the Binance USDS-M perpetual and needs its own price file, and a run that includes it stops without one; the old `BTCUSD` spot file is not read. Results treat 1 USDT as 1 USD. Its tick size is 0.10 for the whole period, although Binance prices were quoted to 0.01 until 15 February 2022.
+
+## Data Preparation
+
+`tools/prepare_data.py` turns raw downloads into the files a run reads, one step per dataset. Downloading is separate, so preparing works offline. Every step:
+
+- prints a report, also when it fails;
+- writes one file under `--staging`, in the folders it belongs to below the data folder, and only when validation passes;
+- never overwrites or deletes a file, and exits with a non-zero status on failure or when the output already exists. A `.partial` file is left by an interrupted write; remove it before running the step again.
+
+Moving a staged file into the data folder is done by hand.
+
+```text
+crypto/BTCUSDT/<one price CSV>
+crypto/BTCUSDT/funding/<one funding CSV>
+crypto/Binance/            raw zips and checksums
+forex/rates/<one policy-rate CSV>
+forex/rates/raw/           raw BIS and ECB downloads
+forex/<PAIR>/<one bid and ask CSV>
+forex/old_bid/             older bid CSVs that the bid and ask CSVs are built from
+forex/HistData/            raw monthly HistData tick zips
+```
+
+Binance BTCUSDT prices come from the monthly USDS-M perpetual 1-minute zips on `data.binance.vision`. Download each with its checksum:
+
+```bash
+RAW=/path/to/data/crypto/Binance
+BASE=https://data.binance.vision/data/futures/um/monthly/klines/BTCUSDT/1m
+mkdir -p "$RAW"
+for month in {2020..2025}-{01..12} 2026-{01..10}; do
+  for file in "BTCUSDT-1m-$month.zip" "BTCUSDT-1m-$month.zip.CHECKSUM"; do
+    [ -e "$RAW/$file" ] || curl -fsS -o "$RAW/$file" "$BASE/$file"
+  done
+done
+"$PY" tools/prepare_data.py btcusdt_prices --raw "$RAW" --staging /path/to/staging
+```
+
+The step reads every `BTCUSDT-1m-YYYY-MM.zip` in `--raw`, with or without a header row. Each zip must match its `.CHECKSUM` file, and every `open_time` must be a whole minute inside its file's month when read as milliseconds. Duplicate, unsorted or invalid rows fail. Minutes missing between the start of the first month and the end of the last fail unless `--accept_dates 2020-02-10,2020-02-11` lists every UTC date they fall on; the report lists each gap. Zero-volume rows are kept and counted.
+
+Funding rates come from the monthly funding zips of the same site, downloaded into the same folder:
+
+```bash
+BASE=https://data.binance.vision/data/futures/um/monthly/fundingRate/BTCUSDT
+for month in {2020..2025}-{01..12} 2026-{01..10}; do
+  for file in "BTCUSDT-fundingRate-$month.zip" "BTCUSDT-fundingRate-$month.zip.CHECKSUM"; do
+    [ -e "$RAW/$file" ] || curl -fsS -o "$RAW/$file" "$BASE/$file"
+  done
+done
+"$PY" tools/prepare_data.py btcusdt_funding --raw "$RAW" --staging /path/to/staging
+```
+
+All 82 funding files from 2020-01 to 2026-10 have the header `calc_time,funding_interval_hours,last_funding_rate`. `calc_time` is in milliseconds, and 3363 of the 7488 records are less than 100 ms past a whole minute. The step writes `timestamp,rate` with one row per record: a time past a whole minute is rounded down to it, and a whole-minute time is kept even when it is off the 8-hour schedule. `rate` is the recorded fraction, so 0.0001 is 0.01%. `funding_interval_hours` is checked to be a number but not used; intervals come from the records. Checksum, month, duplicate and order rules match the price step, applied to the rounded times, and a rate that is not a finite number fails. The report lists every step longer than 8 hours between records, which does not fail the run. The price loader ignores the `funding` folder.
+
+Policy rates, for estimating swap, are written as `date,USD,EUR,GBP` in percent per year with one row per calendar day:
+
+```bash
+RAW=/path/to/data/forex/rates/raw
+mkdir -p "$RAW"
+curl -fsS -o "$RAW/bis_policy_rates.csv" "https://stats.bis.org/api/v1/data/WS_CBPOL/D.US+GB?startPeriod=2019-05-01&endPeriod=2026-06-30&format=csv"
+curl -fsS -o "$RAW/ecb_deposit_rate.csv" "https://data-api.ecb.europa.eu/service/data/FM/D.U2.EUR.4F.KR.DFR.LEV?startPeriod=2019-05-01&endPeriod=2026-06-30&format=csvdata"
+"$PY" tools/prepare_data.py policy_rates --raw "$RAW" --staging /path/to/staging --start 2019-05-01 --end 2026-06-30
+```
+
+If Git Bash's `curl` rejects the ECB certificate, use `/c/Windows/System32/curl.exe`, which verifies it against the Windows certificate store.
+
+The step fills weekends and holidays forward and never backward. A currency fails without a rate on or before `--start`, with more than ten days between two rates in the range, or when its last rate is more than ten days before `--end`. Duplicate dates and values that are not numbers fail.
+
+| Currency | Rate | Source | Terms |
+|---|---|---|---|
+| USD | Middle of the Federal Reserve target range | BIS, [Central bank policy rates](https://data.bis.org/topics/CBPOL) (`WS_CBPOL`, `D.US`), from the Federal Reserve | [BIS terms](https://data.bis.org/help/legal): cite the BIS as the source |
+| GBP | Bank of England official bank rate | BIS, same dataset (`D.GB`), from the Bank of England | as above |
+| EUR | ECB deposit facility rate | ECB Data Portal, [`FM.D.U2.EUR.4F.KR.DFR.LEV`](https://data.ecb.europa.eu/data/datasets/FM/FM.D.U2.EUR.4F.KR.DFR.LEV) | [ECB terms](https://www.ecb.europa.eu/services/using-our-site/disclaimer/html/index.en.html): cite the ECB as the source and state modifications |
+
+The EUR rate is not the BIS euro series, which is the main refinancing rate before September 2024. The EUR series was confirmed to have a value for every calendar day from 2019-05-01 to 2026-06-30, so it needs no forward fill in that range. The only changes made to the sources are the choice of series and the forward fill.
+
+FX prices are an older bid CSV with ask prices added from HistData ticks:
+
+- The bid CSV, 1-minute rows of `timestamp,open,high,low,close,volume` in ISO UTC.
+- [HistData](https://www.histdata.com/download-free-forex-data/?/ascii/tick-data-quotes) monthly "ASCII / Tick Data Quotes" zips, one per pair and month in one folder, named like `HISTDATA_COM_ASCII_EURUSD_T201906.zip`. Each holds `DAT_ASCII_EURUSD_T_201906.csv`, with rows of `YYYYMMDD HHMMSSmmm,bid,ask,0` and no header, and a text status file that the step does not read.
+
+```bash
+FOREX=/path/to/data/forex
+for pair in EURUSD GBPUSD; do
+  "$PY" tools/prepare_data.py fx_prices --pair "$pair" --raw "$FOREX/HistData" --staging /path/to/staging --old "$FOREX/old_bid/$pair-2019-05-05-2026-06-17-OHLC-1M.csv"
+done
+```
+
+The step writes `timestamp,open,high,low,close,volume,ask_open,ask_high,ask_low,ask_close,ask_source` with one row for every row of the bid CSV whose volume is above zero. Bid prices and `volume` are copied unchanged, so `volume` means what it means in the bid CSV, not a tick count. Each minute's ask is the first of:
+
+1. `histdata`: the HistData ask bar, when the HistData bid bar of the minute equals the bid CSV on all four prices.
+2. `typical`: the bid plus the typical HistData spread.
+
+`ask_source` records the choice; the engine uses it only to count Estimated Ask Trades (see Metrics). Strategies see only the bid columns, and the engine reads ask only with costs on and spread `"bid_ask"`. A row with a blank ask price, an invalid ask range or an ask price below its bid price fails to load.
+
+HistData:
+
+- A month missing between the first and last zip, an unreadable zip, a wrong file name inside, a wrong column count, an unreadable tick and a tick outside the month of its zip fail. Months are in file time.
+- Ticks are sorted by time, those with equal times staying in file order, and exact duplicate rows are dropped. Both counts are reported per month.
+- HistData documents its times as EST without daylight saving. The files instead follow European daylight saving: 5 hours behind UTC in winter and 4 in summer. The step therefore takes the hours from the bid CSV, whose zero-volume rows it ignores. Each file day gets the only whole number of hours at which more than half of its minutes inside the bid CSV's range match it on all four bid prices. A day with none or several is ambiguous and fails. The report gives the hours and the days they change.
+- Ticks outside the bid CSV's range, its first to last row with zero-volume rows included, are dropped and counted. A day without certain hours is placed, only to judge it, at the hours of the nearest days before and after it: it is dropped when it lies outside the range. Inside the range, a day the bid CSV has no minutes for fails unless `--accept_dates` lists every UTC date it touches; its ticks are then dropped and counted.
+- A month fails when fewer than 99.9% of the minutes it shares with the bid CSV match on all four bid prices. Minutes on one side only are counted and do not fail. Bid CSV minutes outside the months of the zips are counted apart.
+
+Typical spread:
+
+- A minute's spread is the mean of ask minus bid at the open, high, low and close, in points of 0.00001. The typical spread is the median over the `histdata` minutes of one New York calendar month and 15-minute New York slot. With fewer than 30 minutes there, it is the slot's median over all months; with fewer than 30 there too, it is the median of all minutes.
+- It is added to all four bid prices, never narrower than one point, the smallest spread in the sampled HistData ticks, and rounded to 0.00001. It has no spikes, so an estimated ask is too low in fast markets.
+- A held-out test hides one in ten of the UTC hours whose rows are all `histdata`, with a fixed seed, and leaves them out of every median. The report gives the median, 95%, 99% and mean error of the estimated ask in pips, for normal hours and for the daily break (16:45-18:15 New York).
+- Exness yearly ticks were tried as a second source and dropped: scaled to HistData's level, their ask had a larger mean and 99% held-out error than the typical spread on both pairs.
+
+The output:
+
+- The report gives the minutes per ask source in all, per UTC year and per UTC month, and lists stretches of 30 or more rows without `histdata`, with no `histdata` row in between.
+- A gap of more than 60 missing minutes inside the FX week (Sunday 17:00 to Friday 17:00 New York, so a weekend only joins the minutes around it) fails unless it lies within the daily break or `--accept_dates` lists every UTC date its missing minutes fall on. All such gaps are reported. Minutes missing before the first or after the last row are not gaps; check the reported range.
+- Ask below bid at an open, high, low or close fails, and so do duplicate, unsorted or invalid rows.
 
 ## Command Examples
 
@@ -78,9 +211,9 @@ Risk can be global or per asset:
 "$PY" -m tester_framework --strategies ema50 --asset MGC,MNQ --risk MGC=1,MNQ=0.5
 ```
 
-Sizing is fixed-fractional: the risk percentage is applied to current net equity, so wins and losses compound. It measures entry-to-stop price risk; costs are reported separately and can make the net loss exceed the configured percentage. Only one position can be open per asset/timeframe, so overlapping signals are discarded.
+Sizing is fixed-fractional: the risk percentage is applied to current net equity, so wins and losses compound. It measures entry-to-stop price risk; costs are recorded separately on each trade and can make the net loss exceed the configured percentage. Only one position can be open per asset/timeframe, so overlapping signals are discarded.
 
-Every asset in `config/assets.json` must define `min_risk_ticks` (4 for MNQ, MES and MGC; 1 for EURUSD, GBPUSD and BTCUSD); a missing value fails at config load. For every strategy, a signal whose entry-to-stop distance, after the stop is rounded to the tick, is below `min_risk_ticks` × tick size is discarded and counted in `Discarded`. A distance exactly at the minimum is traded. This stops one-tick stops from producing huge positions and absurd R.
+Every asset in `config/assets.json` must define `min_risk_ticks` (4 for MNQ, MES and MGC; 1 for EURUSD, GBPUSD and BTCUSDT); a missing value fails at config load. For every strategy, a signal whose entry-to-stop distance, after the stop is rounded to the tick, is below `min_risk_ticks` × tick size is discarded and counted in `Discarded`. A distance exactly at the minimum is traded. This stops one-tick stops from producing huge positions and absurd R.
 
 `--stop_distance` sets stop distance limits for any strategy: the smallest and largest R a variant accepts. It takes a comma list of ranges with the unit written on each one, and each range runs as its own variant next to RR and exit mode:
 
@@ -93,7 +226,7 @@ Every asset in `config/assets.json` must define `min_risk_ticks` (4 for MNQ, MES
 
 Any value can carry a case-insensitive `ASSET=` tag, so each asset gets its own ranges and units. An asset runs the values tagged for it; with none tagged for it, the untagged values; with neither, one variant with no limits and a blank `Stop Distance`. In the last example MGC runs two ranges, EURUSD one, and MNQ `0.1-0.4%`. A tag naming an asset that isn't in the run fails before data loads, as with `--risk`.
 
-A range is `<min>-<max><unit>`, or `<min><unit>+` for a minimum only; write a maximum only with a zero minimum, as in `0-0.5%`. The unit is `%`, a percentage of the fill price, or `pips`, which uses the asset's `pip_size` and falls back to `tick_size`. Bounds are non-negative numbers with the minimum no larger than the maximum; a malformed range, a missing unit, a negative bound or a minimum above the maximum fails before data loads, with a message naming `--stop_distance`. A range listed twice for an asset runs once. The engine measures R from the raw fill price, before spread and slippage, to the stop after it is rounded to the tick grid: the next bar's open for a next-open entry, the given close for a close entry, and the level, or the bar's open when it opens beyond the level, for a stop entry. Both bounds are inclusive with a 1e-8 tolerance in the range's unit. A signal whose R is outside the limits is discarded and counted in `Discarded`; `min_risk_ticks` still applies on its own. The strategy's signals are generated once and shared across the ranges, and each range counts as a variant towards `--max_variants`, summed per asset with that asset's own number of ranges. The limits show in the variant label, the variant page title and trade chart names, the run notes, and a `Stop Distance` results column that is hidden when no variant sets limits. Without the flag there are no limits. See `docs/adr/0006-engine-owned-stop-distance-limits.md`.
+A range is `<min>-<max><unit>`, or `<min><unit>+` for a minimum only; write a maximum only with a zero minimum, as in `0-0.5%`. The unit is `%`, a percentage of the fill price, or `pips`, which uses the asset's `pip_size` and falls back to `tick_size`. Bounds are non-negative numbers with the minimum no larger than the maximum; a malformed range, a missing unit, a negative bound or a minimum above the maximum fails before data loads, with a message naming `--stop_distance`. A range listed twice for an asset runs once. The engine measures R from the raw fill price, before spread and slippage, to the stop after it is rounded to the tick grid: the next bar's open for a next-open entry, the given close for a close entry, and the level, or the bar's open when it opens beyond the level, for a stop entry (with costs and spread `"bid_ask"`, the bid at that point). Both bounds are inclusive with a 1e-8 tolerance in the range's unit. A signal whose R is outside the limits is discarded and counted in `Discarded`; `min_risk_ticks` still applies on its own. The strategy's signals are generated once and shared across the ranges, and each range counts as a variant towards `--max_variants`, summed per asset with that asset's own number of ranges. The limits show in the variant label, the variant page title and trade chart names, the run notes, and a `Stop Distance` results column that is hidden when no variant sets limits. Without the flag there are no limits. See `docs/adr/0006-engine-owned-stop-distance-limits.md`.
 
 `--sessions` filters entries by session windows, which are named local time ranges, for any strategy. The values and their hours are:
 
@@ -122,7 +255,7 @@ A subrange, `name=HH:MM-HH:MM`, is measured from the preset's start and must lie
 
 `--days` and `--months` filter actual filled entries by the normalized data timestamp. Values are case-insensitive full names or three-letter abbreviations, for example `--days monday,wed --months january,sep`. Omit either flag to allow every weekday or month; when both are present, an entry must match both.
 
-`--time_period` accepts rolling periods such as `60d`, `6mo`, and `1y`, plus `max`. A single calendar year such as `2021` selects that full year, and `2020-2021` selects both years inclusively. Calendar years use the same boundaries for yfinance and local CSV data; Yahoo's intraday history limits still apply.
+`--time_period` accepts rolling periods such as `60d`, `6mo`, and `1y`, plus `max`. A single calendar year such as `2021` selects that full year, and `2020-2021` selects both years inclusively.
 
 ## Execution Model
 
@@ -136,11 +269,28 @@ Historical OHLC bars do not reveal their intrabar price order. The runner uses t
 
 A signal with a `stop_entry` price is a stop entry, like a resting stop order that lives for its own bar. Its `time` must be a bar's start. A long fills at `max(open, stop_entry)` once the bar's high reaches the level, a short at `min(open, stop_entry)` once the low does; spread and slippage apply as for any entry. A bar that never reaches the level discards the signal, and so does a stop on the wrong side of the level (a long needs `stop < stop_entry`, a short `stop > stop_entry`). The rest of the fill bar is then checked for the stop and targets. A bar that opens beyond the level fills at the open and follows its whole path. Otherwise the fill is the first point on the path that reaches the level, and the remainder is the rest of that leg from the fill price plus every later leg: on an open → high → low → close bar a long fills on the open → high leg and continues fill → high → low → close, a short fills on the high → low leg and continues fill → low → close. Prices before the fill never trigger an exit. `--intrabar stop_first` looks only at the remainder's extremes, and a trailing stop starts tracking from the fill price. The fill time used for duration, the session window and the roll checks is the bar's start, as for a next-open entry. The level must be knowable before the bar opens, i.e. computed only from earlier bars; the engine cannot check this. A signal that sets both `entry` and `stop_entry` is an error.
 
+### Bid and ask
+
+With `--with_costs` and spread `"bid_ask"`, a long enters on ask and exits on bid, and a short enters on bid and exits on ask. This holds for close, next-open and stop entries, stops, targets, trailing and partial exits, gaps, and session, roll and end exits; target fill and intrabar rules apply to the exit side's prices (see `docs/adr/0007-fx-trades-trigger-on-bid-and-ask.md`).
+
+- Inside a bar both sides follow the bid bar's path order, each through its own open, high, low and close. When one side reaches a level partway along a leg, the other side is taken at the same fraction of its own leg.
+- R, targets, size and stop distance limits use the bid at the fill: the open, the given price of a close entry, whose ask is that price plus its bar's closing spread, or for a stop entry the bid where its entry side fills.
+- A stop entry triggers on ask for a long and on bid for a short. A long's raw entry is the bid at the point where ask reached the level, and the exit side continues from the same fraction of the leg. When the entry side opens beyond the level, both sides fill at their open.
+- A trailing stop follows the exit side: a short's activates once ask is 1R below the raw entry and stays 0.5R above ask.
+- A short whose stop is at or below ask at the fill is discarded and counted in `Discarded`.
+- Gross uses the bid at the same point as each fill, so it excludes spread. A target gap filled at its target price takes the spread at that bar's open.
+- MFE R and giveback R are measured on bid, including the bid at the exit.
+- Net equity values an open trade at the exit side's close.
+
+Without costs the engine uses bid only.
+
+### Rounding and continuous series
+
 Stops, targets, and trailing stops are rounded conservatively to the asset's tick size. Trailing mode activates after 1R of favorable movement and stays 0.5R behind the favorable extreme. Partial targets and trailing changes are applied in path order.
 
 Local futures CSVs containing multiple expiries are converted to an unadjusted continuous series. Each trading session uses the highest-volume available contract according to the previous observed session's total-volume ranking. Local daily OHLCV is grouped by the configured market session rather than UTC midnight.
 
-The series is not back-adjusted, so prices match TradingView's default continuous chart, and the price difference between contracts shows as a jump at each roll: the first bar of a market session whose contract differs from the previous bar's (see `docs/adr/0002-roll-exit-not-back-adjustment.md`). A trade still open on the last bar before a roll closes at that bar's close with exit reason `roll`; costs apply as for any exit. Three kinds of signal are discarded and counted in `Discarded`. The first is one that fills less than 60 minutes before the last bar before the roll starts, where a next-open entry and a stop entry fill at their fill bar's start and a close entry at its signal bar's close: the 60 minutes are measured from that last pre-roll bar, not from the roll bar, so the CME daily break between them does not count towards them. On a regular bar grid this is a fill in the last 60 minutes of trading, measured to that bar's close. The second is a signal produced before a roll whose fill would land on or after the roll bar, whatever the bar spacing, because its stop is in the old contract's prices. The third is a stop entry on the roll bar itself, because its level comes from old-contract bars. Indicators still see the jump, and the chosen contract reaches strategies as a numeric `contract` column. Roll handling needs a local CSV with a `symbol` column; yfinance futures such as `MNQ=F` do not expose their roll dates, so they keep hidden roll gaps.
+The series is not back-adjusted, so prices match TradingView's default continuous chart, and the price difference between contracts shows as a jump at each roll: the first bar of a market session whose contract differs from the previous bar's (see `docs/adr/0002-roll-exit-not-back-adjustment.md`). A trade still open on the last bar before a roll closes at that bar's close with exit reason `roll`; costs apply as for any exit. Three kinds of signal are discarded and counted in `Discarded`. The first is one that fills less than 60 minutes before the last bar before the roll starts, where a next-open entry and a stop entry fill at their fill bar's start and a close entry at its signal bar's close: the 60 minutes are measured from that last pre-roll bar, not from the roll bar, so the CME daily break between them does not count towards them. On a regular bar grid this is a fill in the last 60 minutes of trading, measured to that bar's close. The second is a signal produced before a roll whose fill would land on or after the roll bar, whatever the bar spacing, because its stop is in the old contract's prices. The third is a stop entry on the roll bar itself, because its level comes from old-contract bars. Indicators still see the jump, and the chosen contract reaches strategies as a numeric `contract` column. Roll handling needs a CSV with a `symbol` column.
 
 ## Metrics
 
@@ -148,6 +298,8 @@ The series is not back-adjusted, so prices match TradingView's default continuou
 - **Return**, **Max DD**, and **Return / DD** use the bar-level equity curve.
 - **MFE R** is the position-weighted peak trade value: banked partial fills plus the remaining position's favorable value.
 - **Giveback R** is favorable peak profit not retained at exit; straight losses that were never profitable have zero giveback.
+- **Break-even Cost Multiplier**, shown only with `--with_costs`, is how far the scaled costs could rise before average net R reaches zero: `1 + mean net R / mean scaled cost R`. A trade's cost R is the cost divided by its initial risk value (risk points x size x point value). Scaled cost is spread plus slippage, or slippage only with a `"bid_ask"` spread, because scaling a real spread could change which trades trigger; commission and financing stay fixed. At `1.50x`, scaled costs 50% higher would bring average net R to zero. Below `1x` the variant already loses on average, and a negative value means it would lose even with no scaled cost. It is `N/A` with no trades or no scaled cost. With a split it uses the in-sample trades, like the other trade statistics. Its limits: it describes the variant's own trades at an average net R of zero, not compounded return; each trade counts equally, whatever its size; it doesn't retest, so fills, exits and sizes stay those of 1x costs; and assets with a `"bid_ask"` spread are not comparable with the others, because less of their cost is scaled. It adds no variants and is never used for ranking or selection.
+- **Estimated Ask Trades**, shown only with `--with_costs` when an asset with a `"bid_ask"` spread has an `ask_source` column, counts the trades whose entry or any exit fell on a low timeframe bar holding at least one minute whose `ask_source` is not `histdata`. It shows how much a result leans on estimated spreads. With a split it uses the in-sample trades. Other assets in the same run show `N/A`.
 
 Undefined Sharpe and Return/DD values display as `N/A`. With `--with_costs`, outcome and financial columns show Gross / Net pairs.
 
@@ -160,7 +312,7 @@ In split mode the variants of each strategy and asset are ranked on an in-sample
 The result header (console and results page) also shows, for each strategy and asset, how the whole population of variants did out of sample, so the selected variants can be judged against it. `Tried` is the number of variants. `OOS profitable` is the share of variants with an OOS Return above 0. `Equal-weight OOS` is the out-of-sample return of the average of every variant's out-of-sample equity curve, each first rescaled to start at 1, which equals the mean OOS Return. Both use Net with `--with_costs` and Gross without, from the OOS Return as shown (rounded to 2 decimals). A variant with no `OOS Trades` counts as not profitable and contributes a flat curve, even when a spanning trade gives it a non-zero OOS Return.
 
 ```bash
-"$PY" -m tester_framework --strategies ema50 --asset MGC --high_timeframe 1h --time_period 2021 --data_source local --oos_start 2021-07-01 --with_costs
+"$PY" -m tester_framework --strategies ema50 --asset MGC --high_timeframe 1h --time_period 2021 --oos_start 2021-07-01 --with_costs
 ```
 
 A trade still open on the last bar of the loaded data closes at that bar's close with exit reason `end`, after any partial fills it already banked; costs apply as for any exit, and it counts like any other trade. Signals skipped due to invalid stops, bad entries, a close entry on the last bar, a stop entry whose bar never reaches its level, minimum risk, overlap, a setup time before the first high-timeframe bar after the previous exit, a fill in the 60 minutes before a roll or across one, R outside the stop distance limits, or minimum-quantity filters are reported in `Discarded`.
@@ -208,7 +360,7 @@ def calculate_metrics(data, signals, trades, asset, timeframe, params):
     return {"Strategy metric": value}
 ```
 
-`params` contains the strategy parameters, the session window, the effective RR, exit mode, operation, risk percentage, capital, costs flag, time period, data source, and the asset's tick size and pip size. The hook is called even when a variant has no completed trades.
+`params` contains the strategy parameters, the session window, the effective RR, exit mode, operation, risk percentage, capital, costs flag, time period, and the asset's tick size and pip size. The hook is called even when a variant has no completed trades.
 
 ### Strategy parameters
 
@@ -223,7 +375,7 @@ def validate_params(params):  # optional
         raise ValueError("swing_length must be at least 1")
 ```
 
-Defaults must be int, float, bool, str or `None`, and `PARAM_TYPES` types one of int, float, bool or str. The names the engine puts in `params` are reserved: `tick_size`, `pip_size`, `session`, `trade` and the `calculate_metrics` keys `risk_reward_ratio`, `exit_mode`, `operation`, `risk_pct`, `capital`, `with_costs`, `time_period` and `data_source`. Declaring one fails when the strategy loads.
+Defaults must be int, float, bool, str or `None`, and `PARAM_TYPES` types one of int, float, bool or str. The names the engine puts in `params` are reserved: `tick_size`, `pip_size`, `session`, `trade` and the `calculate_metrics` keys `risk_reward_ratio`, `exit_mode`, `operation`, `risk_pct`, `capital`, `with_costs` and `time_period`. Declaring one fails when the strategy loads.
 
 `--strategy_params` sets parameter values as `;`-separated `name=value` items. A `,`-separated list runs every value:
 
@@ -283,7 +435,7 @@ Each signal's `setup_time` is the latest bar before the CHoCH bar on which price
 Every trade carries `touch_to_choch_minutes`, the minutes from the close of the bar where the touch's current uninterrupted contact started to the close of the CHoCH bar. A high-timeframe bar that opens clear of the channel interrupts the contact, and the next contact starts the count again.
 
 - **`max_touch_minutes`** (default `none`, which matches the Pine) keeps a touch from giving a signal once its contact started more than that many minutes before the bar's close. While price stays in the channel the touch stays too old; it can give a signal again only after the contact is interrupted and restarts. So no trade's `touch_to_choch_minutes` exceeds the limit.
-- **`entry_mode`** (default `close`, which matches the Pine) is recorded on every trade. `close` enters at the CHoCH bar's close. `break` confirms every swing break by the wick, a high or low that reaches the stop entry level, and enters with a stop entry one tick beyond the broken swing on the CHoCH bar. The level, the touch and the stop swing all come from earlier bars, so the order could rest before the CHoCH bar opens: the stop swing is the one known on the bar before the CHoCH, not a swing the CHoCH bar itself confirms. The stop entry level is the first tick-grid price at least one tick beyond the swing, so on data off the tick grid (such as yfinance) a wick less than that beyond the swing is not a break. For stop distance limits, see `--stop_distance`.
+- **`entry_mode`** (default `close`, which matches the Pine) is recorded on every trade. `close` enters at the CHoCH bar's close. `break` confirms every swing break by the wick, a high or low that reaches the stop entry level, and enters with a stop entry one tick beyond the broken swing on the CHoCH bar. The level, the touch and the stop swing all come from earlier bars, so the order could rest before the CHoCH bar opens: the stop swing is the one known on the bar before the CHoCH, not a swing the CHoCH bar itself confirms. The stop entry level is the first tick-grid price at least one tick beyond the swing, so on data off the tick grid a wick less than that beyond the swing is not a break. For stop distance limits, see `--stop_distance`.
 - **`stop_source`** (default `last_ll_hh`, which matches the Pine) picks the swing the stop sits one tick beyond and is recorded on every trade. `last_ll_hh` uses the last marked LL for a long and the last marked HH for a short. `last_swing` uses the most recent confirmed swing low for a long and swing high for a short, whatever its label and even after it has been broken. `--stop_distance` limits apply to either.
 - **`touch_buckets`** (default `0-5|5-15|15-30|30-60|60+`) sets the time bands for the strategy metrics: `Trades <band>`, `Win rate <band>` (the percentage of trades with R > 0) and `Avg R <band>`, with net R under `--with_costs` and gross R otherwise. Bands are `[low, high)` minutes, start at 0, leave no gaps or overlaps, and only the last may be open-ended. A band with no trades shows 0 trades and blank win rate and Avg R. Band names add `m`, as in `Win rate 5-15m` and `Avg R 60+m`. Bands are separated by `|`, since `--strategy_params` splits values on `,`: `--strategy_params "touch_buckets=0-10|10+"` sets two bands, and `touch_buckets=0-10|10+,0-30|30+` sweeps two band sets.
 

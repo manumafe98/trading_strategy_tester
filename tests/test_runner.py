@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -12,9 +13,11 @@ import tester_framework.reports as reports
 import tester_framework.runner as runner
 from tester_framework.analytics import decode_analytics
 from tester_framework.cli import RunConfig
+from tester_framework.costs import DataSpread, Points
 from tester_framework.models import StopDistanceLimits
 from tester_framework.runner import cache_data
 from tester_framework.sessions import parse_sessions
+from tests.asset_costs import fixed_costs
 
 
 def _task(data, cache_dir, asset_cfg, **overrides):
@@ -24,6 +27,7 @@ def _task(data, cache_dir, asset_cfg, **overrides):
         "variants": ((1, "fixed", None),),
         "asset": "TEST",
         "asset_cfg": asset_cfg,
+        "financing": None,
         "timeframe": "1h",
         "low_timeframe": "1h",
         "operation": "all",
@@ -31,7 +35,6 @@ def _task(data, cache_dir, asset_cfg, **overrides):
         "capital": 10_000,
         "with_costs": False,
         "time_period": "1d",
-        "data_source": "local",
         "max_trades": None,
         "trade_html": 0,
         "session": None,
@@ -459,6 +462,89 @@ def test_split_row_counts_in_sample_trades_by_entry_and_pairs_oos_metrics(monkey
     assert decode_analytics(row["_analytics"])["outcomes"][0]["Trades"] == 3
 
 
+def _trade_gaining_half_r(monkeypatch, cache_dir, asset_cfg, *, signals=1, estimated=None, **overrides):
+    data = _target_bars([100.0, 100.0, 100.5]).astype(float)
+    data.iloc[-1, data.columns.get_loc("close")] = 100.5
+    ask = {f"ask_{price}": data[price] + 0.2 for price in ("open", "high", "low", "close")}
+    if estimated is not None:
+        ask["ask_estimated"] = [float(value) for value in estimated]
+    entries = pd.DataFrame([{"time": data.index[0], "side": "long", "stop": 99.0}]).head(signals)
+    monkeypatch.setattr(runner, "load_strategy", _strategy(entries))
+    return runner.run_variants(_task(data.assign(**ask), cache_dir, asset_cfg, **{"with_costs": True, **overrides}))[0]
+
+
+def test_break_even_cost_multiplier_scales_spread_and_slippage_but_not_commission(monkeypatch, tmp_path, cost_asset_cfg):
+    row = _trade_gaining_half_r(monkeypatch, tmp_path, cost_asset_cfg)
+
+    assert row["Trades"] == 1
+    assert row["Break-even Cost Multiplier"] == pytest.approx(0.75)
+
+
+@pytest.mark.parametrize(("commission", "expected"), [(0.1, 0.5), (0.3, -1.5)])
+def test_break_even_cost_multiplier_of_a_bid_ask_asset_scales_slippage_only(monkeypatch, tmp_path, test_asset_cfg, commission, expected):
+    costs = replace(fixed_costs(slippage=0.1, commission=commission), spread=DataSpread.BID_ASK)
+
+    row = _trade_gaining_half_r(monkeypatch, tmp_path, replace(test_asset_cfg, costs=costs))
+
+    assert row["Break-even Cost Multiplier"] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("spread", [Points(0.0), DataSpread.BID_ASK])
+def test_break_even_cost_multiplier_is_not_available_without_scaled_cost(monkeypatch, tmp_path, test_asset_cfg, spread):
+    costs = replace(fixed_costs(commission=0.1), spread=spread)
+
+    row = _trade_gaining_half_r(monkeypatch, tmp_path, replace(test_asset_cfg, costs=costs))
+
+    assert row["Trades"] == 1
+    assert math.isnan(row["Break-even Cost Multiplier"])
+
+
+def test_break_even_cost_multiplier_is_not_available_without_trades(monkeypatch, tmp_path, cost_asset_cfg):
+    row = _trade_gaining_half_r(monkeypatch, tmp_path, cost_asset_cfg, signals=0)
+
+    assert row["Trades"] == 0
+    assert math.isnan(row["Break-even Cost Multiplier"])
+
+
+def test_rows_without_costs_have_no_break_even_cost_multiplier(monkeypatch, tmp_path, cost_asset_cfg):
+    assert "Break-even Cost Multiplier" not in _trade_gaining_half_r(monkeypatch, tmp_path, cost_asset_cfg, with_costs=False)
+
+
+@pytest.mark.parametrize(("estimated", "count"), [((0, 0, 0), 0), ((0, 1, 0), 1), ((1, 0, 0), 0), ((0, 0, 1), 1)])
+def test_trades_entering_or_exiting_on_an_estimated_ask_are_counted(monkeypatch, tmp_path, test_asset_cfg, estimated, count):
+    costs = replace(fixed_costs(slippage=0.1), spread=DataSpread.BID_ASK)
+
+    row = _trade_gaining_half_r(monkeypatch, tmp_path, replace(test_asset_cfg, costs=costs), estimated=estimated)
+
+    assert row["Estimated Ask Trades"] == count
+
+
+def test_estimated_ask_trades_need_an_ask_source_costs_and_a_bid_ask_spread(monkeypatch, tmp_path, test_asset_cfg, cost_asset_cfg):
+    bid_ask = replace(test_asset_cfg, costs=replace(fixed_costs(slippage=0.1), spread=DataSpread.BID_ASK))
+    estimated = (1, 1, 1)
+    rows = [
+        _trade_gaining_half_r(monkeypatch, tmp_path, bid_ask),
+        _trade_gaining_half_r(monkeypatch, tmp_path, bid_ask, estimated=estimated, with_costs=False),
+        _trade_gaining_half_r(monkeypatch, tmp_path, cost_asset_cfg, estimated=estimated),
+    ]
+    assert not any("Estimated Ask Trades" in row for row in rows)
+
+
+def test_strategies_never_see_whether_an_ask_is_estimated():
+    assert runner.strategy_columns(["open", "ask_open", "ask_estimated"]) == ["open"]
+
+
+def test_split_row_takes_the_break_even_cost_multiplier_from_in_sample_trades(monkeypatch, tmp_path, cost_asset_cfg):
+    data = _target_bars([100.0, 102.0, 100.0, 102.0, 100.0, 100.0])
+    signals = pd.DataFrame([{"time": data.index[i], "side": "long", "stop": 99.0} for i in (0, 2, 4)])
+    monkeypatch.setattr(runner, "load_strategy", _strategy(signals))
+
+    row = runner.run_variants(_task(data, tmp_path, cost_asset_cfg, with_costs=True, oos_cutoff=3))[0]
+
+    assert (row["Trades"], row["OOS Trades"]) == (1, 2)
+    assert row["Break-even Cost Multiplier"] == pytest.approx(4.0)
+
+
 @pytest.mark.parametrize("exit_mode", ["fixed", "trailing"])
 @pytest.mark.parametrize("oos_cutoff", [3, None])
 def test_variant_page_trade_rows_show_period_by_entry_bar_only_in_split_mode(
@@ -470,7 +556,7 @@ def test_variant_page_trade_rows_show_period_by_entry_bar_only_in_split_mode(
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path / "results")
     task = _task(data, tmp_path, test_asset_cfg, variants=((1, exit_mode, None),), oos_cutoff=oos_cutoff)
     table = pd.DataFrame(runner.run_variants(task))
-    config = RunConfig(("ema50",), "TEST", "1h", None, "1d", "local", "all", "1", exit_mode, "1", 10_000, False, None)
+    config = RunConfig(("ema50",), "TEST", "1h", None, "1d", "all", "1", exit_mode, "1", 10_000, False, None)
 
     page = (reports.write_results_html(table, config).parent / "variants" / "000000.html").read_text(encoding="utf-8")
 
@@ -512,6 +598,7 @@ def test_failing_runner_test_reports_its_assertion_instead_of_crashing(pytester)
         import pandas as pd
 
         import tester_framework.runner as runner
+        from tester_framework.costs import AssetCosts, CashPerUnit, Financing, Points
         from tester_framework.models import AssetConfig
         from tester_framework.runner import cache_data
 
@@ -540,15 +627,12 @@ def test_failing_runner_test_reports_its_assertion_instead_of_crashing(pytester)
                 lambda _name: SimpleNamespace(generate_signals=generate_signals),
             )
             asset_cfg = AssetConfig(
-                ticker="TEST",
                 point_value=1.0,
                 tick_size=0.1,
                 qty_step=1.0,
                 min_qty=1.0,
                 min_risk_ticks=1,
-                spread_points=0.0,
-                slippage_points=0.0,
-                commission_per_side=0.0,
+                costs=AssetCosts(Points(0.0), Points(0.0), CashPerUnit(0.0), Financing.NONE),
                 session_timezone="UTC",
                 session_start="00:00",
                 bars_per_year={"1h": 1716, "1d": 252},
@@ -559,6 +643,7 @@ def test_failing_runner_test_reports_its_assertion_instead_of_crashing(pytester)
                 "variants": ((1, "fixed", None),),
                 "asset": "TEST",
                 "asset_cfg": asset_cfg,
+                "financing": None,
                 "timeframe": "1h",
                 "low_timeframe": "1h",
                 "operation": "all",
@@ -566,7 +651,6 @@ def test_failing_runner_test_reports_its_assertion_instead_of_crashing(pytester)
                 "capital": 10_000,
                 "with_costs": False,
                 "time_period": "1d",
-                "data_source": "local",
                 "max_trades": None,
                 "trade_html": 0,
                 "session": None,
@@ -631,3 +715,37 @@ def test_strategy_hooks_receive_the_asset_pip_size(monkeypatch, tmp_path, base_d
     runner.run_variants(_task(base_data, tmp_path, replace(test_asset_cfg, pip_size=0.5)))
 
     assert received == [0.5, 0.5]
+
+
+def test_ask_prices_reach_the_engine_through_the_cache_and_stay_hidden_from_the_strategy(monkeypatch, tmp_path, test_asset_cfg):
+    cfg = replace(test_asset_cfg, costs=replace(test_asset_cfg.costs, spread=DataSpread.BID_ASK))
+    index = pd.date_range("2025-01-02 08:00", periods=2, freq="1h", unit="ns")
+    data = pd.DataFrame(
+        {
+            "ask_open": [100.2, 100.2], "ask_high": [100.2, 101.0], "open": [100.0, 100.0], "high": [100.0, 100.4],
+            "low": [100.0, 99.0], "close": [100.0, 99.5], "volume": [0, 0], "ask_low": [100.2, 99.2], "ask_close": [100.2, 99.7],
+            "contract": ["A", "A"],
+        },
+        index=index,
+    )
+    seen = {}
+
+    def record(name):
+        return lambda frame, *_args, **_kwargs: seen.setdefault(name, frame.copy())
+
+    def generate_signals(frame, **_kwargs):
+        record("signals")(frame)
+        return pd.DataFrame([{"time": index[0], "side": "short", "stop": 100.8}])
+
+    monkeypatch.setattr(runner, "load_strategy", lambda _name: SimpleNamespace(generate_signals=generate_signals))
+    monkeypatch.setattr(runner, "write_trade_html", lambda frame, *_args: record("chart")(frame) is None or "chart.html")
+    monkeypatch.setattr(runner, "strategy_metrics", lambda _strategy, frame, *_args: record("metrics")(frame) is None or {})
+
+    (row,) = runner.run_variants(_task(data, tmp_path, cfg, with_costs=True, trade_html=None))
+
+    assert row["L"] == (1, 1)
+    assert row["Return"] == (-0.38, -1.0)
+    expected = data.assign(contract=0)[["open", "high", "low", "close", "volume", "contract"]].astype(float)
+    for frame in seen.values():
+        pd.testing.assert_frame_equal(frame, expected, check_names=False, check_freq=False)
+    assert set(seen) == {"signals", "chart", "metrics"}

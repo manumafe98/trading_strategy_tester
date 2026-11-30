@@ -4,12 +4,15 @@ import json
 import os
 from pathlib import Path
 
+from .costs import AssetCosts
 from .models import AssetConfig
 
 
 DEFAULT_TIMEFRAMES = ["1h"]
 FINANCIAL_COLUMNS = ("Return", "Max DD", "Sharpe Ratio", "Return / DD")
 OOS_FINANCIAL_COLUMNS = {"OOS Return": "Return", "OOS Max DD": "Max DD", "OOS Sharpe": "Sharpe Ratio", "OOS Return / DD": "Return / DD"}
+BREAK_EVEN_COLUMN = "Break-even Cost Multiplier"
+ESTIMATED_ASK_COLUMN = "Estimated Ask Trades"
 SPLIT_COLUMNS = ("OOS Trades", *OOS_FINANCIAL_COLUMNS, "IS Rank", "OOS Rank", "WFE", "Spanning", "Selected")
 COST_PAIR_COLUMNS = ("W", "BE", "L", "Win Rate", "Expectancy R", *FINANCIAL_COLUMNS, *OOS_FINANCIAL_COLUMNS, "WFE")
 DEFAULT_SELECT_BY = "return_dd"
@@ -23,14 +26,14 @@ TRADES_DIR = ROOT / "trades"
 DATA_DIR_ENV = "TESTER_DATA_DIR"
 
 TIMEFRAMES = {
-    "1m": ("1m", None),
-    "2m": ("2m", None),
-    "5m": ("5m", None),
-    "10m": ("5m", "10min"),
-    "15m": ("15m", None),
-    "30m": ("30m", None),
-    "1h": ("1h", None),
-    "1d": ("1d", None),
+    "1m": None,
+    "2m": "2min",
+    "5m": "5min",
+    "10m": "10min",
+    "15m": "15min",
+    "30m": "30min",
+    "1h": "1h",
+    "1d": "1D",
 }
 
 
@@ -62,16 +65,14 @@ def load_assets() -> dict[str, AssetConfig]:
             missing_bars = sorted(set(TIMEFRAMES) - raw_bars.keys())
             if missing_bars:
                 raise ValueError(f"bars_per_year missing timeframes: {', '.join(missing_bars)}")
+            costs = AssetCosts.from_config(raw["costs"])
             assets[name.upper()] = AssetConfig(
-                ticker=str(raw["ticker"]),
                 point_value=float(raw["point_value"]),
                 tick_size=float(raw["tick_size"]),
                 qty_step=float(raw["qty_step"]),
                 min_qty=float(raw["min_qty"]),
                 min_risk_ticks=raw["min_risk_ticks"],
-                spread_points=float(raw["spread_points"]),
-                slippage_points=float(raw["slippage_points"]),
-                commission_per_side=float(raw["commission_per_side"]),
+                costs=costs,
                 session_timezone=str(raw["session_timezone"]),
                 session_start=str(raw["session_start"]),
                 bars_per_year={str(tf): value for tf, value in raw_bars.items()},
@@ -83,12 +84,14 @@ def load_assets() -> dict[str, AssetConfig]:
 
 
 __all__ = [
+    "BREAK_EVEN_COLUMN",
     "CONFIG_DIR",
     "DATA_DIR_ENV",
     "DEFAULT_MAX_VARIANTS",
     "DEFAULT_SELECT_BY",
     "DEFAULT_SELECT_TOP",
     "DEFAULT_TIMEFRAMES",
+    "ESTIMATED_ASK_COLUMN",
     "COST_PAIR_COLUMNS",
     "FINANCIAL_COLUMNS",
     "OOS_FINANCIAL_COLUMNS",

@@ -131,7 +131,7 @@ An exit filled at a bar's open because the price gapped through the stop or a ta
 _Avoid_: slippage exit
 
 **Discarded signal**:
-A signal that never became a trade, because of an invalid stop or entry, R below the asset's minimum risk, R outside the stop distance limits, an open trade, a close entry on the last bar, a stop entry whose bar never reaches its level, a calendar filter, a fill in the 60 minutes before a roll or across one, a setup time before the first high-timeframe bar after the previous trade's exit, or a size below the minimum quantity.
+A signal that never became a trade, because of an invalid stop or entry, a short's stop at or below ask at its fill, R below the asset's minimum risk, R outside the stop distance limits, an open trade, a close entry on the last bar, a stop entry whose bar never reaches its level, a calendar filter, a fill in the 60 minutes before a roll or across one, a setup time before the first high-timeframe bar after the previous trade's exit, or a size below the minimum quantity.
 _Avoid_: skipped signal, rejected signal
 
 **Variant**:
@@ -157,7 +157,23 @@ The output folder of one run, holding the results page, variant pages, and trade
 _Avoid_: report
 
 **Gross / Net**:
-A value before and after trading costs (spread, slippage, commission).
+A value before and after trading costs (spread, slippage, commission, financing).
+
+**Break-even cost multiplier**:
+How many times over a variant's trades could pay their spread and slippage (slippage only where the spread is the real bid/ask) before average net R reaches zero, with commission and financing fixed.
+_Avoid_: cost tolerance, breakeven
+
+**Financing**:
+The charge or credit for keeping a trade open over time: swap on FX, funding on a perpetual.
+_Avoid_: carry, interest, overnight fee
+
+**Swap**:
+Financing on an FX trade open through 17:00 New York, from the policy-rate difference between its two currencies and a broker markup.
+_Avoid_: rollover, overnight fee
+
+**Funding**:
+Financing on a perpetual trade open at a funding time: a long pays and a short receives when the rate is positive, and the reverse when it is negative.
+_Avoid_: swap, funding fee
 
 **MFE R**:
 The peak favorable value a trade reached, in R, including banked partial fills.

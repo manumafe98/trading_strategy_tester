@@ -6,6 +6,8 @@ from datetime import time
 from enum import StrEnum
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .costs import AssetCosts
+
 
 class Side(StrEnum):
     LONG = "long"
@@ -35,15 +37,12 @@ class IntrabarRule(StrEnum):
 
 @dataclass(frozen=True)
 class AssetConfig:
-    ticker: str
     point_value: float
     tick_size: float
     qty_step: float
     min_qty: float
     min_risk_ticks: int
-    spread_points: float
-    slippage_points: float
-    commission_per_side: float
+    costs: AssetCosts
     session_timezone: str
     session_start: str
     bars_per_year: dict[str, int]
@@ -52,18 +51,13 @@ class AssetConfig:
     def __post_init__(self) -> None:
         if self.pip_size is None:
             object.__setattr__(self, "pip_size", self.tick_size)
-        if not self.ticker.strip():
-            raise ValueError("ticker must not be empty")
         for name in ("point_value", "tick_size", "qty_step", "min_qty", "pip_size"):
             raw = getattr(self, name)
             value = float(raw)
             if isinstance(raw, bool) or not math.isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be finite and positive")
-        for name in ("spread_points", "slippage_points", "commission_per_side"):
-            raw = getattr(self, name)
-            value = float(raw)
-            if isinstance(raw, bool) or not math.isfinite(value) or value < 0:
-                raise ValueError(f"{name} must be finite and non-negative")
+        if not isinstance(self.costs, AssetCosts):
+            raise ValueError("costs must be an AssetCosts")
         if isinstance(self.min_risk_ticks, bool) or not isinstance(self.min_risk_ticks, int) or self.min_risk_ticks < 1:
             raise ValueError("min_risk_ticks must be a positive integer")
         if not self.bars_per_year or any(

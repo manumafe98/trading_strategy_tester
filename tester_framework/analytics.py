@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import math
 import pickle
 from statistics import mean, median
 import zlib
 
+import numpy as np
 import pandas as pd
 
 from .models import ExitReason, Side
@@ -74,6 +76,24 @@ def trade_stats(trades: list[dict], label: str = "All", value_key: str = "realiz
     }
 
 
+def break_even_cost_multiplier(trades: list[dict], scales_spread: bool) -> float:
+    if not trades:
+        return math.nan
+    scaled_costs = ("spread", "slippage") if scales_spread else ("slippage",)
+    mean_scaled_r = mean(
+        sum(trade[cost] for cost in scaled_costs) / (trade["initial_risk"] * trade["qty"] * trade["point_value"]) for trade in trades
+    )
+    if mean_scaled_r == 0:
+        return math.nan
+    return 1 + mean(trade["net_realized_r"] for trade in trades) / mean_scaled_r
+
+
+def estimated_ask_trades(trades: list[dict], ask_estimated: np.ndarray) -> int:
+    return sum(
+        any(ask_estimated[bar] for bar in (trade["entry_i"], *(fill["exit_i"] for fill in trade["exits"]))) for trade in trades
+    )
+
+
 def period_stats(trades: list[dict], period: str) -> list[dict]:
     labels = WEEKDAYS if period == "weekday" else MONTHS if period == "month" else ()
     if period not in {"weekday", "month", "year"}:
@@ -133,4 +153,7 @@ def strategy_metrics(strategy, data, signals, trades, asset: str, timeframe: str
     return metrics
 
 
-__all__ = ["analyze_trades", "classify_outcome", "format_duration", "strategy_metrics", "trade_stats"]
+__all__ = [
+    "analyze_trades", "break_even_cost_multiplier", "classify_outcome", "estimated_ask_trades", "format_duration",
+    "strategy_metrics", "trade_stats",
+]

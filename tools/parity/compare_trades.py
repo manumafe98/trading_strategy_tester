@@ -21,7 +21,7 @@ if len(sys.argv) < 2:
 tv_trades_path = Path(sys.argv[1])
 
 cfg = load_assets()["MGC"]
-data = load_data("MGC", cfg, "1m", "2026", "local")
+data = load_data("MGC", cfg, "1m", "2026")
 data = data.loc[WINDOW_START:WINDOW_END]
 print("bars", len(data), data.index[0], data.index[-1], "contracts", data["contract"].unique() if "contract" in data else "-")
 if len(sys.argv) > 2 and sys.argv[2] == "single-contract":
