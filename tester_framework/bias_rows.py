@@ -9,10 +9,11 @@ import numpy as np
 import pandas as pd
 
 from .analytics import trade_stats
-from .backtest import normalize_signals
+from .backtest import normalize_signals, signal_entry_bars
 from .bias_methods import FLAT, LONG, SHORT
 from .bias_values import bias_at, bias_available
 from .models import Side
+from .split import entered_in_sample
 
 
 BASELINE = "Baseline"
@@ -26,11 +27,20 @@ class BiasRelation(StrEnum):
 
 
 @dataclass(frozen=True)
+class RowSignals:
+    method: str
+    name: str
+    signals: pd.DataFrame
+    counted: int
+
+
+@dataclass(frozen=True)
 class BiasTimeframeSignals:
     bias_timeframe: str
+    all_available: bool
     unavailable: int
-    baseline: pd.DataFrame
-    rows: list[tuple[str, BiasRelation, pd.DataFrame]]
+    baseline: RowSignals
+    rows: list[RowSignals]
 
 
 def _traded_signals(signals: pd.DataFrame, operation: str) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -48,32 +58,40 @@ def _own_bar_starts(times: pd.Series, index: pd.DatetimeIndex) -> pd.DatetimeInd
     return index[np.maximum(index.searchsorted(pd.DatetimeIndex(times), side="right") - 1, 0)]
 
 
-def _rows_for(signals: pd.DataFrame, side_signs: np.ndarray, bias: np.ndarray) -> list[tuple[BiasRelation, pd.DataFrame]]:
+def _relation_masks(side_signs: np.ndarray, bias: np.ndarray) -> dict[BiasRelation, np.ndarray]:
     agreement = side_signs * bias
-    masks = {
+    return {
         BiasRelation.WITH: agreement > 0,
         BiasRelation.WITH_OR_FLAT: agreement >= 0,
         BiasRelation.AGAINST: agreement < 0,
         BiasRelation.FLAT: agreement == FLAT,
     }
-    return [(relation, signals[mask]) for relation, mask in masks.items()]
 
 
 def split_signals(
-    signals: pd.DataFrame, operation: str, index: pd.DatetimeIndex, bias: dict[str, pd.DataFrame]
+    signals: pd.DataFrame, operation: str, index: pd.DatetimeIndex, bias: dict[str, pd.DataFrame], oos_cutoff: int | None = None
 ) -> list[BiasTimeframeSignals]:
     traded, normalized = _traded_signals(signals, operation)
     starts = _own_bar_starts(normalized["time"], index)
     side_signs = normalized["side"].map({Side.LONG: LONG, Side.SHORT: SHORT}).to_numpy(dtype=float, na_value=np.nan)
+    counted = np.full(len(traded), True) if oos_cutoff is None else signal_entry_bars(normalized, index) < oos_cutoff
+
+    def row_signals(method: str, name: str, mask: np.ndarray) -> RowSignals:
+        return RowSignals(method, name, traded[mask], int((mask & counted).sum()))
+
     groups = []
     for bias_timeframe, values in bias.items():
         available = bias_available(values, starts)
         rows = [
-            (method, relation, row_signals)
+            row_signals(method, str(relation), mask)
             for method in values.columns
-            for relation, row_signals in _rows_for(traded, side_signs, bias_at(values, method, starts))
+            for relation, mask in _relation_masks(side_signs, bias_at(values, method, starts)).items()
         ]
-        groups.append(BiasTimeframeSignals(bias_timeframe, int((~available).sum()), traded[available], rows))
+        groups.append(
+            BiasTimeframeSignals(
+                bias_timeframe, bool(available.all()), int((~available & counted).sum()), row_signals("", BASELINE, available), rows
+            )
+        )
     return groups
 
 
@@ -86,16 +104,18 @@ def _when_traded(stats: dict, column: str) -> float:
 
 
 def bias_row(
-    group: BiasTimeframeSignals, method: str, relation: str, signals: pd.DataFrame, metrics: dict, trades: list[dict], with_costs: bool
+    group: BiasTimeframeSignals, row: RowSignals, metrics: dict, trades: list[dict], with_costs: bool, oos_cutoff: int | None = None
 ) -> dict[str, object]:
     value_key = "net_realized_r" if with_costs else "realized_r"
+    if oos_cutoff is not None:
+        trades = [trade for trade in trades if entered_in_sample(trade, oos_cutoff)]
     stats = trade_stats(trades, value_key=value_key)
     long, short = (trade_stats([trade for trade in trades if trade["side"] == side], value_key=value_key) for side in (Side.LONG, Side.SHORT))
     return {
-        "Method": method,
+        "Method": row.method,
         "Bias TF": group.bias_timeframe,
-        "Row": str(relation),
-        "Signals": len(signals),
+        "Row": row.name,
+        "Signals": row.counted,
         "Trades": stats["Trades"],
         "Discarded": metrics["Discarded"],
         "Win Rate": _when_traded(stats, "Win Rate"),
@@ -116,4 +136,4 @@ def compare_with_baseline(rows: list[dict[str, object]]) -> list[dict[str, objec
     return [{**row, "Vs Baseline R": round(row["Expectancy R"] - baselines[row["Bias TF"]]["Expectancy R"], 4)} for row in rows]
 
 
-__all__ = ["BASELINE", "BiasRelation", "BiasTimeframeSignals", "bias_row", "compare_with_baseline", "split_signals"]
+__all__ = ["BASELINE", "BiasRelation", "BiasTimeframeSignals", "RowSignals", "bias_row", "compare_with_baseline", "split_signals"]

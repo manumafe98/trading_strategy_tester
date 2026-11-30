@@ -8,7 +8,7 @@ import pandas as pd
 
 from .analytics import analyze_trades, break_even_cost_multiplier, encode_analytics, estimated_ask_trades, strategy_metrics
 from .backtest import add_trade_counts, run_backtest
-from .bias_rows import BASELINE, BiasTimeframeSignals, bias_row, split_signals
+from .bias_rows import BiasTimeframeSignals, bias_row, split_signals
 from .data import ASK_COLUMNS, ASK_ESTIMATED
 from .models import StopDistanceLimits
 from .reports import write_trade_html
@@ -104,11 +104,10 @@ def _bias_rows(
 ) -> list[dict[str, object]]:
     rows = []
     for group in groups:
-        baseline = _backtest(task, data, group.baseline, *variant) if group.unavailable else normal_result
-        rows.append(bias_row(group, "", BASELINE, group.baseline, *baseline, task["with_costs"]))
-        for method, relation, signals in group.rows:
-            result = _backtest(task, data, signals, *variant)
-            rows.append(bias_row(group, method, relation, signals, *result, task["with_costs"]))
+        for row in (group.baseline, *group.rows):
+            reuses_normal_result = row is group.baseline and group.all_available
+            result = normal_result if reuses_normal_result else _backtest(task, data, row.signals, *variant)
+            rows.append(bias_row(group, row, *result, task["with_costs"], task["oos_cutoff"]))
     return rows
 
 
@@ -210,7 +209,7 @@ def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
             )
             signals = filter_signals(signals, task["session"])
             bias = task.get("bias")
-            bias_groups = split_signals(signals, task["operation"], data.index, bias) if bias else []
+            bias_groups = split_signals(signals, task["operation"], data.index, bias, task["oos_cutoff"]) if bias else []
         except MemoryError as exc:
             raise RuntimeError(f"{label}: insufficient memory; retry with fewer --workers") from exc
         except (FileNotFoundError, RuntimeError, ValueError) as exc:

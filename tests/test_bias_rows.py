@@ -377,3 +377,47 @@ def test_the_strategy_generates_signals_once_per_batch_with_bias(run_batch):
 
     assert result.generated == [True]
     assert [len(row["_bias"]) for row in result.rows] == [5, 5]
+
+
+def test_with_a_split_signals_trades_and_unavailable_count_by_entry_in_the_in_sample_period(run_batch):
+    bias = bias_from((INDEX[2], LONG))
+
+    (row,) = run_batch(rising_bars(), long_at(0, 4, 5, 8), bias, oos_cutoff=6).rows
+
+    assert bias_table(row, "Row", "Signals", "Trades", "Unavailable") == [
+        (name, count, count, 1) for name, count in zip(ROW_NAMES, (1, 1, 1, 0, 0))
+    ]
+
+
+@pytest.mark.parametrize("prices", [{"entry": 100.0}, {"stop_entry": 100.0}])
+def test_with_a_split_a_signal_filling_on_its_own_last_in_sample_bar_is_in_sample(run_batch, prices):
+    (row,) = run_batch(rising_bars(), long_at(5).assign(**prices), bias_from((INDEX[0], LONG)), oos_cutoff=6).rows
+
+    assert bias_table(row)[1] == ("With", 1, 1)
+
+
+def test_with_a_split_signals_unavailable_only_out_of_sample_are_not_counted_but_still_left_out(run_batch):
+    result = run_batch(rising_bars(), long_at(8), bias_from(), oos_cutoff=6)
+
+    assert bias_table(result.rows[0], "Signals", "Unavailable")[0] == (0, 0)
+    assert result.simulated == [[(9, "long")], *[[]] * 5]
+
+
+def test_with_a_split_every_statistic_is_in_sample_and_a_spanning_trade_counts_as_in_sample(run_batch):
+    bars = bars_with_outcomes((1, 102.0, 100.0), (3, 100.0, 98.0), (5, 100.0, 100.0), (9, 100.0, 98.0), (11, 100.0, 98.0))
+    bars.loc[INDEX[5:9], "high"] = 100.0
+    signals = pd.concat([long_at(0), short_at(2), long_at(4, 10)])
+    bias = bias_from((INDEX[0], LONG), (INDEX[2], SHORT), (INDEX[4], LONG))
+
+    (row,) = run_batch(bars, signals, bias, oos_cutoff=7).rows
+
+    with_row = row["_bias"][1]
+    assert (row["Spanning"], row["OOS Trades"]) == (1, 1)
+    assert (with_row["Signals"], with_row["Trades"], with_row["Long"], with_row["Short"]) == (3, 3, 2, 1)
+    assert with_row["Expectancy R"] == pytest.approx(1 / 3, abs=1e-4)
+    assert with_row["Win Rate"] == pytest.approx(66.67)
+    assert with_row["Long Expectancy R"] == 0.0
+    assert with_row["Short Expectancy R"] == 1.0
+    assert with_row["Std Error"] == pytest.approx(pd.Series([1, 1, -1]).std() / math.sqrt(3))
+    assert (with_row["Return"], with_row["Return / DD"]) == pytest.approx((row["Return"], row["Return / DD"]), nan_ok=True)
+    assert with_row["Return"] > 0 > row["OOS Return"]

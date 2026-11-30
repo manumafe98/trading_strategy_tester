@@ -105,6 +105,12 @@ def normalize_signals(signals: pd.DataFrame) -> pd.DataFrame:
     return signals.sort_values("time")
 
 
+def signal_entry_bars(signals: pd.DataFrame, index: pd.DatetimeIndex) -> np.ndarray:
+    times = pd.DatetimeIndex(signals["time"])
+    fills_on_signal_bar = signals.reindex(columns=["entry", "stop_entry"]).notna().any(axis=1)
+    return np.where(fills_on_signal_bar, index.searchsorted(times, side="left"), index.searchsorted(times, side="right"))
+
+
 def rounded_qty(qty: float, step: float) -> float:
     places = decimal_places(step)
     return round(math.floor(qty / step) * step, places)
@@ -560,11 +566,10 @@ def run_backtest(
     if operation == "short_only":
         signals = signals[signals["side"] == Side.SHORT]
 
-    for _, signal in signals.iterrows():
+    for (_, signal), entry_i in zip(signals.iterrows(), signal_entry_bars(signals, data.index).tolist()):
         close_entry = pd.notna(signal.get("entry"))
         stop_entry = pd.notna(signal.get("stop_entry"))
         fills_on_signal_bar = close_entry or stop_entry
-        entry_i = data.index.searchsorted(signal["time"], side="left" if fills_on_signal_bar else "right")
         if entry_i + int(close_entry) >= bar_count or entry_i <= busy_until:
             discarded_signals += 1
             continue
