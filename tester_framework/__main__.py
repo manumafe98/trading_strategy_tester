@@ -247,12 +247,6 @@ def validate_required_flags(strategies: dict[str, object], sessions: list[Sessio
         raise ValueError("\n".join(errors))
 
 
-def validate_bias_timeframes(timeframes: list[str]) -> None:
-    unsupported = [timeframe for timeframe in timeframes if timeframe not in BIAS_TIMEFRAMES]
-    if unsupported:
-        raise ValueError(f"--bias supports high timeframes {', '.join(BIAS_TIMEFRAMES)}; got: {', '.join(unsupported)}")
-
-
 def load_bias(
     asset: str, asset_cfg: AssetConfig, methods: tuple[str, ...], timeframes: list[str], low_timeframe: str, data: pd.DataFrame
 ) -> dict[str, dict[str, pd.DataFrame]]:
@@ -325,8 +319,6 @@ def run(config: RunConfig) -> None:
     for timeframe in timeframes:
         if timeframe not in TIMEFRAMES:
             raise ValueError(f"Unknown timeframe {timeframe}. Add it to TIMEFRAMES in tester_framework/settings.py")
-    if bias_methods:
-        validate_bias_timeframes(timeframes)
     low_timeframe_flags = list(dict.fromkeys(csv_items(config.low_timeframe)))
     strategy_high_low_timeframes = []
     for strategy_name, strategy in strategies.items():

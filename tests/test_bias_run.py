@@ -80,7 +80,7 @@ def _config(**overrides) -> RunConfig:
 
 @pytest.fixture
 def run(monkeypatch, tmp_path, minute_cfg):
-    def run_config(bars, cfg=minute_cfg, **overrides):
+    def run_config(bars, cfg=minute_cfg, generate=hourly_longs, hooks=None, **overrides):
         data_dir = tmp_path / "data"
         folder = data_dir / "forex" / "TEST"
         folder.mkdir(parents=True, exist_ok=True)
@@ -89,7 +89,8 @@ def run(monkeypatch, tmp_path, minute_cfg):
         cli.read_local_csv.cache_clear()
         seen, rows = [], []
         strategy = SimpleNamespace(
-            generate_signals=lambda df, **kwargs: seen.append((df.index[0], df.index[-1])) or hourly_longs(df, **kwargs)
+            generate_signals=lambda df, **kwargs: seen.append((df.index[0], df.index[-1])) or generate(df, **kwargs),
+            **(hooks or {}),
         )
         monkeypatch.setattr(cli, "load_assets", lambda: {"TEST": cfg})
         monkeypatch.setattr(cli, "load_strategy", lambda _name: strategy)
@@ -117,7 +118,7 @@ def page_rows(bundle) -> list[dict[str, str]]:
     ("high_timeframe", "near", "far"),
     [
         ("1m", "5m", "15m"), ("2m", "15m", "1h"), ("5m", "15m", "1h"), ("10m", "1h", "4h"),
-        ("15m", "1h", "4h"), ("30m", "4h", "1d"), ("1h", "4h", "1d"),
+        ("15m", "1h", "4h"), ("30m", "4h", "1d"), ("1h", "4h", "1d"), ("1d", "1w", "1mo"),
     ],
 )
 def test_bias_page_shows_every_row_of_the_near_and_far_bias_timeframes(run, high_timeframe, near, far):
@@ -166,6 +167,43 @@ def test_4h_and_1d_bias_bars_are_available_from_history_before_the_period(run):
     rows = page_rows(result.bundle)
     assert {row["Unavailable"] for row in rows} == {"0"}
     assert [int(row["Signals"]) for row in rows] == [6, 4, 4, 2, 0, 6, 6, 6, 0, 0]
+
+
+def rising(start, end, frequency) -> pd.DataFrame:
+    index = pd.date_range(start, end, freq=frequency, inclusive="left")
+    closes = 10_000 + np.arange(len(index)) * 1.0
+    return pd.DataFrame({"open": closes, "high": closes + 0.5, "low": closes - 0.5, "close": closes, "volume": 1}, index=index)
+
+
+def longs_at(times, df) -> pd.DataFrame:
+    return pd.DataFrame({"time": times, "side": "long", "stop": df.loc[times, "close"].to_numpy() - 2.0})
+
+
+def test_1mo_rows_show_the_signals_before_fifty_months_closed_as_unavailable_while_1w_rows_have_none(run):
+    bars = rising("2017-03-01", "2022-01-01", "1D")
+
+    result = run(bars, generate=lambda df, **_: longs_at(df.index, df), high_timeframe="1d", bias="close_ema50")
+
+    rows = page_rows(result.bundle)
+    assert [row["Unavailable"] for row in rows] == ["0"] * 5 + ["120"] * 5
+    assert [int(row["Signals"]) for row in rows] == [365, 365, 365, 0, 0, 245, 245, 245, 0, 0]
+
+
+def test_a_1d_high_timeframe_signal_reads_its_1w_bias_at_the_start_of_its_low_timeframe_bar(run):
+    bars = rising("2019-12-30", "2021-07-01", "1h")
+    bars.loc["2021-06-06 12:00":, ["open", "high", "low", "close"]] -= 9_000
+    around_week_close = pd.DatetimeIndex(["2021-06-06 23:00", "2021-06-07 00:00"])
+
+    result = run(
+        bars, generate=lambda df, **_: longs_at(around_week_close, df), hooks={"LOW_TIMEFRAME": "1h"}, high_timeframe="1d", bias="close_ema50"
+    )
+
+    rows = page_rows(result.bundle)
+    assert [(row["Bias TF"], row["Row"], row["Signals"], row["Unavailable"]) for row in rows[:5]] == [
+        ("1w", "Baseline", "2", "0"), ("1w", "With", "1", "0"), ("1w", "With + flat", "1", "0"), ("1w", "Against", "1", "0"),
+        ("1w", "Flat", "0", "0"),
+    ]
+    assert {(row["Bias TF"], row["Unavailable"]) for row in rows[5:]} == {("1mo", "2")}
 
 
 def test_bars_after_the_loaded_period_change_no_row(run):
@@ -245,7 +283,6 @@ def test_each_high_timeframe_reads_its_own_bias_timeframes_from_shared_data(run)
         ({"bias": "close_ema20"}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, or all; got: close_ema20"),
         ({"bias": "close_ema50,nope"}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, or all; got: nope"),
         ({"bias": ","}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, or all; got: ,"),
-        ({"bias": "close_ema50", "high_timeframe": "1h,1d"}, "--bias supports high timeframes 1m, 2m, 5m, 10m, 15m, 30m, 1h; got: 1d"),
         ({"bias": "close_ema50", "oos_start": "2021-01-02"}, "--bias cannot be combined with a split"),
         ({"bias": "close_ema50", "oos_fraction": 0.5}, "--bias cannot be combined with a split"),
     ],

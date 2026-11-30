@@ -195,6 +195,20 @@ def test_run_rejects_invalid_low_timeframes_before_loading_data(monkeypatch, tes
         cli.run(_config(**overrides))
 
 
+@pytest.mark.parametrize("bias", [None, "close_ema50"])
+@pytest.mark.parametrize("timeframe", ["1w", "1mo"])
+@pytest.mark.parametrize(
+    ("flag", "message"), [("high_timeframe", "^Unknown timeframe {}. "), ("low_timeframe", "^Unknown low timeframe {}. ")]
+)
+def test_run_rejects_1w_and_1mo_as_high_and_low_timeframes(monkeypatch, test_asset_cfg, flag, message, timeframe, bias):
+    monkeypatch.setattr(cli, "load_assets", lambda: {"TEST": test_asset_cfg})
+    monkeypatch.setattr(cli, "load_strategy", lambda _name: SimpleNamespace(LOW_TIMEFRAME="1h", generate_signals=None))
+    monkeypatch.setattr(cli, "load_data", lambda *_args: pytest.fail("load_data should not be called"))
+
+    with pytest.raises(ValueError, match=message.format(timeframe)):
+        cli.run(_config(**{"high_timeframe": "1d", flag: timeframe, "bias": bias}))
+
+
 @pytest.mark.parametrize("overrides", [{"low_timeframe": "1h"}, {}])
 def test_low_timeframe_equal_to_the_high_timeframe_is_a_single_timeframe_run(monkeypatch, test_asset_cfg, overrides):
     loaded = []
