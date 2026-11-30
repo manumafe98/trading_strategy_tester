@@ -6,6 +6,7 @@ import pytest
 
 from tester_framework.bias_methods import FLAT, LONG, SHORT
 from tester_framework.bias_values import bias_at, bias_values
+from tester_framework.settings import load_assets
 
 START = pd.Timestamp("2025-01-06")
 
@@ -38,7 +39,7 @@ def test_close_ema50_matches_the_hand_computed_ema_of_107_18_at_bar_50(test_asse
     assert values.tolist() == [SHORT, bias]
 
 
-@pytest.mark.parametrize(("bias_timeframe", "minutes"), [("5m", 5), ("15m", 15), ("1h", 60)])
+@pytest.mark.parametrize(("bias_timeframe", "minutes"), [("5m", 5), ("15m", 15), ("1h", 60), ("4h", 240), ("1d", 1440)])
 def test_bias_is_unavailable_until_fifty_bias_bars_have_closed(test_asset_cfg, bias_timeframe, minutes):
     bars = minute_bars([100.0] * 50, minutes)
     closes_at = START + pd.Timedelta(minutes=50 * minutes)
@@ -95,4 +96,141 @@ def test_cutting_the_bars_inside_an_open_bias_bar_changes_no_earlier_value(test_
         kept = bars.iloc[:cut]
         pd.testing.assert_series_equal(
             close_ema50(kept, test_asset_cfg, bias_timeframe), full[full.index <= end_of(kept)], check_freq=False
+        )
+
+
+FIVE_MINUTES = pd.Timedelta(minutes=5)
+
+
+def traded_bars(asset: str, start, end) -> pd.DataFrame:
+    index = pd.date_range(start, end, freq="5min", inclusive="left")
+    if asset != "BTCUSDT":
+        local = index.tz_localize("UTC").tz_convert("America/New_York")
+        opens_at = 17 if asset == "EURUSD" else 18
+        weekday, hour = local.dayofweek, local.hour
+        closed = (weekday == 5) | ((weekday == 4) & (hour >= 17)) | ((weekday == 6) & (hour < opens_at))
+        index = index[~(closed | ((hour >= 17) & (hour < opens_at)))]
+    return pd.DataFrame({"open": 100.0, "high": 200.0, "low": 50.0, "close": 100.0, "volume": 0.0}, index=index)
+
+
+def asset_bias(asset: str, bias_timeframe: str, bars: pd.DataFrame, end) -> pd.Series:
+    return close_ema50(bars, load_assets()[asset], bias_timeframe, pd.Timestamp(end))
+
+
+@pytest.mark.parametrize(
+    ("asset", "utc_hours_by_day"),
+    [
+        ("BTCUSDT", {"2025-03-07": [0, 4, 8, 12, 16, 20], "2025-03-11": [0, 4, 8, 12, 16, 20]}),
+        ("EURUSD", {"2025-03-06": [2, 6, 10, 14, 18, 22], "2025-03-11": [1, 5, 9, 13, 17, 21]}),
+        ("MNQ", {"2025-03-06": [3, 7, 11, 15, 19, 23], "2025-03-11": [2, 6, 10, 14, 18, 22]}),
+        ("EURUSD", {"2024-10-31": [1, 5, 9, 13, 17, 21], "2024-11-05": [2, 6, 10, 14, 18, 22]}),
+        ("MNQ", {"2024-10-31": [2, 6, 10, 14, 18, 22], "2024-11-05": [3, 7, 11, 15, 19, 23]}),
+    ],
+)
+def test_4h_bars_start_at_the_market_session_start_on_both_sides_of_a_clock_change(asset, utc_hours_by_day):
+    first_day, last_day = utc_hours_by_day
+    start, end = pd.Timestamp(first_day) - pd.Timedelta(days=18), pd.Timestamp(last_day) + pd.Timedelta(days=1)
+    closes = asset_bias(asset, "4h", traded_bars(asset, start, end), end).index
+
+    for day, hours in utc_hours_by_day.items():
+        assert closes[closes.normalize() == day].hour.tolist() == hours
+
+
+@pytest.mark.parametrize(
+    ("asset", "utc_hour_by_day"),
+    [
+        ("BTCUSDT", {"2025-03-07": 0, "2025-03-11": 0}),
+        ("EURUSD", {"2025-03-07": 22, "2025-03-11": 21}),
+        ("MNQ", {"2025-03-07": 23, "2025-03-11": 22}),
+        ("EURUSD", {"2024-10-31": 21, "2024-11-05": 22}),
+        ("MNQ", {"2024-10-31": 22, "2024-11-05": 23}),
+    ],
+)
+def test_1d_bars_start_at_the_market_session_start_on_both_sides_of_a_clock_change(asset, utc_hour_by_day):
+    first_day, last_day = utc_hour_by_day
+    start, end = pd.Timestamp(first_day) - pd.Timedelta(days=90), pd.Timestamp(last_day) + pd.Timedelta(days=1)
+    closes = asset_bias(asset, "1d", traded_bars(asset, start, end), end).index
+
+    for day, hour in utc_hour_by_day.items():
+        assert closes[closes.normalize() == day].hour.tolist() == [hour]
+
+
+@pytest.mark.parametrize(
+    ("asset", "bias_timeframe", "start", "close", "next_close"),
+    [
+        ("BTCUSDT", "4h", "2025-02-18", "2025-03-11 00:00", "2025-03-11 04:00"),
+        ("EURUSD", "4h", "2025-02-18", "2025-03-07 02:00", "2025-03-07 06:00"),
+        ("EURUSD", "4h", "2025-02-18", "2025-03-11 01:00", "2025-03-11 05:00"),
+        ("MNQ", "4h", "2025-02-18", "2025-03-11 02:00", "2025-03-11 06:00"),
+        ("BTCUSDT", "1d", "2024-12-01", "2025-03-11 00:00", "2025-03-12 00:00"),
+        ("EURUSD", "1d", "2024-12-01", "2025-03-06 22:00", "2025-03-07 22:00"),
+        ("EURUSD", "1d", "2024-12-01", "2025-03-11 21:00", "2025-03-12 21:00"),
+    ],
+)
+def test_a_signal_around_a_session_aligned_close_reads_the_last_closed_bar(asset, bias_timeframe, start, close, next_close):
+    close, next_close = pd.Timestamp(close), pd.Timestamp(next_close)
+    bars = traded_bars(asset, start, next_close)
+    bars.loc[close - FIVE_MINUTES, "close"] = 150.0
+    bars.loc[close:, "close"] = 50.0
+    values = bias_values(bars, bias_timeframe, ("close_ema50",), load_assets()[asset], next_close)
+    around = [close - FIVE_MINUTES, close, close + FIVE_MINUTES, next_close - FIVE_MINUTES, next_close, next_close + FIVE_MINUTES]
+
+    read = bias_at(values, "close_ema50", pd.DatetimeIndex(around))
+
+    np.testing.assert_array_equal(read, [FLAT, LONG, LONG, LONG, SHORT, SHORT])
+
+
+@pytest.mark.parametrize(("bias_timeframe", "start"), [("4h", "2025-02-18"), ("1d", "2024-12-01")])
+def test_a_session_aligned_bar_closes_at_its_scheduled_end_after_the_market_has_halted(bias_timeframe, start):
+    halt, close = pd.Timestamp("2025-03-11 21:00"), pd.Timestamp("2025-03-11 22:00")
+    bars = traded_bars("MNQ", start, halt)
+
+    assert asset_bias("MNQ", bias_timeframe, bars, close).index[-1] == close
+    assert asset_bias("MNQ", bias_timeframe, bars, close - FIVE_MINUTES).index[-1] < halt
+
+
+@pytest.mark.parametrize("bias_timeframe", ["4h", "1d"])
+def test_bars_after_the_end_change_no_session_aligned_value(bias_timeframe):
+    bars = traded_bars("EURUSD", "2025-01-01", "2025-06-01")
+    bars["close"] = 100.0 + np.arange(len(bars)) % 7
+    end = pd.Timestamp("2025-05-01 12:00")
+
+    pd.testing.assert_series_equal(
+        asset_bias("EURUSD", bias_timeframe, bars, end), asset_bias("EURUSD", bias_timeframe, bars[bars.index < end], end), check_freq=False
+    )
+
+
+@pytest.mark.parametrize(
+    ("asset", "day", "utc_hours"),
+    [("MNQ", "2025-03-09", [3, 7, 10, 14, 18, 22]), ("EURUSD", "2024-11-03", [1, 5, 10, 14, 18, 22])],
+)
+def test_4h_bars_follow_the_local_clock_when_a_clock_change_hits_their_boundary(asset, day, utc_hours):
+    end = pd.Timestamp(day) + pd.Timedelta(days=1)
+    bars = traded_bars("BTCUSDT", end - pd.Timedelta(days=20), end)
+
+    closes = asset_bias(asset, "4h", bars, end).index
+
+    assert closes[closes.normalize() == day].hour.tolist() == utc_hours
+
+
+@pytest.mark.parametrize(("bias_timeframe", "minutes"), [("4h", 240), ("1d", 1440)])
+def test_indicators_do_not_restart_at_a_roll(test_asset_cfg, bias_timeframe, minutes):
+    bars = minute_bars([100.0] * 50 + [200.0], minutes)
+    bars["contract"] = np.where(bars["close"] == 100.0, "MNQH5", "MNQM5")
+
+    assert close_ema50(bars, test_asset_cfg, bias_timeframe).tolist() == [FLAT, LONG]
+
+
+@pytest.mark.parametrize("asset", ["BTCUSDT", "EURUSD", "MNQ"])
+@pytest.mark.parametrize(("bias_timeframe", "end"), [("4h", "2025-03-28"), ("1d", "2025-06-28")])
+def test_cutting_the_bars_inside_an_open_session_aligned_bar_changes_no_earlier_value(asset, bias_timeframe, end):
+    bars = traded_bars(asset, "2025-02-11", end)
+    bars["close"] = 1_000 + np.cumsum(np.random.default_rng(0).integers(-4, 5, len(bars))) * 0.25
+    full = asset_bias(asset, bias_timeframe, bars, end)
+    assert {LONG, SHORT} <= set(full)
+    for cut in np.random.default_rng(1).integers(len(bars) * 2 // 3, len(bars), 10):
+        kept = bars.iloc[:cut]
+        cut_end = kept.index[-1] + FIVE_MINUTES
+        pd.testing.assert_series_equal(
+            asset_bias(asset, bias_timeframe, kept, cut_end), full[full.index <= cut_end], check_freq=False
         )

@@ -4,19 +4,45 @@ import numpy as np
 import pandas as pd
 
 from .bias_methods import BIAS_METHODS
-from .data import bar_closes, resample_data
+from .data import RESAMPLE_AGG, bar_closes, resample_data, session_offset
 from .models import AssetConfig
 from .settings import TIMEFRAMES
 
 
-BIAS_TIMEFRAMES = {"1m": ("5m", "15m"), "2m": ("15m", "1h"), "5m": ("15m", "1h")}
+BIAS_TIMEFRAMES = {
+    "1m": ("5m", "15m"),
+    "2m": ("15m", "1h"),
+    "5m": ("15m", "1h"),
+    "10m": ("1h", "4h"),
+    "15m": ("1h", "4h"),
+    "30m": ("4h", "1d"),
+    "1h": ("4h", "1d"),
+}
+FOUR_HOURS = pd.Timedelta(hours=4)
 BARS_UNTIL_AVAILABLE = 50
 
 
+def _four_hour_bars(bars: pd.DataFrame, asset_cfg: AssetConfig) -> pd.DataFrame:
+    offset = session_offset(asset_cfg.session_start)
+    local = bars.index.tz_localize("UTC").tz_convert(asset_cfg.session_timezone).tz_localize(None)
+    resampled = bars.groupby((local - offset).floor(FOUR_HOURS)).agg(RESAMPLE_AGG)
+    local_closes = resampled.index + offset + FOUR_HOURS
+    closes = local_closes.tz_localize(
+        asset_cfg.session_timezone, ambiguous=np.ones(len(local_closes), dtype=bool), nonexistent="shift_forward"
+    )
+    return resampled.set_axis(closes.tz_convert("UTC").tz_localize(None))
+
+
+def _bars_at_closes(bars: pd.DataFrame, bias_timeframe: str, asset_cfg: AssetConfig) -> pd.DataFrame:
+    if bias_timeframe == "4h":
+        return _four_hour_bars(bars, asset_cfg)
+    resampled = resample_data(bars, TIMEFRAMES[bias_timeframe], asset_cfg)
+    return resampled.set_axis(bar_closes(resampled.index, bias_timeframe, asset_cfg))
+
+
 def bias_bars(bars: pd.DataFrame, bias_timeframe: str, asset_cfg: AssetConfig, end: pd.Timestamp) -> pd.DataFrame:
-    resampled = resample_data(bars[["open", "high", "low", "close", "volume"]], TIMEFRAMES[bias_timeframe], asset_cfg)
-    closes = bar_closes(resampled.index, bias_timeframe, asset_cfg)
-    return resampled.set_axis(closes)[closes <= end]
+    at_closes = _bars_at_closes(bars[["open", "high", "low", "close", "volume"]], bias_timeframe, asset_cfg)
+    return at_closes[at_closes.index <= end]
 
 
 def bias_values(

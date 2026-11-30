@@ -27,7 +27,7 @@ ROW_NAMES = ["Baseline", "With", "With + flat", "Against", "Flat"]
 
 @pytest.fixture
 def minute_cfg(test_asset_cfg):
-    return replace(test_asset_cfg, bars_per_year={"1m": 100_000, "2m": 50_000, "5m": 20_000, "1h": 1_700, "1d": 252})
+    return replace(test_asset_cfg, bars_per_year={"1m": 100_000, "2m": 50_000, "5m": 20_000, "10m": 10_000, "15m": 7_000, "30m": 3_400, "1h": 1_700, "1d": 252})
 
 
 def rising_with_a_fall(start=HISTORY_START) -> pd.DataFrame:
@@ -112,7 +112,13 @@ def page_rows(bundle) -> list[dict[str, str]]:
     return [dict(zip(headers, re.findall(r"<td>(.*?)</td>", row))) for row in re.findall(r"<tr>(<td>.*?)</tr>", html)]
 
 
-@pytest.mark.parametrize(("high_timeframe", "near", "far"), [("1m", "5m", "15m"), ("2m", "15m", "1h"), ("5m", "15m", "1h")])
+@pytest.mark.parametrize(
+    ("high_timeframe", "near", "far"),
+    [
+        ("1m", "5m", "15m"), ("2m", "15m", "1h"), ("5m", "15m", "1h"), ("10m", "1h", "4h"),
+        ("15m", "1h", "4h"), ("30m", "4h", "1d"), ("1h", "4h", "1d"),
+    ],
+)
 def test_bias_page_shows_every_row_of_the_near_and_far_bias_timeframes(run, high_timeframe, near, far):
     result = run(rising_with_a_fall(), high_timeframe=high_timeframe, bias="close_ema50")
 
@@ -141,6 +147,14 @@ def test_a_signal_is_unavailable_until_fifty_bias_bars_have_closed(run, bars_bef
     result = run(rising_with_a_fall(start), bias="close_ema50")
 
     assert [row["Unavailable"] for row in page_rows(result.bundle)] == [near_unavailable] * 5 + ["6"] * 5
+
+
+def test_4h_and_1d_bias_bars_are_available_from_history_before_the_period(run):
+    result = run(rising_with_a_fall(PERIOD_START - pd.Timedelta(days=50)), high_timeframe="30m", bias="close_ema50")
+
+    rows = page_rows(result.bundle)
+    assert {row["Unavailable"] for row in rows} == {"0"}
+    assert [int(row["Signals"]) for row in rows] == [6, 4, 4, 2, 0, 6, 6, 6, 0, 0]
 
 
 def test_bars_after_the_loaded_period_change_no_row(run):
@@ -220,7 +234,7 @@ def test_each_high_timeframe_reads_its_own_bias_timeframes_from_shared_data(run)
         ({"bias": "close_ema20"}, "--bias must use close_ema50, or all; got: close_ema20"),
         ({"bias": "close_ema50,nope"}, "--bias must use close_ema50, or all; got: nope"),
         ({"bias": ","}, "--bias must use close_ema50, or all; got: ,"),
-        ({"bias": "close_ema50", "high_timeframe": "5m,15m,1h"}, "--bias supports high timeframes 1m, 2m, 5m; got: 15m, 1h"),
+        ({"bias": "close_ema50", "high_timeframe": "1h,1d"}, "--bias supports high timeframes 1m, 2m, 5m, 10m, 15m, 30m, 1h; got: 1d"),
         ({"bias": "close_ema50", "oos_start": "2021-01-02"}, "--bias cannot be combined with a split"),
         ({"bias": "close_ema50", "oos_fraction": 0.5}, "--bias cannot be combined with a split"),
     ],
