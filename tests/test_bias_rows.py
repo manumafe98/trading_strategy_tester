@@ -231,14 +231,19 @@ def test_unsorted_signals_keep_their_own_bias(run_batch):
     assert result.simulated[1] == [(1, "long"), (6, "short")]
 
 
-def test_signals_at_the_same_time_compete_in_the_order_of_the_normal_run(run_batch):
-    signals = pd.concat([long_at(*range(12)).assign(stop=99.0 - tie / 10) for tie in range(5)])
+def test_the_first_listed_of_the_signals_at_the_same_time_trades_in_every_row(run_batch):
+    longs, shorts = long_at(*range(12)), short_at(*range(12))
+    signals = pd.concat(
+        [side.assign(stop=side["stop"] + offset) for tie in range(5) for side, offset in ((longs, -tie / 10), (shorts, tie / 10))]
+    )
 
-    result = run_batch(rising_bars(), signals, bias_from((INDEX[0], LONG)))
+    result = run_batch(rising_bars(), signals, bias_from((INDEX[2], LONG)))
 
-    normal_run, with_row, *_ = result.stops
-    assert len(normal_run) == 12
-    assert with_row == normal_run
+    normal_run, baseline, with_row, with_or_flat, against, flat = result.stops
+    assert normal_run == [99.0] * 12
+    assert baseline == with_row == with_or_flat == [99.0] * 10
+    assert against == [101.0] * 10
+    assert flat == []
 
 
 def test_a_batch_without_signals_has_empty_rows(run_batch):

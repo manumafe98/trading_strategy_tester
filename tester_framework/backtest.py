@@ -102,7 +102,7 @@ def normalize_signals(signals: pd.DataFrame) -> pd.DataFrame:
         signals["plot_start_time"] = pd.to_datetime(signals["plot_start_time"])
     signals = signals.dropna(subset=["time", "side", "stop"]).copy()
     signals["side"] = signals["side"].map(Side)
-    return signals.sort_values("time")
+    return signals.sort_values("time", kind="stable")
 
 
 def signal_entry_bars(signals: pd.DataFrame, index: pd.DatetimeIndex) -> np.ndarray:
