@@ -15,9 +15,12 @@ import pandas as pd
 
 from .analytics import format_duration
 from .backtest import INTRABAR_RULES, TARGET_FILLS, result_columns, risk_for, risk_reward_ratios, validate_calendar_filters
+from .bias_methods import BIAS_METHODS, parse_bias_methods
+from .bias_page import write_bias_html
+from .bias_values import BIAS_TIMEFRAMES, bias_values, methods_with_rows
 from .cli import RunConfig, days_arg, months_arg
-from .data import BAR_DURATIONS, load_data, load_financing, read_local_csv, require_ask_columns, time_period_args
-from .models import OPERATIONS, IntrabarRule, StopDistanceLimits, TargetFill
+from .data import BAR_DURATIONS, bar_closes, load_data, load_financing, load_history, read_local_csv, require_ask_columns, time_period_args
+from .models import OPERATIONS, AssetConfig, IntrabarRule, StopDistanceLimits, TargetFill
 from .reports import fill_rule_tags, format_metric, reset_output_dirs, write_results_html
 from .runner import batch_label, cache_data, run_variants
 from .sessions import SessionSpec, parse_sessions
@@ -244,6 +247,24 @@ def validate_required_flags(strategies: dict[str, object], sessions: list[Sessio
         raise ValueError("\n".join(errors))
 
 
+def load_bias(
+    asset: str, asset_cfg: AssetConfig, methods: tuple[str, ...], timeframes: list[str], low_timeframe: str, data: pd.DataFrame
+) -> dict[str, dict[str, pd.DataFrame]]:
+    end = bar_closes(data.index[-1:], low_timeframe, asset_cfg)[0]
+    history = load_history(asset, asset_cfg)
+    history = history[history.index < end]
+    bias_timeframes = dict.fromkeys(itertools.chain.from_iterable(BIAS_TIMEFRAMES[timeframe] for timeframe in timeframes))
+    values = {bias_timeframe: bias_values(history, bias_timeframe, methods, asset_cfg, end) for bias_timeframe in bias_timeframes}
+    return {
+        timeframe: {
+            bias_timeframe: values[bias_timeframe][with_rows]
+            for bias_timeframe in BIAS_TIMEFRAMES[timeframe]
+            if (with_rows := methods_with_rows(methods, timeframe, bias_timeframe))
+        }
+        for timeframe in timeframes
+    }
+
+
 def run(config: RunConfig) -> None:
     started = perf_counter()
     asset_configs = load_assets()
@@ -288,6 +309,7 @@ def run(config: RunConfig) -> None:
             select_top=DEFAULT_SELECT_TOP if config.select_top is None else config.select_top,
         )
         validate_selection_args(config.select_by, config.select_top)
+    bias_methods = parse_bias_methods(config.bias)
     if config.trade_html is not None and (
         isinstance(config.trade_html, bool) or not isinstance(config.trade_html, int) or config.trade_html < 0
     ):
@@ -367,6 +389,7 @@ def run(config: RunConfig) -> None:
                         except ValueError as exc:
                             raise ValueError(f"{asset} {data_timeframe}: {exc}") from None
                         splits.append(Split.from_index(asset, data_timeframe, data.index, cutoff))
+                    bias = load_bias(asset, asset_cfg, bias_methods, timeframes, data_timeframe, data) if bias_methods else {}
                     if not outputs_reset:
                         reset_output_dirs()
                         outputs_reset = True
@@ -401,6 +424,7 @@ def run(config: RunConfig) -> None:
                                     intrabar=config.intrabar,
                                     strategy_params=params,
                                     params_label=params_label(defaults, params),
+                                    bias=bias.get(timeframe, {}),
                                 )
                             )
                     del data
@@ -464,6 +488,8 @@ def run(config: RunConfig) -> None:
         for column in console.columns:
             console[column] = console[column].map(lambda value, column=column: format_metric(column, value))
         result_path = write_results_html(table, config, columns, splits)
+        if bias_methods:
+            write_bias_html(table, columns, result_path.parent, split=split_mode)
     finally:
         status.close()
 
@@ -522,6 +548,11 @@ def parser() -> argparse.ArgumentParser:
         "--stop_distance",
         metavar="RANGE,...",
         help="comma list of stop distance limits, each its own variant, optionally tagged ASSET=, e.g. 0.1-0.5%%,EURUSD=5-20pips or 0.2%%+; default no limits",
+    )
+    p.add_argument(
+        "--bias",
+        metavar="METHOD,...",
+        help=f"also backtest each variant on the signals in each relation to a bias: comma list of {', '.join(BIAS_METHODS)}, or all",
     )
     p.add_argument("--capital", type=float, default=10000)
     p.add_argument("--with_costs", action="store_true")
@@ -609,6 +640,7 @@ def main() -> None:
             low_timeframe=args.low_timeframe,
             max_variants=args.max_variants,
             stop_distance=args.stop_distance,
+            bias=args.bias,
         )
         run(config)
     except (FileNotFoundError, RuntimeError, ValueError) as exc:

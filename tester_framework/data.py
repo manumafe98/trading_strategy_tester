@@ -14,8 +14,8 @@ from .settings import TIMEFRAMES, default_data_dir
 
 
 __all__ = [
-    "ASK_COLUMNS", "ASK_ESTIMATED", "BAR_DURATIONS", "bar_closes", "load_data", "load_financing", "market_session_starts", "normalize_data",
-    "reject_ask_below_bid", "require_ask_columns", "session_labels", "time_period_args",
+    "ASK_COLUMNS", "ASK_ESTIMATED", "BAR_DURATIONS", "bar_closes", "load_data", "load_financing", "load_history", "market_session_starts",
+    "normalize_data", "reject_ask_below_bid", "require_ask_columns", "session_labels", "session_offset", "time_period_args",
 ]
 OHLCV = ["open", "high", "low", "close", "volume"]
 ASK_COLUMNS = ["ask_open", "ask_high", "ask_low", "ask_close"]
@@ -96,19 +96,19 @@ def normalize_data(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _session_offset(session_start: str) -> pd.Timedelta:
+def session_offset(session_start: str) -> pd.Timedelta:
     value = time.fromisoformat(session_start)
     return pd.Timedelta(hours=value.hour, minutes=value.minute, seconds=value.second)
 
 
 def session_labels(index, timezone: str, session_start: str) -> pd.DatetimeIndex:
     local = pd.DatetimeIndex(pd.to_datetime(index, utc=True)).tz_convert(timezone).tz_localize(None)
-    return (local - _session_offset(session_start)).normalize()
+    return (local - session_offset(session_start)).normalize()
 
 
 def market_session_starts(labels: pd.DatetimeIndex, asset_cfg: AssetConfig) -> pd.DatetimeIndex:
     return (
-        (pd.DatetimeIndex(labels) + _session_offset(asset_cfg.session_start))
+        (pd.DatetimeIndex(labels) + session_offset(asset_cfg.session_start))
         .tz_localize(asset_cfg.session_timezone, ambiguous="raise", nonexistent="raise")
         .tz_convert("UTC")
         .tz_localize(None)
@@ -127,7 +127,7 @@ def resample_data(df: pd.DataFrame, rule: str | None, asset_cfg: AssetConfig | N
         agg = RESAMPLE_AGG | {column: how for column, how in OPTIONAL_RESAMPLE_AGG.items() if column in df}
         if rule == "1D" and asset_cfg is not None:
             df = df.copy()
-            offset = _session_offset(asset_cfg.session_start)
+            offset = session_offset(asset_cfg.session_start)
             df.index = (
                 pd.DatetimeIndex(df.index).tz_localize("UTC").tz_convert(asset_cfg.session_timezone).tz_localize(None)
                 - offset
@@ -138,6 +138,11 @@ def resample_data(df: pd.DataFrame, rule: str | None, asset_cfg: AssetConfig | N
             df = df.resample(rule).agg(agg)
         df = df.dropna(subset=["open", "high", "low", "close"])
     return df
+
+
+def load_history(asset: str, asset_cfg: AssetConfig) -> pd.DataFrame:
+    path = local_csv_path(asset, default_data_dir())
+    return read_local_csv(path, asset_cfg.session_timezone, asset_cfg.session_start)
 
 
 def load_data(asset: str, asset_cfg: AssetConfig, timeframe: str, period: str, data_dir: Path | None = None) -> pd.DataFrame:

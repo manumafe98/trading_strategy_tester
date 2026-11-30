@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import NotRequired, TypedDict
+
+import pandas as pd
 
 from .financing import FinancingSchedule
 from .models import AssetConfig, IntrabarRule, StopDistanceLimits, TargetFill
@@ -32,3 +34,4 @@ class VariantBatchTask(TypedDict):
     intrabar: IntrabarRule
     strategy_params: dict[str, object]
     params_label: str
+    bias: NotRequired[dict[str, pd.DataFrame]]

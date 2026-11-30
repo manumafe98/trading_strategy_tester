@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import shutil
 import types
+from collections.abc import Mapping
 from datetime import datetime
 from html import escape as html_escape
 from pathlib import Path
@@ -46,12 +47,17 @@ FILTER_ORDERS = {
     "session": {value: index for index, value in enumerate(SESSION_PRESETS)},
     "exit-mode": {value: index for index, value in enumerate(("fixed", "trailing", "partial"))},
 }
+FILTER_STYLES = Path(__file__).resolve().parent / "templates" / "filters.css"
+FILTER_SCRIPT = Path(__file__).resolve().parent / "templates" / "filters.js"
 RESULTS_TEMPLATE = Path(__file__).resolve().parent / "templates" / "results.html"
 VARIANT_TEMPLATE = Path(__file__).resolve().parent / "templates" / "variant.html"
 TRADE_ROWS_PER_PAGE = 1_000
 TRADE_CHART_BEFORE_BARS = 20
 TRADE_CHART_AFTER_BARS = 20
-__all__ = ["fill_rule_tags", "format_metric", "metric_class", "reset_output_dirs", "write_results_html", "write_trade_html"]
+__all__ = [
+    "FILTER_ORDERS", "FILTER_SPECS", "fill_rule_tags", "filter_assets", "filter_attrs", "format_metric", "metric_class", "render_filters",
+    "reset_output_dirs", "write_results_html", "write_trade_html",
+]
 
 
 def reset_output_dirs() -> None:
@@ -373,30 +379,42 @@ def _filter_text(column: str, value) -> str:
     return str(value)
 
 
-def _filter_attrs(row: pd.Series) -> str:
+def filter_assets() -> dict[str, str]:
+    return {
+        "filter_styles": FILTER_STYLES.read_text(encoding="utf-8"),
+        "filter_script": FILTER_SCRIPT.read_text(encoding="utf-8"),
+    }
+
+
+def filter_attrs(row: Mapping[str, object] | pd.Series, specs: tuple[tuple[str, str, str], ...] = FILTER_SPECS) -> str:
     attrs = []
-    for key, _, column in FILTER_SPECS:
+    for key, _, column in specs:
         value = _filter_text(column, row.get(column))
         attrs.append(f'data-{key}="{html_escape(value, quote=True)}"')
     return " ".join(attrs)
 
 
-def _filter_sort_key(key: str, value: str) -> tuple:
+def _filter_sort_key(key: str, value: str, orders: dict[str, dict[str, int]]) -> tuple:
     if key in {"rr", "risk"}:
         return 0, float(value.removesuffix("%"))
-    order = FILTER_ORDERS.get(key, {})
+    order = orders.get(key, {})
     base = value.partition("=")[0]
     return order.get(base, len(order)), value.casefold()
 
 
-def _render_filters(table: pd.DataFrame) -> str:
+def render_filters(
+    table: pd.DataFrame,
+    specs: tuple[tuple[str, str, str], ...] = FILTER_SPECS,
+    orders: dict[str, dict[str, int]] = FILTER_ORDERS,
+    counted: str = "variants",
+) -> str:
     menus = []
-    for key, label, column in FILTER_SPECS:
+    for key, label, column in specs:
         if column not in table:
             continue
         values = sorted(
-            dict.fromkeys(_filter_text(column, value) for value in table[column]),
-            key=lambda value: _filter_sort_key(key, value),
+            dict.fromkeys(option for value in table[column] for option in _filter_text(column, value).split(",")),
+            key=lambda value: _filter_sort_key(key, value, orders),
         )
         if len(values) < 2:
             continue
@@ -420,7 +438,7 @@ def _render_filters(table: pd.DataFrame) -> str:
     return (
         '<section class="filter-bar" id="filter-bar" aria-label="Variant filters">'
         f'<div class="filter-menus">{"".join(menus)}</div><div class="filter-status">'
-        f'<span id="filter-match-count" aria-live="polite">{count} of {count} variants</span>'
+        f'<span id="filter-match-count" aria-live="polite">{count} of {count} {counted}</span>'
         '<button type="button" id="reset-filters">Reset filters</button></div></section>'
     )
 
@@ -490,7 +508,7 @@ def write_results_html(
             'target="_blank" rel="noopener">View</a></td>'
         )
         rows.append(
-            f'<tr data-variant-id="{original_order}" data-original-order="{original_order}" {_filter_attrs(row)}>'
+            f'<tr data-variant-id="{original_order}" data-original-order="{original_order}" {filter_attrs(row)}>'
             + "".join(cells)
             + details
             + "</tr>"
@@ -544,7 +562,9 @@ def write_results_html(
         title=f"{html_escape(strategy_label)} results",
         strategy=html_escape(strategy_label),
         tags="\n".join(tags),
-        filters=_render_filters(table),
+        bias_link='<a class="details-link" href="bias.html">Bias</a>\n' if config.bias else "",
+        filters=render_filters(table),
+        **filter_assets(),
         columns="".join(_render_header(col, config.with_costs) for col in columns) + "<th>Details</th>",
         rows="\n".join(rows),
         generated=generated,

@@ -102,7 +102,25 @@ def normalize_signals(signals: pd.DataFrame) -> pd.DataFrame:
         signals["plot_start_time"] = pd.to_datetime(signals["plot_start_time"])
     signals = signals.dropna(subset=["time", "side", "stop"]).copy()
     signals["side"] = signals["side"].map(Side)
-    return signals.sort_values("time")
+    return signals.sort_values("time", kind="stable")
+
+
+def signal_entry_bars(signals: pd.DataFrame, index: pd.DatetimeIndex) -> np.ndarray:
+    times = pd.DatetimeIndex(signals["time"])
+    fills_on_signal_bar = signals.reindex(columns=["entry", "stop_entry"]).notna().any(axis=1)
+    return np.where(fills_on_signal_bar, index.searchsorted(times, side="left"), index.searchsorted(times, side="right"))
+
+
+def entries_in_calendar(
+    entry_bars: np.ndarray, index: pd.DatetimeIndex, days: tuple[int, ...], months: tuple[int, ...]
+) -> np.ndarray:
+    if not days and not months:
+        return np.full(len(entry_bars), True)
+    in_data = entry_bars < len(index)
+    times = index[np.minimum(entry_bars, len(index) - 1)]
+    on_day = np.isin(times.weekday, days) if days else in_data
+    in_month = np.isin(times.month, months) if months else in_data
+    return in_data & on_day & in_month
 
 
 def rounded_qty(qty: float, step: float) -> float:
@@ -547,8 +565,6 @@ def run_backtest(
         roll_last_bar[:-1] = contracts[1:] != contracts[:-1]
     roll_last_times = data.index[roll_last_bar]
     roll_times = data.index[1:][roll_last_bar[:-1]]
-    day_filter = set(days)
-    month_filter = set(months)
     try:
         signals = normalize_signals(signals)
     except ValueError as exc:
@@ -560,11 +576,12 @@ def run_backtest(
     if operation == "short_only":
         signals = signals[signals["side"] == Side.SHORT]
 
-    for _, signal in signals.iterrows():
+    entry_indexes = signal_entry_bars(signals, data.index)
+    in_calendar = entries_in_calendar(entry_indexes, data.index, days, months)
+    for (_, signal), entry_i, entry_in_calendar in zip(signals.iterrows(), entry_indexes.tolist(), in_calendar.tolist()):
         close_entry = pd.notna(signal.get("entry"))
         stop_entry = pd.notna(signal.get("stop_entry"))
         fills_on_signal_bar = close_entry or stop_entry
-        entry_i = data.index.searchsorted(signal["time"], side="left" if fills_on_signal_bar else "right")
         if entry_i + int(close_entry) >= bar_count or entry_i <= busy_until:
             discarded_signals += 1
             continue
@@ -576,9 +593,7 @@ def run_backtest(
             discarded_signals += 1
             continue
         entry_time = pd.Timestamp(data.index[entry_i])
-        if (day_filter and entry_time.weekday() not in day_filter) or (
-            month_filter and entry_time.month not in month_filter
-        ):
+        if not entry_in_calendar:
             discarded_signals += 1
             continue
         if session_exit is not None and (not in_window[entry_i] or (close_entry and window_last_bar[entry_i])):

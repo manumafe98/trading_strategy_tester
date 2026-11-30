@@ -1,0 +1,18 @@
+.filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 14px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.filter-menus { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.filter-menu { position: relative; }
+.filter-menu summary { display: flex; align-items: center; gap: 9px; min-width: 112px; padding: 7px 10px; color: var(--sub); background: var(--surface2); border: 1px solid var(--border2); border-radius: 4px; cursor: pointer; font-family: Consolas, 'Cascadia Mono', ui-monospace, monospace; font-size: 11px; list-style: none; }
+.filter-menu summary::-webkit-details-marker { display: none; }
+.filter-menu summary::after { content: "+"; margin-left: auto; color: var(--dim); }
+.filter-menu[open] summary { color: var(--text); border-color: var(--gold); }
+.filter-menu[open] summary::after { content: "-"; color: var(--gold); }
+.filter-selection { color: var(--gold); }
+.filter-options { position: absolute; z-index: 10; top: calc(100% + 6px); left: 0; min-width: 190px; max-width: min(280px, calc(100vw - 36px)); max-height: 280px; overflow-y: auto; padding: 6px; background: var(--surface2); border: 1px solid var(--border2); border-radius: 5px; box-shadow: 0 14px 34px rgba(0,0,0,.38); }
+.filter-option { display: flex; align-items: center; gap: 9px; padding: 7px 8px; color: var(--sub); border-radius: 3px; cursor: pointer; font-family: Consolas, 'Cascadia Mono', ui-monospace, monospace; font-size: 11px; white-space: nowrap; }
+.filter-option:hover { color: var(--text); background: var(--neutral-bg); }
+.filter-option input { accent-color: var(--gold); }
+.filter-status { display: flex; align-items: center; gap: 12px; flex-shrink: 0; font-family: Consolas, 'Cascadia Mono', ui-monospace, monospace; font-size: 11px; color: var(--sub); }
+#reset-filters { padding: 7px 10px; color: var(--sub); background: transparent; border: 1px solid var(--border2); border-radius: 4px; cursor: pointer; font: inherit; }
+#reset-filters:hover { color: var(--text); border-color: var(--sub); }
+#reset-filters:focus-visible, .filter-menu summary:focus-visible { outline: 1px solid var(--gold); outline-offset: 2px; }
+@media (max-width: 720px) { .filter-bar { align-items: stretch; flex-direction: column; } .filter-status { justify-content: space-between; } }
