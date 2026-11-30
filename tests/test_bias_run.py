@@ -23,6 +23,7 @@ HISTORY_START = PERIOD_START - pd.Timedelta(hours=60)
 FALL = PERIOD_START + pd.Timedelta(hours=3)
 HISTORY_END = PERIOD_START + pd.Timedelta(hours=6)
 ROW_NAMES = ["Baseline", "With", "With + flat", "Against", "Flat"]
+METHODS = ("close_ema50", "ema_stack", "rsi50", "macd_hist")
 
 
 @pytest.fixture
@@ -124,6 +125,16 @@ def test_bias_page_shows_every_row_of_the_near_and_far_bias_timeframes(run, high
     }
 
 
+@pytest.mark.parametrize("high_timeframe", ["1m", "2m", "5m"])
+@pytest.mark.parametrize("bias", [*METHODS, "all"])
+def test_each_named_method_has_its_own_rows_under_one_baseline_per_bias_timeframe(run, high_timeframe, bias):
+    rows = page_rows(run(rising_with_a_fall(), high_timeframe=high_timeframe, bias=bias).bundle)
+
+    methods = METHODS if bias == "all" else (bias,)
+    labels = [("", "Baseline"), *((method, name) for method in methods for name in ROW_NAMES[1:])]
+    assert [(row["Method"], row["Row"]) for row in rows] == labels * 2
+
+
 def test_bias_from_history_before_the_period_is_available_from_its_first_bar_and_the_period_does_not_move(run):
     result = run(rising_with_a_fall(), bias="close_ema50")
 
@@ -217,9 +228,9 @@ def test_each_high_timeframe_reads_its_own_bias_timeframes_from_shared_data(run)
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"bias": "close_ema20"}, "--bias must use close_ema50, or all; got: close_ema20"),
-        ({"bias": "close_ema50,nope"}, "--bias must use close_ema50, or all; got: nope"),
-        ({"bias": ","}, "--bias must use close_ema50, or all; got: ,"),
+        ({"bias": "close_ema20"}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, or all; got: close_ema20"),
+        ({"bias": "close_ema50,nope"}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, or all; got: nope"),
+        ({"bias": ","}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, or all; got: ,"),
         ({"bias": "close_ema50", "high_timeframe": "5m,15m,1h"}, "--bias supports high timeframes 1m, 2m, 5m; got: 15m, 1h"),
         ({"bias": "close_ema50", "oos_start": "2021-01-02"}, "--bias cannot be combined with a split"),
         ({"bias": "close_ema50", "oos_fraction": 0.5}, "--bias cannot be combined with a split"),
@@ -238,7 +249,7 @@ def test_run_rejects_an_unsupported_bias_before_loading_data(monkeypatch, minute
 def test_bias_methods_drop_duplicates_and_all_lists_every_method():
     assert parse_bias_methods(None) == ()
     assert parse_bias_methods("close_ema50, close_ema50") == ("close_ema50",)
-    assert parse_bias_methods("all") == parse_bias_methods("close_ema50,all") == ("close_ema50",)
+    assert parse_bias_methods("all") == parse_bias_methods("close_ema50,all") == METHODS
 
 
 def test_bias_flag_defaults_off_and_maps_to_config(monkeypatch):
