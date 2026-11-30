@@ -54,7 +54,7 @@ def run_batch(monkeypatch, tmp_path, five_minute_cfg):
     engine = runner.run_backtest
 
     def run(data, signals, near, far=None, cfg=five_minute_cfg, hooks=None, **overrides):
-        simulated = []
+        simulated, stops = [], []
         generated = []
 
         def generate_signals(*_args, **_kwargs):
@@ -64,6 +64,7 @@ def run_batch(monkeypatch, tmp_path, five_minute_cfg):
         def run_backtest(data, signals, **kwargs):
             metrics, trades = engine(data, signals, **kwargs)
             simulated.append([(data.index.get_loc(trade["entry_time"]), str(trade["side"])) for trade in trades])
+            stops.append([trade["stop"] for trade in trades])
             return metrics, trades
 
         strategy = SimpleNamespace(generate_signals=generate_signals, **(hooks or {}))
@@ -100,7 +101,7 @@ def run_batch(monkeypatch, tmp_path, five_minute_cfg):
             "bias": {"15m": near} if far is None else {"15m": near, "1h": far},
             **overrides,
         }
-        return SimpleNamespace(rows=runner.run_variants(task), simulated=simulated, generated=generated)
+        return SimpleNamespace(rows=runner.run_variants(task), simulated=simulated, stops=stops, generated=generated)
 
     return run
 
@@ -229,6 +230,16 @@ def test_unsorted_signals_keep_their_own_bias(run_batch):
     assert result.simulated[1] == [(1, "long"), (6, "short")]
 
 
+def test_signals_at_the_same_time_compete_in_the_order_of_the_normal_run(run_batch):
+    signals = pd.concat([long_at(*range(12)).assign(stop=99.0 - tie / 10) for tie in range(5)])
+
+    result = run_batch(rising_bars(), signals, bias_from((INDEX[0], LONG)))
+
+    normal_run, with_row, *_ = result.stops
+    assert len(normal_run) == 12
+    assert with_row == normal_run
+
+
 def test_a_batch_without_signals_has_empty_rows(run_batch):
     (row,) = run_batch(rising_bars(), pd.DataFrame(), LONG_THEN_SHORT_THEN_FLAT).rows
 
@@ -236,7 +247,7 @@ def test_a_batch_without_signals_has_empty_rows(run_batch):
 
 
 def test_rows_keep_the_operation_and_do_not_count_the_signals_it_excludes(run_batch):
-    signals = pd.concat([long_at(4), short_at(1, 6)])
+    signals = pd.concat([short_at(1, 6), long_at(4)])
 
     result = run_batch(rising_bars(), signals, bias_from((INDEX[4], SHORT)), operation="long_only")
 

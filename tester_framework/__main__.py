@@ -22,7 +22,7 @@ from .cli import RunConfig, days_arg, months_arg
 from .data import BAR_DURATIONS, bar_closes, load_data, load_financing, load_history, read_local_csv, require_ask_columns, time_period_args
 from .models import OPERATIONS, AssetConfig, IntrabarRule, StopDistanceLimits, TargetFill
 from .reports import fill_rule_tags, format_metric, reset_output_dirs, write_results_html
-from .runner import batch_label, cache_data, run_variants, strategy_columns
+from .runner import batch_label, cache_data, run_variants
 from .sessions import SessionSpec, parse_sessions
 from .split import (
     SELECT_BY, Split, oos_cutoff, rank_variants, selection_tags, split_tags, validate_selection_args, validate_split_args,
@@ -258,11 +258,9 @@ def load_bias(
 ) -> dict[str, dict[str, pd.DataFrame]]:
     end = bar_closes(data.index[-1:], low_timeframe, asset_cfg)[0]
     history = load_history(asset, asset_cfg)
-    history = history.loc[history.index < end, strategy_columns(history.columns)]
+    history = history[history.index < end]
     bias_timeframes = dict.fromkeys(itertools.chain.from_iterable(BIAS_TIMEFRAMES[timeframe] for timeframe in timeframes))
-    values = {
-        bias_timeframe: bias_values(history, bias_timeframe, methods, asset_cfg, end) for bias_timeframe in bias_timeframes
-    }
+    values = {bias_timeframe: bias_values(history, bias_timeframe, methods, asset_cfg, end) for bias_timeframe in bias_timeframes}
     return {timeframe: {bias_timeframe: values[bias_timeframe] for bias_timeframe in BIAS_TIMEFRAMES[timeframe]} for timeframe in timeframes}
 
 
@@ -492,7 +490,7 @@ def run(config: RunConfig) -> None:
         console = table.reindex(columns=columns).copy()
         for column in console.columns:
             console[column] = console[column].map(lambda value, column=column: format_metric(column, value))
-        result_path = write_results_html(table.drop(columns="_bias", errors="ignore"), config, columns, splits)
+        result_path = write_results_html(table, config, columns, splits)
         if bias_methods:
             write_bias_html(table, columns, result_path.parent)
     finally:
