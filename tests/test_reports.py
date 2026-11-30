@@ -378,7 +378,7 @@ def test_filter_options_use_domain_order():
         }
     )
 
-    html = reports._render_filters(table)
+    html = reports.render_filters(table)
 
     def options(key):
         menu = re.search(rf'data-filter-menu="{key}".*?</details>', html, re.S)

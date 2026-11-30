@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -294,6 +295,68 @@ def test_rows_use_the_bid_and_ask_fills_and_the_financing_of_the_main_run(run_ba
     assert trade["financing"] > 0 and trade["spread"] > 0
     assert with_row["Expectancy R"] == row["Expectancy R"][1] == pytest.approx(trade["net_realized_r"])
     assert with_row["Return"] == row["Return"][1] != row["Return"][0]
+
+
+def bars_with_outcomes(*highs_and_lows) -> pd.DataFrame:
+    bars = flat_bars()
+    for bar, high, low in highs_and_lows:
+        bars.loc[INDEX[bar], ["high", "low"]] = high, low
+    return bars
+
+
+def test_rows_show_their_standard_error_win_rate_and_each_side_s_trades(run_batch):
+    bars = bars_with_outcomes((1, 102.0, 100.0), (3, 100.0, 98.0), (5, 100.0, 98.0), (7, 102.0, 100.0))
+    signals = pd.concat([long_at(0, 2, 6), short_at(4)])
+    bias = bias_from((INDEX[0], LONG), (INDEX[4], SHORT), (INDEX[6], LONG), (INDEX[8], FLAT))
+
+    (row,) = run_batch(bars, signals, bias).rows
+
+    with_row = row["_bias"][1]
+    assert (with_row["Trades"], with_row["Win Rate"], with_row["Expectancy R"]) == (4, 75.0, 0.5)
+    assert with_row["Std Error"] == pytest.approx(0.5)
+    assert (with_row["Long"], with_row["Short"]) == (3, 1)
+    assert with_row["Long Expectancy R"] == pytest.approx(1 / 3, abs=1e-4)
+    assert with_row["Short Expectancy R"] == 1.0
+    assert with_row["Return / DD"] == row["Return / DD"] > 0
+
+
+@pytest.mark.parametrize(("signals", "blank"), [((0,), True), ((0, 4), False)])
+def test_the_standard_error_needs_two_trades(run_batch, signals, blank):
+    (row,) = run_batch(rising_bars(), long_at(*signals), bias_from((INDEX[0], LONG))).rows
+
+    assert math.isnan(row["_bias"][1]["Std Error"]) is blank
+
+
+def test_a_row_without_trades_has_no_win_rate_or_expectancy(run_batch):
+    (row,) = run_batch(rising_bars(), long_at(0, 4), bias_from((INDEX[0], LONG))).rows
+
+    against, with_row = row["_bias"][3], row["_bias"][1]
+    assert (against["Row"], against["Trades"]) == ("Against", 0)
+    assert all(math.isnan(against[column]) for column in ("Win Rate", "Expectancy R", "Long Expectancy R", "Short Expectancy R"))
+    assert (with_row["Short"], with_row["Long Expectancy R"]) == (0, 1.0)
+    assert math.isnan(with_row["Short Expectancy R"])
+
+
+def test_every_statistic_of_a_row_is_net_with_costs(run_batch, five_minute_cfg):
+    cfg = replace(five_minute_cfg, costs=replace(fixed_costs(), spread=DataSpread.BID_ASK, financing=Financing.FUNDING))
+    data = bars_with_outcomes((1, 103.0, 100.0), (5, 100.5, 98.0))
+    data = data.assign(**{f"ask_{price}": data[price] + 0.2 for price in ("open", "high", "low", "close")})
+    rates = np.array([0.001])
+    financing = FinancingSchedule(pd.DatetimeIndex([INDEX[10]]), rates, rates)
+
+    (row,) = run_batch(data, long_at(0, 4, 8), bias_from((INDEX[0], LONG)), cfg=cfg, with_costs=True, financing=financing).rows
+
+    with_row = row["_bias"][1]
+    gross, net = (np.array([trade[key] for trade in decode_analytics(row["_analytics"])["trades"]]) for key in ("realized_r", "net_realized_r"))
+    assert with_row["Trades"] == len(net) == 3
+    assert (net < gross).all()
+    assert decode_analytics(row["_analytics"])["trades"][2]["financing"] > 0
+    assert with_row["Std Error"] == pytest.approx(pd.Series(net).std() / math.sqrt(3))
+    assert with_row["Std Error"] != pytest.approx(pd.Series(gross).std() / math.sqrt(3))
+    assert with_row["Expectancy R"] == with_row["Long Expectancy R"] == pytest.approx(net.mean(), abs=1e-4)
+    assert (with_row["Win Rate"], with_row["Return"], with_row["Return / DD"]) == tuple(
+        row[column][1] for column in ("Win Rate", "Return", "Return / DD")
+    )
 
 
 def test_bias_rows_run_no_strategy_metrics_and_write_no_trade_charts(run_batch, tmp_path):
