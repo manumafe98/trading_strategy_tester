@@ -50,12 +50,22 @@ def _previous_range(bars: pd.DataFrame) -> np.ndarray:
     return np.select([closes > bars["previous_high"], closes < bars["previous_low"]], [LONG, SHORT], FLAT)
 
 
+def _majority(*votes: np.ndarray) -> np.ndarray:
+    return np.sign(np.sum(votes, axis=0))
+
+
+def _vote(bars: pd.DataFrame) -> np.ndarray:
+    trend = _majority(_close_ema50(bars), _ema_stack(bars), _rsi50(bars))
+    return _majority(trend, _macd_hist(bars), _previous_range(bars))
+
+
 BIAS_METHODS: dict[str, Callable[[pd.DataFrame], np.ndarray]] = {
     "close_ema50": _close_ema50,
     "ema_stack": _ema_stack,
     "rsi50": _rsi50,
     "macd_hist": _macd_hist,
     PREVIOUS_RANGE: _previous_range,
+    "vote": _vote,
 }
 
 

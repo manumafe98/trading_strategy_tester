@@ -23,7 +23,8 @@ HISTORY_START = PERIOD_START - pd.Timedelta(hours=60)
 FALL = PERIOD_START + pd.Timedelta(hours=3)
 HISTORY_END = PERIOD_START + pd.Timedelta(hours=6)
 ROW_NAMES = ["Baseline", "With", "With + flat", "Against", "Flat"]
-METHODS = ("close_ema50", "ema_stack", "rsi50", "macd_hist", "previous_range")
+METHODS = ("close_ema50", "ema_stack", "rsi50", "macd_hist", "previous_range", "vote")
+METHODS_WITH_FAR_ROWS = ("close_ema50", "ema_stack", "rsi50", "macd_hist", "vote")
 
 
 @pytest.fixture
@@ -150,14 +151,14 @@ def labels(rows) -> list[tuple[str, str, str]]:
 def test_all_methods_share_one_baseline_and_previous_range_has_far_rows_only_for_the_1d_high_timeframe(run, high_timeframe, near, far):
     result = run(rising_with_a_fall(), high_timeframe=high_timeframe, bias="all")
 
-    far_methods = METHODS if high_timeframe == "1d" else METHODS[:-1]
+    far_methods = METHODS if high_timeframe == "1d" else METHODS_WITH_FAR_ROWS
     assert labels(page_rows(result.bundle)) == row_labels(near, *METHODS) + row_labels(far, *far_methods)
     assert f">{len(METHODS) + len(far_methods)} method and bias timeframe pairs compared per variant<" in (
         result.bundle / "bias.html"
     ).read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("method", METHODS[:-1])
+@pytest.mark.parametrize("method", METHODS_WITH_FAR_ROWS)
 def test_a_named_method_has_its_own_rows_on_both_bias_timeframes(run, method):
     rows = page_rows(run(rising_with_a_fall(), bias=method).bundle)
 
@@ -188,6 +189,23 @@ def test_listing_previous_range_changes_no_baseline(run):
     assert [row["Unavailable"] for row in without] == ["6", "6"]
     assert baselines("close_ema50,previous_range") == without
     assert baselines("previous_range") == without[:1]
+
+
+def test_rows_follow_the_order_methods_are_listed_in_without_duplicates(run):
+    rows = page_rows(run(rising_with_a_fall(), bias="rsi50,close_ema50,rsi50").bundle)
+
+    assert labels(rows) == row_labels("15m", "rsi50", "close_ema50") + row_labels("1h", "rsi50", "close_ema50")
+
+
+def test_vote_rows_are_the_same_whatever_other_methods_are_listed(run):
+    def vote_rows(bias):
+        rows = page_rows(run(rising_with_a_fall(), bias=bias).bundle)
+        return [row for row in rows if row["Method"] == "vote"]
+
+    alone = vote_rows("vote")
+
+    assert labels(alone) == row_labels("15m", "vote")[1:] + row_labels("1h", "vote")[1:]
+    assert vote_rows("close_ema50,vote") == vote_rows("all") == alone
 
 
 def test_bias_from_history_before_the_period_is_available_from_its_first_bar_and_the_period_does_not_move(run):
@@ -297,10 +315,10 @@ def test_bias_adds_only_its_page_and_link_and_leaves_every_normal_result_unchang
         return bias_rows, (str(result.rows), analytics, charts, console), files
 
     no_bias_rows, normal, files = outcome()
-    bias_rows, normal_with_bias, files_with_bias = outcome(bias="close_ema50")
+    bias_rows, normal_with_bias, files_with_bias = outcome(bias="all")
 
     assert no_bias_rows == [None] * 7
-    assert all(len(rows) == 10 for rows in bias_rows)
+    assert [len(rows) for rows in bias_rows] == [46] * 7
     assert normal_with_bias == normal
     assert files_with_bias.pop("bias.html")
     link = '<a class="details-link" href="bias.html">Bias</a>\n'
@@ -330,9 +348,10 @@ def test_each_high_timeframe_reads_its_own_bias_timeframes_from_shared_data(run)
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"bias": "close_ema20"}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, previous_range, or all; got: close_ema20"),
-        ({"bias": "close_ema50,nope"}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, previous_range, or all; got: nope"),
-        ({"bias": ","}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, previous_range, or all; got: ,"),
+        ({"bias": "close_ema20"}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, previous_range, vote, or all; got: close_ema20"),
+        ({"bias": "close_ema50,nope"}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, previous_range, vote, or all; got: nope"),
+        ({"bias": "all,nope"}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, previous_range, vote, or all; got: nope"),
+        ({"bias": ","}, "--bias must use close_ema50, ema_stack, rsi50, macd_hist, previous_range, vote, or all; got: ,"),
         ({"bias": "close_ema50", "oos_start": "2021-01-02"}, "--bias cannot be combined with a split"),
         ({"bias": "close_ema50", "oos_fraction": 0.5}, "--bias cannot be combined with a split"),
     ],
@@ -350,6 +369,7 @@ def test_run_rejects_an_unsupported_bias_before_loading_data(monkeypatch, minute
 def test_bias_methods_drop_duplicates_and_all_lists_every_method():
     assert parse_bias_methods(None) == ()
     assert parse_bias_methods("close_ema50, close_ema50") == ("close_ema50",)
+    assert parse_bias_methods("vote,close_ema50, vote,macd_hist,close_ema50") == ("vote", "close_ema50", "macd_hist")
     assert parse_bias_methods("all") == parse_bias_methods("close_ema50,all") == METHODS
 
 
