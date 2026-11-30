@@ -8,7 +8,7 @@ import pandas as pd
 
 from .analytics import analyze_trades, break_even_cost_multiplier, encode_analytics, estimated_ask_trades, strategy_metrics
 from .backtest import add_trade_counts, run_backtest
-from .bias_rows import BiasTimeframeSignals, bias_row, out_of_sample_values, split_signals
+from .bias_rows import BiasTimeframeSignals, RowSignals, bias_row, out_of_sample_values, row_statistics, split_signals
 from .bias_selection import select_bias
 from .data import ASK_COLUMNS, ASK_ESTIMATED
 from .models import StopDistanceLimits
@@ -100,18 +100,26 @@ def _bias_rows(
     task: VariantBatchTask,
     data: pd.DataFrame,
     groups: list[BiasTimeframeSignals],
-    variant: tuple[float, str, StopDistanceLimits | None],
+    settings: tuple[float, str, StopDistanceLimits | None],
     normal_result: tuple[dict, list[dict]],
 ) -> list[dict[str, object]]:
     oos_cutoff = task["oos_cutoff"]
+
+    def measure(row: RowSignals) -> tuple[dict[str, object], dict[str, object]]:
+        metrics, trades = normal_result if row.kept.all() else _backtest(task, data, row.signals, *settings)
+        statistics = row_statistics(metrics, trades, task["with_costs"], oos_cutoff)
+        return statistics, {} if oos_cutoff is None else out_of_sample_values(metrics, trades, task["with_costs"], oos_cutoff)
+
+    measured = {}
     rows, out_of_sample = [], []
     for group in groups:
         for row in (group.baseline, *group.rows):
-            reuses_normal_result = row is group.baseline and group.all_available
-            result = normal_result if reuses_normal_result else _backtest(task, data, row.signals, *variant)
-            rows.append(bias_row(group, row, *result, task["with_costs"], oos_cutoff))
-            if oos_cutoff is not None:
-                out_of_sample.append(out_of_sample_values(*result, task["with_costs"], oos_cutoff))
+            kept = row.kept.tobytes()
+            if kept not in measured:
+                measured[kept] = measure(row)
+            statistics, out_of_sample_statistics = measured[kept]
+            rows.append(bias_row(group, row, statistics))
+            out_of_sample.append(out_of_sample_statistics)
     if oos_cutoff is None:
         return rows
     selection = select_bias(rows)
@@ -190,8 +198,8 @@ def _run_variant(
     row["_strategy_metrics"] = custom_metrics
     row["_strategy_params"] = task["strategy_params"]
     if bias_groups:
-        variant = (risk_reward_ratio, exit_mode, stop_distance_limits)
-        row["_bias"] = _bias_rows(task, data, bias_groups, variant, (metrics, trades))
+        settings = (risk_reward_ratio, exit_mode, stop_distance_limits)
+        row["_bias"] = _bias_rows(task, data, bias_groups, settings, (metrics, trades))
     return row
 
 

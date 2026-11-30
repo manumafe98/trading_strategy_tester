@@ -157,7 +157,28 @@ def test_unavailable_signals_are_left_out_of_every_row_and_counted(run_batch):
     assert bias_table(row) == [("Baseline", 2, 2), ("With", 2, 2), ("With + flat", 2, 2), ("Against", 0, 0), ("Flat", 0, 0)]
     assert bias_table(row, "Unavailable") == [(1,)] * 5
     assert result.simulated[1] == [(5, "long"), (9, "long")]
-    assert len(result.simulated) == 1 + 5
+    assert len(result.simulated) == 1 + 2
+
+
+def test_rows_with_the_same_signals_are_simulated_once_per_variant(run_batch):
+    near = bias_from((INDEX[0], LONG), (INDEX[4], SHORT))
+    far = bias_from((INDEX[4], SHORT))
+
+    result = run_batch(rising_bars(), long_at(0, 4), near, far, variants=((1, "fixed", None), (2, "fixed", None)))
+
+    assert result.simulated == [[(1, "long"), (5, "long")], [(1, "long")], [(5, "long")], []] * 2
+    assert bias_table(result.rows[0], "Bias TF", "Row", "Signals", "Trades", "Unavailable") == [
+        *(("15m", name, signals, signals, 0) for name, signals in zip(ROW_NAMES, (2, 1, 1, 1, 0))),
+        *(("1h", name, signals, signals, 1) for name, signals in zip(ROW_NAMES, (1, 0, 0, 1, 0))),
+    ]
+    assert [(row["_bias"][1]["Expectancy R"], row["RR"]) for row in result.rows] == [(1.0, "1"), (2.0, "2")]
+
+
+def test_rows_with_every_signal_reuse_the_normal_result(run_batch):
+    result = run_batch(rising_bars(), pd.concat([long_at(0, 4), short_at(8)]), bias_from((INDEX[0], LONG)), operation="long_only")
+
+    assert result.simulated == [[(1, "long"), (5, "long")], []]
+    assert bias_table(result.rows[0]) == list(zip(ROW_NAMES, (2, 2, 2, 0, 0), (2, 2, 2, 0, 0)))
 
 
 def test_the_baseline_is_shared_by_the_methods_of_one_bias_timeframe(run_batch):
@@ -165,7 +186,7 @@ def test_the_baseline_is_shared_by_the_methods_of_one_bias_timeframe(run_batch):
 
     result = run_batch(rising_bars(), long_at(0, 4, 8), bias)
 
-    assert len(result.simulated) == 1 + 1 + 2 * 4
+    assert len(result.simulated) == 1 + 2
     assert bias_table(result.rows[0], "Method", "Row", "Trades") == [
         ("", "Baseline", 2),
         *(("close_ema50", name, trades) for name, trades in zip(ROW_NAMES[1:], (2, 2, 0, 0))),
@@ -233,9 +254,9 @@ def test_the_first_listed_of_the_signals_at_the_same_time_trades_in_every_row(ru
 
     result = run_batch(rising_bars(), signals, bias_from((INDEX[2], LONG)))
 
-    normal_run, baseline, with_row, with_or_flat, against, flat = result.stops
+    normal_run, baseline, with_row, against, flat = result.stops
     assert normal_run == [99.0] * 12
-    assert baseline == with_row == with_or_flat == [99.0] * 10
+    assert baseline == with_row == [99.0] * 10
     assert against == [101.0] * 10
     assert flat == []
 
@@ -400,7 +421,7 @@ def test_with_a_split_signals_unavailable_only_out_of_sample_are_not_counted_but
     result = run_batch(rising_bars(), long_at(8), bias_from(), oos_cutoff=6)
 
     assert bias_table(result.rows[0], "Signals", "Unavailable")[0] == (0, 0)
-    assert result.simulated == [[(9, "long")], *[[]] * 5]
+    assert result.simulated == [[(9, "long")], []]
 
 
 def test_with_a_split_every_statistic_is_in_sample_and_a_spanning_trade_counts_as_in_sample(run_batch):

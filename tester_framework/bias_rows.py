@@ -30,14 +30,18 @@ class BiasRelation(StrEnum):
 class RowSignals:
     method: str
     name: str
-    signals: pd.DataFrame
-    counted: int
+    traded: pd.DataFrame
+    kept: np.ndarray
+    signal_count: int
+
+    @property
+    def signals(self) -> pd.DataFrame:
+        return self.traded[self.kept]
 
 
 @dataclass(frozen=True)
 class BiasTimeframeSignals:
     bias_timeframe: str
-    all_available: bool
     unavailable: int
     baseline: RowSignals
     rows: list[RowSignals]
@@ -76,10 +80,10 @@ def split_signals(
     traded, normalized = _traded_signals(signals, operation)
     starts = _own_bar_starts(normalized["time"], index)
     side_signs = normalized["side"].map({Side.LONG: LONG, Side.SHORT: SHORT}).to_numpy(dtype=float, na_value=np.nan)
-    counted = np.full(len(traded), True) if oos_cutoff is None else signal_entry_bars(normalized, index) < oos_cutoff
+    in_sample = np.full(len(traded), True) if oos_cutoff is None else signal_entry_bars(normalized, index) < oos_cutoff
 
-    def row_signals(method: str, name: str, mask: np.ndarray) -> RowSignals:
-        return RowSignals(method, name, traded[mask], int((mask & counted).sum()))
+    def row_signals(method: str, name: str, kept: np.ndarray) -> RowSignals:
+        return RowSignals(method, name, traded, kept, int((kept & in_sample).sum()))
 
     groups = []
     for bias_timeframe, values in bias.items():
@@ -90,9 +94,7 @@ def split_signals(
             for relation, mask in _relation_masks(side_signs, bias_at(values, method, starts)).items()
         ]
         groups.append(
-            BiasTimeframeSignals(
-                bias_timeframe, bool(available.all()), int((~available & counted).sum()), row_signals("", BASELINE, available), rows
-            )
+            BiasTimeframeSignals(bias_timeframe, int((~available & in_sample).sum()), row_signals("", BASELINE, available), rows)
         )
     return groups
 
@@ -113,9 +115,7 @@ def _when_traded(stats: dict, column: str) -> float:
     return stats[column] if stats["Trades"] else math.nan
 
 
-def bias_row(
-    group: BiasTimeframeSignals, row: RowSignals, metrics: dict, trades: list[dict], with_costs: bool, oos_cutoff: int | None = None
-) -> dict[str, object]:
+def row_statistics(metrics: dict, trades: list[dict], with_costs: bool, oos_cutoff: int | None = None) -> dict[str, object]:
     value_key = _value_key(with_costs)
     if oos_cutoff is not None:
         trades = [trade for trade in trades if entered_in_sample(trade, oos_cutoff)]
@@ -123,10 +123,6 @@ def bias_row(
     stats = trade_stats(trades, value_key=value_key)
     long, short = (trade_stats([trade for trade in trades if trade["side"] == side], value_key=value_key) for side in (Side.LONG, Side.SHORT))
     return {
-        "Method": row.method,
-        "Bias TF": group.bias_timeframe,
-        "Row": row.name,
-        "Signals": row.counted,
         "Trades": stats["Trades"],
         "Win Rate": _when_traded(stats, "Win Rate"),
         "Expectancy R": _when_traded(stats, "Expectancy R"),
@@ -137,8 +133,18 @@ def bias_row(
         "Long Expectancy R": _when_traded(long, "Expectancy R"),
         "Short": short["Trades"],
         "Short Expectancy R": _when_traded(short, "Expectancy R"),
-        "Unavailable": group.unavailable,
         "_expectancy": _expectancy(values),
+    }
+
+
+def bias_row(group: BiasTimeframeSignals, row: RowSignals, statistics: dict[str, object]) -> dict[str, object]:
+    return {
+        "Method": row.method,
+        "Bias TF": group.bias_timeframe,
+        "Row": row.name,
+        "Signals": row.signal_count,
+        **statistics,
+        "Unavailable": group.unavailable,
     }
 
 
@@ -160,5 +166,6 @@ def compare_with_baseline(rows: list[dict[str, object]]) -> list[dict[str, objec
 
 
 __all__ = [
-    "BASELINE", "BiasRelation", "BiasTimeframeSignals", "RowSignals", "bias_row", "compare_with_baseline", "out_of_sample_values", "split_signals",
+    "BASELINE", "BiasRelation", "BiasTimeframeSignals", "RowSignals", "bias_row", "compare_with_baseline", "out_of_sample_values",
+    "row_statistics", "split_signals",
 ]
