@@ -1,0 +1,252 @@
+from __future__ import annotations
+
+import re
+import sys
+from dataclasses import replace
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import tester_framework.__main__ as cli
+import tester_framework.reports as reports
+import tester_framework.runner as runner
+from tester_framework.analytics import decode_analytics
+from tester_framework.bias_methods import parse_bias_methods
+from tester_framework.cli import RunConfig
+from tester_framework.costs import DataSpread
+from tests.asset_costs import fixed_costs
+
+PERIOD_START = pd.Timestamp("2021-01-01")
+HISTORY_START = PERIOD_START - pd.Timedelta(hours=60)
+FALL = PERIOD_START + pd.Timedelta(hours=3)
+HISTORY_END = PERIOD_START + pd.Timedelta(hours=6)
+ROW_NAMES = ["Baseline", "With", "With + flat", "Against", "Flat"]
+
+
+@pytest.fixture
+def minute_cfg(test_asset_cfg):
+    return replace(test_asset_cfg, bars_per_year={"1m": 100_000, "2m": 50_000, "5m": 20_000, "1h": 1_700, "1d": 252})
+
+
+def rising_with_a_fall(start=HISTORY_START) -> pd.DataFrame:
+    index = pd.date_range(start, HISTORY_END, freq="1min", inclusive="left")
+    closes = 10_000 + np.arange(len(index)) * 0.1 - np.where(index < FALL, 0.0, 1_000.0)
+    return pd.DataFrame(
+        {"open": closes, "high": closes + 0.5, "low": closes - 0.5, "close": closes, "volume": 1}, index=index
+    ).round(1)
+
+
+def with_ask(bars: pd.DataFrame, spread) -> pd.DataFrame:
+    return bars.assign(**{f"ask_{price}": bars[price] + spread for price in ("open", "high", "low", "close")})
+
+
+def hourly_longs(df, **_kwargs) -> pd.DataFrame:
+    times = df.index[df.index.minute == 30]
+    return pd.DataFrame({"time": times, "side": "long", "stop": df.loc[times, "close"].to_numpy() - 2.0})
+
+
+class _Done:
+    def __init__(self, value):
+        self.value = value
+
+    def result(self):
+        return self.value
+
+
+class _InlineExecutor:
+    def __init__(self, **_kwargs):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        pass
+
+    def submit(self, function, task):
+        return _Done(function(task))
+
+
+def _config(**overrides) -> RunConfig:
+    values = dict(
+        strategies=("test",), asset="TEST", high_timeframe="5m", sessions=None, time_period="2021", operation="all",
+        risk_reward_ratio="1", exit_mode="fixed", risk="1", capital=10_000, with_costs=False, workers=1, trade_html=None,
+    )
+    return RunConfig(**(values | overrides))
+
+
+@pytest.fixture
+def run(monkeypatch, tmp_path, minute_cfg):
+    def run_config(bars, cfg=minute_cfg, **overrides):
+        data_dir = tmp_path / "data"
+        folder = data_dir / "forex" / "TEST"
+        folder.mkdir(parents=True, exist_ok=True)
+        bars.to_csv(folder / "TEST.csv", index_label="timestamp")
+        monkeypatch.setenv("TESTER_DATA_DIR", str(data_dir))
+        cli.read_local_csv.cache_clear()
+        seen, rows = [], []
+        strategy = SimpleNamespace(
+            generate_signals=lambda df, **kwargs: seen.append((df.index[0], df.index[-1])) or hourly_longs(df, **kwargs)
+        )
+        monkeypatch.setattr(cli, "load_assets", lambda: {"TEST": cfg})
+        monkeypatch.setattr(cli, "load_strategy", lambda _name: strategy)
+        monkeypatch.setattr(runner, "load_strategy", lambda _name: strategy)
+        monkeypatch.setattr(reports, "ROOT", tmp_path)
+        monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path / "results")
+        monkeypatch.setattr(reports, "TRADES_DIR", tmp_path / "trades")
+        monkeypatch.setattr(cli, "ProcessPoolExecutor", _InlineExecutor)
+        monkeypatch.setattr(cli, "wait", lambda futures, **_kwargs: (set(futures), set()))
+        monkeypatch.setattr(cli, "run_variants", lambda task: rows.extend(batch := runner.run_variants(task)) or batch)
+        cli.run(_config(**overrides))
+        (bundle,) = (tmp_path / "results").iterdir()
+        return SimpleNamespace(rows=rows, seen=seen, bundle=bundle, trades_dir=tmp_path / "trades")
+
+    return run_config
+
+
+def page_rows(bundle) -> list[dict[str, str]]:
+    html = (bundle / "bias.html").read_text(encoding="utf-8")
+    headers = re.findall(r"<th>(.*?)</th>", html)
+    return [dict(zip(headers, re.findall(r"<td>(.*?)</td>", row))) for row in re.findall(r"<tr>(<td>.*?)</tr>", html)]
+
+
+@pytest.mark.parametrize(("high_timeframe", "near", "far"), [("1m", "5m", "15m"), ("2m", "15m", "1h"), ("5m", "15m", "1h")])
+def test_bias_page_shows_every_row_of_the_near_and_far_bias_timeframes(run, high_timeframe, near, far):
+    result = run(rising_with_a_fall(), high_timeframe=high_timeframe, bias="close_ema50")
+
+    rows = page_rows(result.bundle)
+    assert [(row["Bias TF"], row["Row"]) for row in rows] == [(bias_timeframe, name) for bias_timeframe in (near, far) for name in ROW_NAMES]
+    assert [row["Method"] for row in rows] == ["", *["close_ema50"] * 4] * 2
+    assert {(row["Strategy"], row["Asset"], row["High TF"], row["RR"], row["Exit Mode"]) for row in rows} == {
+        ("test", "TEST", high_timeframe, "1", "fixed")
+    }
+
+
+def test_bias_from_history_before_the_period_is_available_from_its_first_bar_and_the_period_does_not_move(run):
+    result = run(rising_with_a_fall(), bias="close_ema50")
+
+    assert result.seen == [(PERIOD_START, HISTORY_END - pd.Timedelta(minutes=5))]
+    rows = page_rows(result.bundle)
+    assert [int(row["Signals"]) for row in rows] == [6, 3, 3, 3, 0, 6, 4, 4, 2, 0]
+    assert {row["Unavailable"] for row in rows} == {"0"}
+
+
+@pytest.mark.parametrize(("bars_before_the_first_signal", "near_unavailable"), [(49, "1"), (50, "0")])
+def test_a_signal_is_unavailable_until_fifty_bias_bars_have_closed(run, bars_before_the_first_signal, near_unavailable):
+    first_signal = PERIOD_START + pd.Timedelta(minutes=30)
+    start = first_signal - pd.Timedelta(minutes=15 * bars_before_the_first_signal)
+
+    result = run(rising_with_a_fall(start), bias="close_ema50")
+
+    assert [row["Unavailable"] for row in page_rows(result.bundle)] == [near_unavailable] * 5 + ["6"] * 5
+
+
+def test_bars_after_the_loaded_period_change_no_row(run):
+    bars = rising_with_a_fall()
+    later = bars.iloc[:600].set_axis(pd.date_range("2022-01-01", periods=600, freq="1min"))
+
+    without = page_rows(run(bars, bias="close_ema50").bundle)
+
+    assert page_rows(run(pd.concat([bars, later]), bias="close_ema50").bundle) == without
+
+
+def test_ask_prices_change_no_bias_value_with_or_without_costs(run, minute_cfg):
+    cfg = replace(minute_cfg, costs=replace(fixed_costs(), spread=DataSpread.BID_ASK))
+    bars = rising_with_a_fall()
+    wide = np.where(bars.index < PERIOD_START, 500.0, 0.2)
+
+    def signals(bars, **overrides):
+        return [(row["Row"], row["Signals"], row["Unavailable"]) for row in page_rows(run(bars, cfg=cfg, bias="all", **overrides).bundle)]
+
+    expected = signals(bars)
+    for with_costs in (False, True):
+        assert signals(with_ask(bars, 0.2), with_costs=with_costs) == expected
+        assert signals(with_ask(bars, pd.Series(wide, index=bars.index)), with_costs=with_costs) == expected
+
+
+def without_generated_time(path) -> str:
+    return re.sub(r"generated [\d: -]+", "", path.read_text(encoding="utf-8"))
+
+
+def test_bias_adds_only_its_page_and_link_and_leaves_every_normal_result_unchanged(run, capsys):
+    overrides = {"risk_reward_ratio": "1,2,3", "exit_mode": "all", "max_variants": 7}
+    bars = rising_with_a_fall(PERIOD_START - pd.Timedelta(minutes=45 * 15))
+
+    def outcome(**bias):
+        result = run(bars, **overrides, **bias)
+        files = {path.relative_to(result.bundle).as_posix(): without_generated_time(path) for path in result.bundle.rglob("*.html")}
+        console = [line for line in capsys.readouterr().out.splitlines() if not line.startswith(("elapsed", "results"))]
+        analytics = [str(decode_analytics(row.pop("_analytics"))) for row in result.rows]
+        bias_rows = [row.pop("_bias", None) for row in result.rows]
+        charts = sorted(path.name for path in result.trades_dir.iterdir())
+        return bias_rows, (str(result.rows), analytics, charts, console), files
+
+    no_bias_rows, normal, files = outcome()
+    bias_rows, normal_with_bias, files_with_bias = outcome(bias="close_ema50")
+
+    assert no_bias_rows == [None] * 7
+    assert all(len(rows) == 10 for rows in bias_rows)
+    assert normal_with_bias == normal
+    assert files_with_bias.pop("bias.html")
+    link = '<a class="details-link" href="bias.html">Bias</a>\n'
+    assert files_with_bias["index.html"].count(link) == 1
+    assert "bias" not in files["index.html"].lower()
+    files_with_bias["index.html"] = files_with_bias["index.html"].replace(link, "")
+    assert files_with_bias == files
+
+
+def test_bias_page_lists_the_variants_in_the_order_of_the_results_page(run):
+    result = run(rising_with_a_fall(), risk_reward_ratio="3,1,2", bias="close_ema50")
+
+    html = (result.bundle / "index.html").read_text(encoding="utf-8")
+    ratios = re.findall(r'data-rr="(.*?)"', html)
+    assert [row["RR"] for row in page_rows(result.bundle)] == [ratio for ratio in ratios for _ in range(10)]
+
+
+def test_each_high_timeframe_reads_its_own_bias_timeframes_from_shared_data(run):
+    result = run(rising_with_a_fall(), high_timeframe="1m,5m", bias="close_ema50")
+
+    assert [(row["High TF"], row["Bias TF"]) for row in page_rows(result.bundle)[::5]] in (
+        [("1m", "5m"), ("1m", "15m"), ("5m", "15m"), ("5m", "1h")],
+        [("5m", "15m"), ("5m", "1h"), ("1m", "5m"), ("1m", "15m")],
+    )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"bias": "close_ema20"}, "--bias must use close_ema50, or all; got: close_ema20"),
+        ({"bias": "close_ema50,nope"}, "--bias must use close_ema50, or all; got: nope"),
+        ({"bias": ","}, "--bias must use close_ema50, or all; got: ,"),
+        ({"bias": "close_ema50", "high_timeframe": "5m,15m,1h"}, "--bias supports high timeframes 1m, 2m, 5m; got: 15m, 1h"),
+        ({"bias": "close_ema50", "oos_start": "2021-01-02"}, "--bias cannot be combined with a split"),
+        ({"bias": "close_ema50", "oos_fraction": 0.5}, "--bias cannot be combined with a split"),
+    ],
+)
+def test_run_rejects_an_unsupported_bias_before_loading_data(monkeypatch, minute_cfg, overrides, message):
+    monkeypatch.setattr(cli, "load_assets", lambda: {"TEST": minute_cfg})
+    monkeypatch.setattr(cli, "load_strategy", lambda _name: SimpleNamespace(generate_signals=None))
+    monkeypatch.setattr(cli, "reset_output_dirs", lambda: pytest.fail("outputs must not be cleared"))
+    monkeypatch.setattr(cli, "load_data", lambda *_args: pytest.fail("load_data should not be called"))
+
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+        cli.run(_config(**overrides))
+
+
+def test_bias_methods_drop_duplicates_and_all_lists_every_method():
+    assert parse_bias_methods(None) == ()
+    assert parse_bias_methods("close_ema50, close_ema50") == ("close_ema50",)
+    assert parse_bias_methods("all") == parse_bias_methods("close_ema50,all") == ("close_ema50",)
+
+
+def test_bias_flag_defaults_off_and_maps_to_config(monkeypatch):
+    configs = []
+    monkeypatch.setattr(cli, "run", configs.append)
+    monkeypatch.setattr(sys, "argv", ["tester_framework", "--strategies", "ema50"])
+    cli.main()
+    monkeypatch.setattr(sys, "argv", ["tester_framework", "--strategies", "ema50", "--bias", "close_ema50"])
+    cli.main()
+
+    assert [config.bias for config in configs] == [None, "close_ema50"]

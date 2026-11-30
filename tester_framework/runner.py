@@ -8,6 +8,7 @@ import pandas as pd
 
 from .analytics import analyze_trades, break_even_cost_multiplier, encode_analytics, estimated_ask_trades, strategy_metrics
 from .backtest import add_trade_counts, run_backtest
+from .bias_rows import BASELINE, BiasTimeframeSignals, bias_row, split_signals
 from .data import ASK_COLUMNS, ASK_ESTIMATED
 from .models import StopDistanceLimits
 from .reports import write_trade_html
@@ -60,19 +61,15 @@ def strategy_hook_params(task: VariantBatchTask) -> dict[str, object]:
     }
 
 
-def _run_variant(
+def _backtest(
     task: VariantBatchTask,
     data: pd.DataFrame,
-    strategy_data: pd.DataFrame,
-    strategy,
     signals: pd.DataFrame,
     risk_reward_ratio: float,
     exit_mode: str,
     stop_distance_limits: StopDistanceLimits | None,
-    hook_params: dict[str, object],
-) -> dict[str, object]:
-    session = session_label(task["session"])
-    metrics, trades = run_backtest(
+) -> tuple[dict, list[dict]]:
+    return run_backtest(
         data,
         signals,
         asset=task["asset"],
@@ -96,6 +93,39 @@ def _run_variant(
         stop_distance_limits=stop_distance_limits,
         financing=task["financing"],
     )
+
+
+def _bias_rows(
+    task: VariantBatchTask,
+    data: pd.DataFrame,
+    groups: list[BiasTimeframeSignals],
+    variant: tuple[float, str, StopDistanceLimits | None],
+    normal_result: tuple[dict, list[dict]],
+) -> list[dict[str, object]]:
+    rows = []
+    for group in groups:
+        baseline = _backtest(task, data, group.baseline, *variant) if group.unavailable else normal_result
+        rows.append(bias_row(group, "", BASELINE, group.baseline, *baseline, task["with_costs"]))
+        for method, relation, signals in group.rows:
+            result = _backtest(task, data, signals, *variant)
+            rows.append(bias_row(group, method, relation, signals, *result, task["with_costs"]))
+    return rows
+
+
+def _run_variant(
+    task: VariantBatchTask,
+    data: pd.DataFrame,
+    strategy_data: pd.DataFrame,
+    strategy,
+    signals: pd.DataFrame,
+    bias_groups: list[BiasTimeframeSignals],
+    risk_reward_ratio: float,
+    exit_mode: str,
+    stop_distance_limits: StopDistanceLimits | None,
+    hook_params: dict[str, object],
+) -> dict[str, object]:
+    session = session_label(task["session"])
+    metrics, trades = _backtest(task, data, signals, risk_reward_ratio, exit_mode, stop_distance_limits)
     params = {
         **hook_params,
         "risk_reward_ratio": risk_reward_ratio,
@@ -153,11 +183,14 @@ def _run_variant(
     row["_analytics"] = encode_analytics(analytics)
     row["_strategy_metrics"] = custom_metrics
     row["_strategy_params"] = task["strategy_params"]
+    if bias_groups:
+        variant = (risk_reward_ratio, exit_mode, stop_distance_limits)
+        row["_bias"] = _bias_rows(task, data, bias_groups, variant, (metrics, trades))
     return row
 
 
 def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
-    values = index_values = data = strategy_data = signals = None
+    values = index_values = data = strategy_data = signals = bias_groups = None
     label = batch_label(task)
     hook_params = strategy_hook_params(task)
     try:
@@ -176,6 +209,8 @@ def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
                 params=hook_params,
             )
             signals = filter_signals(signals, task["session"])
+            bias = task.get("bias")
+            bias_groups = split_signals(signals, task["operation"], data.index, bias) if bias else []
         except MemoryError as exc:
             raise RuntimeError(f"{label}: insufficient memory; retry with fewer --workers") from exc
         except (FileNotFoundError, RuntimeError, ValueError) as exc:
@@ -187,7 +222,8 @@ def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
             try:
                 rows.append(
                     _run_variant(
-                        task, data, strategy_data, strategy, signals, risk_reward_ratio, exit_mode, stop_distance_limits, hook_params
+                        task, data, strategy_data, strategy, signals, bias_groups, risk_reward_ratio, exit_mode, stop_distance_limits,
+                        hook_params,
                     )
                 )
             except MemoryError as exc:
@@ -197,7 +233,7 @@ def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
                 raise RuntimeError(f"{variant}: {detail}") from exc
         return rows
     finally:
-        values = index_values = data = strategy_data = signals = None
+        values = index_values = data = strategy_data = signals = bias_groups = None
 
 
 __all__ = ["batch_label", "cache_data", "run_variants"]

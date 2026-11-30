@@ -14,8 +14,8 @@ from .settings import TIMEFRAMES, default_data_dir
 
 
 __all__ = [
-    "ASK_COLUMNS", "ASK_ESTIMATED", "BAR_DURATIONS", "bar_closes", "load_data", "load_financing", "market_session_starts", "normalize_data",
-    "reject_ask_below_bid", "require_ask_columns", "session_labels", "time_period_args",
+    "ASK_COLUMNS", "ASK_ESTIMATED", "BAR_DURATIONS", "bar_closes", "load_data", "load_financing", "load_history", "market_session_starts",
+    "normalize_data", "reject_ask_below_bid", "require_ask_columns", "session_labels", "time_period_args",
 ]
 OHLCV = ["open", "high", "low", "close", "volume"]
 ASK_COLUMNS = ["ask_open", "ask_high", "ask_low", "ask_close"]
@@ -138,6 +138,11 @@ def resample_data(df: pd.DataFrame, rule: str | None, asset_cfg: AssetConfig | N
             df = df.resample(rule).agg(agg)
         df = df.dropna(subset=["open", "high", "low", "close"])
     return df
+
+
+def load_history(asset: str, asset_cfg: AssetConfig) -> pd.DataFrame:
+    path = local_csv_path(asset, default_data_dir())
+    return read_local_csv(path, asset_cfg.session_timezone, asset_cfg.session_start)
 
 
 def load_data(asset: str, asset_cfg: AssetConfig, timeframe: str, period: str, data_dir: Path | None = None) -> pd.DataFrame:

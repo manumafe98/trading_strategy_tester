@@ -544,6 +544,7 @@ def write_results_html(
         title=f"{html_escape(strategy_label)} results",
         strategy=html_escape(strategy_label),
         tags="\n".join(tags),
+        bias_link='<a class="details-link" href="bias.html">Bias</a>\n' if config.bias else "",
         filters=_render_filters(table),
         columns="".join(_render_header(col, config.with_costs) for col in columns) + "<th>Details</th>",
         rows="\n".join(rows),

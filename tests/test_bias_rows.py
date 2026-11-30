@@ -1,0 +1,305 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import tester_framework.reports as reports
+import tester_framework.runner as runner
+from tester_framework.analytics import decode_analytics
+from tester_framework.bias_methods import FLAT, LONG, SHORT
+from tester_framework.costs import DataSpread, Financing
+from tester_framework.financing import FinancingSchedule
+from tester_framework.sessions import parse_sessions
+from tests.asset_costs import fixed_costs
+
+INDEX = pd.date_range("2025-01-02 08:00", periods=13, freq="5min", unit="ns")
+ROW_NAMES = ("Baseline", "With", "With + flat", "Against", "Flat")
+
+
+@pytest.fixture
+def five_minute_cfg(test_asset_cfg):
+    return replace(test_asset_cfg, bars_per_year={"5m": 20_592, "1d": 252})
+
+
+def rising_bars() -> pd.DataFrame:
+    return pd.DataFrame({"open": 100.0, "high": 102.0, "low": 100.0, "close": 100.0, "volume": 0.0}, index=INDEX)
+
+
+def flat_bars() -> pd.DataFrame:
+    return rising_bars().assign(high=100.0)
+
+
+def long_at(*bars) -> pd.DataFrame:
+    return pd.DataFrame([{"time": INDEX[bar], "side": "long", "stop": 99.0} for bar in bars])
+
+
+def short_at(*bars) -> pd.DataFrame:
+    return long_at(*bars).assign(side="short", stop=101.0)
+
+
+def bias_from(*changes) -> pd.DataFrame:
+    closes = pd.DatetimeIndex([close for close, _ in changes])
+    return pd.DataFrame({"close_ema50": [sign for _, sign in changes]}, index=closes, dtype="int8")
+
+
+LONG_THEN_SHORT_THEN_FLAT = bias_from((INDEX[0], LONG), (INDEX[4], SHORT), (INDEX[8], FLAT))
+
+
+@pytest.fixture
+def run_batch(monkeypatch, tmp_path, five_minute_cfg):
+    engine = runner.run_backtest
+
+    def run(data, signals, near, far=None, cfg=five_minute_cfg, hooks=None, **overrides):
+        simulated = []
+        generated = []
+
+        def generate_signals(*_args, **_kwargs):
+            generated.append(True)
+            return signals
+
+        def run_backtest(data, signals, **kwargs):
+            metrics, trades = engine(data, signals, **kwargs)
+            simulated.append([(data.index.get_loc(trade["entry_time"]), str(trade["side"])) for trade in trades])
+            return metrics, trades
+
+        strategy = SimpleNamespace(generate_signals=generate_signals, **(hooks or {}))
+        monkeypatch.setattr(runner, "load_strategy", lambda _name: strategy)
+        monkeypatch.setattr(runner, "run_backtest", run_backtest)
+        monkeypatch.setattr(reports, "TRADES_DIR", tmp_path / "trades")
+        cache = tmp_path / f"cache_{len(list(tmp_path.iterdir()))}"
+        cache.mkdir()
+        task = {
+            "strategy": "ema50",
+            "data_cache": runner.cache_data(data, str(cache), 0),
+            "variants": ((1, "fixed", None),),
+            "asset": "TEST",
+            "asset_cfg": cfg,
+            "financing": None,
+            "timeframe": "5m",
+            "low_timeframe": "5m",
+            "operation": "all",
+            "risk_pct": 1,
+            "capital": 10_000,
+            "with_costs": False,
+            "time_period": "1d",
+            "max_trades": None,
+            "trade_html": 0,
+            "session": None,
+            "days": (),
+            "months": (),
+            "session_exit": False,
+            "oos_cutoff": None,
+            "target_fill": "touch",
+            "intrabar": "path",
+            "strategy_params": {},
+            "params_label": "",
+            "bias": {"15m": near} if far is None else {"15m": near, "1h": far},
+            **overrides,
+        }
+        return SimpleNamespace(rows=runner.run_variants(task), simulated=simulated, generated=generated)
+
+    return run
+
+
+def bias_table(row, *columns) -> list[tuple]:
+    return [tuple(bias_row[column] for column in columns or ("Row", "Signals", "Trades")) for bias_row in row["_bias"]]
+
+
+def test_each_row_trades_exactly_the_signals_its_relation_selects(run_batch):
+    data = flat_bars().assign(high=101.0, low=99.0)
+    signals = pd.concat([long_at(0, 4, 8), short_at(1, 5, 9)])
+
+    result = run_batch(data, signals, LONG_THEN_SHORT_THEN_FLAT)
+
+    (row,) = result.rows
+    assert bias_table(row, "Row", "Signals") == [("Baseline", 6), ("With", 2), ("With + flat", 4), ("Against", 2), ("Flat", 2)]
+    assert dict(zip(("normal", *ROW_NAMES[1:]), result.simulated)) == {
+        "normal": [(1, "long"), (2, "short"), (5, "long"), (6, "short"), (9, "long"), (10, "short")],
+        "With": [(1, "long"), (6, "short")],
+        "With + flat": [(1, "long"), (6, "short"), (9, "long"), (10, "short")],
+        "Against": [(2, "short"), (5, "long")],
+        "Flat": [(9, "long"), (10, "short")],
+    }
+
+
+def test_a_signal_blocked_by_an_open_trade_fills_in_the_row_that_leaves_the_blocker_out(run_batch):
+    signals = pd.concat([short_at(0), long_at(2)])
+
+    result = run_batch(flat_bars(), signals, bias_from((INDEX[0], LONG)))
+
+    (row,) = result.rows
+    assert (result.simulated[0], row["Discarded"]) == ([(1, "short")], 1)
+    assert result.simulated[1] == [(3, "long")]
+    assert bias_table(row, "Row", "Trades", "Discarded")[:2] == [("Baseline", 1, 1), ("With", 1, 0)]
+
+
+def test_signals_left_out_by_the_bias_are_not_discarded(run_batch):
+    (row,) = run_batch(rising_bars(), long_at(0, 2, 4, 6, 8, 10), LONG_THEN_SHORT_THEN_FLAT).rows
+
+    assert bias_table(row, "Discarded") == [(0,)] * 5
+
+
+def test_the_baseline_is_the_normal_result_and_is_not_simulated_again_when_nothing_is_unavailable(run_batch):
+    result = run_batch(rising_bars(), long_at(0, 4, 8), LONG_THEN_SHORT_THEN_FLAT)
+
+    (row,) = result.rows
+    assert len(result.simulated) == 1 + 4
+    baseline = row["_bias"][0]
+    assert (baseline["Row"], baseline["Method"], baseline["Unavailable"]) == ("Baseline", "", 0)
+    assert all(baseline[column] == row[column] for column in ("Trades", "Expectancy R", "Return", "Discarded"))
+
+
+def test_unavailable_signals_are_left_out_of_every_row_and_counted(run_batch):
+    result = run_batch(rising_bars(), long_at(0, 4, 8), bias_from((INDEX[4], LONG)))
+
+    (row,) = result.rows
+    assert row["Trades"] == 3
+    assert bias_table(row) == [("Baseline", 2, 2), ("With", 2, 2), ("With + flat", 2, 2), ("Against", 0, 0), ("Flat", 0, 0)]
+    assert bias_table(row, "Unavailable") == [(1,)] * 5
+    assert result.simulated[1] == [(5, "long"), (9, "long")]
+    assert len(result.simulated) == 1 + 5
+
+
+def test_the_baseline_is_shared_by_the_methods_of_one_bias_timeframe(run_batch):
+    bias = bias_from((INDEX[4], LONG)).assign(other_method=np.int8(SHORT))
+
+    result = run_batch(rising_bars(), long_at(0, 4, 8), bias)
+
+    assert len(result.simulated) == 1 + 1 + 2 * 4
+    assert bias_table(result.rows[0], "Method", "Row", "Trades") == [
+        ("", "Baseline", 2),
+        *(("close_ema50", name, trades) for name, trades in zip(ROW_NAMES[1:], (2, 2, 0, 0))),
+        *(("other_method", name, trades) for name, trades in zip(ROW_NAMES[1:], (0, 0, 2, 0))),
+    ]
+
+
+def test_no_available_bias_leaves_every_signal_out(run_batch):
+    (row,) = run_batch(rising_bars(), long_at(0, 4), bias_from()).rows
+
+    assert bias_table(row, "Signals", "Unavailable") == [(0, 2)] * 5
+
+
+def test_near_and_far_each_have_their_own_baseline_and_rows(run_batch):
+    near, far = bias_from((INDEX[0], LONG)), bias_from((INDEX[4], SHORT))
+
+    (row,) = run_batch(rising_bars(), long_at(0, 4), near, far).rows
+
+    assert bias_table(row, "Bias TF", "Row", "Signals", "Unavailable") == [
+        *(("15m", name, signals, 0) for name, signals in zip(ROW_NAMES, (2, 2, 2, 0, 0))),
+        *(("1h", name, signals, 1) for name, signals in zip(ROW_NAMES, (1, 0, 0, 1, 0))),
+    ]
+
+
+@pytest.mark.parametrize("prices", [{}, {"entry": 100.0}, {"stop_entry": 100.0}])
+@pytest.mark.parametrize(("close_from_bar_start", "row_name"), [("-1min", "With"), ("0min", "With"), ("1min", "Against")])
+def test_a_signal_reads_the_bias_at_its_own_bar_start(run_batch, prices, close_from_bar_start, row_name):
+    bias = bias_from((INDEX[0], SHORT), (INDEX[4] + pd.Timedelta(close_from_bar_start), LONG))
+
+    (row,) = run_batch(rising_bars(), long_at(4).assign(**prices), bias).rows
+
+    traded = [name for name, _, trades in bias_table(row) if trades]
+    assert traded == (["Baseline", "With", "With + flat"] if row_name == "With" else ["Baseline", "Against"])
+
+
+def test_a_signal_timed_inside_a_bar_reads_the_bias_at_that_bar_s_start(run_batch):
+    signal = long_at(4).assign(time=INDEX[4] + pd.Timedelta("3min"))
+    bias = bias_from((INDEX[0], SHORT), (INDEX[4] + pd.Timedelta("1min"), LONG))
+
+    (row,) = run_batch(rising_bars(), signal, bias).rows
+
+    assert bias_table(row, "Row", "Signals")[3] == ("Against", 1)
+
+
+def test_signals_timed_by_their_index_are_split_too(run_batch):
+    (row,) = run_batch(rising_bars(), long_at(0, 4).set_index("time"), LONG_THEN_SHORT_THEN_FLAT).rows
+
+    assert bias_table(row)[1] == ("With", 1, 1)
+    assert bias_table(row)[3] == ("Against", 1, 1)
+
+
+def test_unsorted_signals_keep_their_own_bias(run_batch):
+    signals = pd.concat([short_at(5), long_at(0, 4)])
+
+    result = run_batch(flat_bars().assign(high=101.0, low=99.0), signals, LONG_THEN_SHORT_THEN_FLAT)
+
+    assert result.simulated[1] == [(1, "long"), (6, "short")]
+
+
+def test_a_batch_without_signals_has_empty_rows(run_batch):
+    (row,) = run_batch(rising_bars(), pd.DataFrame(), LONG_THEN_SHORT_THEN_FLAT).rows
+
+    assert bias_table(row) == [(name, 0, 0) for name in ROW_NAMES]
+
+
+def test_rows_keep_the_operation_and_do_not_count_the_signals_it_excludes(run_batch):
+    signals = pd.concat([long_at(4), short_at(1, 6)])
+
+    result = run_batch(rising_bars(), signals, bias_from((INDEX[4], SHORT)), operation="long_only")
+
+    assert bias_table(result.rows[0], "Row", "Signals", "Trades", "Unavailable") == [
+        (name, signals, signals, 0) for name, signals in zip(ROW_NAMES, (1, 0, 0, 1, 0))
+    ]
+
+
+def test_rows_keep_the_session_filter_and_the_session_exit(run_batch):
+    session = parse_sessions("london=08:00-08:15")[0]
+    bars = flat_bars()
+    bars.loc[INDEX[3] :, "close"] = bars.loc[INDEX[3] :, "low"] = 99.5
+
+    result = run_batch(bars, long_at(0, 6), bias_from((INDEX[0], LONG)), session=session, session_exit=True)
+
+    assert bias_table(result.rows[0], "Row", "Signals", "Trades", "Expectancy R")[1] == ("With", 1, 1, 0.0)
+
+
+def test_rows_keep_the_calendar_filters(run_batch):
+    result = run_batch(rising_bars(), long_at(0, 4), bias_from((INDEX[0], LONG)), days=(0,))
+
+    assert bias_table(result.rows[0], "Row", "Signals", "Trades", "Discarded")[1] == ("With", 2, 0, 2)
+
+
+def test_max_trades_applies_to_each_row(run_batch):
+    result = run_batch(rising_bars(), long_at(0, 2, 4, 6, 8, 10), LONG_THEN_SHORT_THEN_FLAT, max_trades=1)
+
+    assert result.simulated == [[(bar, "long")] for bar in (1, 1, 1, 5, 9)]
+
+
+def test_rows_use_the_bid_and_ask_fills_and_the_financing_of_the_main_run(run_batch, five_minute_cfg):
+    cfg = replace(five_minute_cfg, costs=replace(fixed_costs(), spread=DataSpread.BID_ASK, financing=Financing.FUNDING))
+    data = flat_bars()
+    data = data.assign(**{f"ask_{price}": data[price] + 0.2 for price in ("open", "high", "low", "close")})
+    rates = np.array([0.001])
+    financing = FinancingSchedule(pd.DatetimeIndex([INDEX[3]]), rates, rates)
+
+    result = run_batch(data, long_at(0), bias_from((INDEX[0], LONG)), cfg=cfg, with_costs=True, financing=financing)
+
+    (row,) = result.rows
+    with_row = row["_bias"][1]
+    (trade,) = decode_analytics(row["_analytics"])["trades"]
+    assert with_row["Row"] == "With"
+    assert trade["financing"] > 0 and trade["spread"] > 0
+    assert with_row["Expectancy R"] == row["Expectancy R"][1] == pytest.approx(trade["net_realized_r"])
+    assert with_row["Return"] == row["Return"][1] != row["Return"][0]
+
+
+def test_bias_rows_run_no_strategy_metrics_and_write_no_trade_charts(run_batch, tmp_path):
+    measured = []
+
+    def calculate_metrics(_data, _signals, trades, *_args):
+        measured.append(len(trades))
+        return {}
+
+    run_batch(rising_bars(), long_at(0, 4), bias_from((INDEX[4], LONG)), hooks={"calculate_metrics": calculate_metrics}, trade_html=None)
+
+    assert measured == [2]
+    assert len(list((tmp_path / "trades").glob("*.html"))) == 2
+
+
+def test_the_strategy_generates_signals_once_per_batch_with_bias(run_batch):
+    result = run_batch(rising_bars(), long_at(0, 4), bias_from((INDEX[4], LONG)), variants=((1, "fixed", None), (2, "trailing", None)))
+
+    assert result.generated == [True]
+    assert [len(row["_bias"]) for row in result.rows] == [5, 5]
