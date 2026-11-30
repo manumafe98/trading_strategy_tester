@@ -64,11 +64,12 @@ def _with_selection_marks(rows: list[dict[str, object]]) -> list[dict[str, objec
 
 def _page_rows(table: pd.DataFrame, split: bool) -> list[dict[str, object]]:
     variant_columns = [column for column in table if column in IDENTITY_COLUMNS or column == "_risk_pct"]
-    return [
-        {**variant[variant_columns], **row, "_methods": _methods(row, variant["_bias"])}
-        for _, variant in table.iterrows()
-        for row in compare_with_baseline(_with_selection_marks(variant["_bias"]) if split else variant["_bias"])
-    ]
+    page_rows = []
+    for _, variant in table.iterrows():
+        identity = variant[variant_columns].to_dict()
+        rows = compare_with_baseline(_with_selection_marks(variant["_bias"]) if split else variant["_bias"])
+        page_rows += [{**identity, **row, "_methods": _methods(row, variant["_bias"])} for row in rows]
+    return page_rows
 
 
 def _pairs_compared(table: pd.DataFrame) -> str:
