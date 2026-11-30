@@ -40,8 +40,8 @@ def select_bias(rows: list[dict[str, object]]) -> BiasSelection:
     gaining = sorted((row for row in candidates if gain(row) > 0), key=order)
     if not gaining:
         return BiasSelection(None, None, NO_GAIN)
-    best = max(gaining, key=gain)
-    return BiasSelection(best, baselines[best["Bias TF"]], "")
+    selected = max(gaining, key=gain)
+    return BiasSelection(selected, baselines[selected["Bias TF"]], "")
 
 
 def beat_baseline_out_of_sample(selection: BiasSelection) -> bool:
