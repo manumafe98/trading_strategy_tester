@@ -16,7 +16,7 @@ VARIANT = {"Strategy": "ema50", "Asset": "MNQ", "High TF": "5m", "Low TF": "1m",
 
 def bias_row(method, bias_timeframe, row, **values) -> dict:
     defaults = {
-        "Method": method, "Bias TF": bias_timeframe, "Row": str(row), "Signals": 50, "Trades": 40, "Discarded": 10, "Win Rate": 55.0,
+        "Method": method, "Bias TF": bias_timeframe, "Row": str(row), "Signals": 50, "Trades": 40, "Win Rate": 55.0,
         "Expectancy R": 0.1, "Std Error": 0.16, "Return": 4.0, "Return / DD": 1.5, "Long": 30, "Long Expectancy R": 0.2,
         "Short": 10, "Short Expectancy R": -0.2, "Unavailable": 3, "_expectancy": 0.1,
     }

@@ -352,7 +352,7 @@ def in_sample_outcome(result):
     selection = select_bias(result.rows[0]["_bias"])
     chosen = selection.row and tuple(selection.row[column] for column in ("Method", "Bias TF", "Row"))
     statistics = [
-        {column: value for column, value in row.items() if not column.lower().removeprefix("_").startswith("oos") and column != "Discarded"}
+        {column: value for column, value in row.items() if not column.lower().removeprefix("_").startswith("oos")}
         for row in result.rows[0]["_bias"]
     ]
     return chosen, str(statistics)

@@ -136,13 +136,7 @@ def test_a_signal_blocked_by_an_open_trade_fills_in_the_row_that_leaves_the_bloc
     (row,) = result.rows
     assert (result.simulated[0], row["Discarded"]) == ([(1, "short")], 1)
     assert result.simulated[1] == [(3, "long")]
-    assert bias_table(row, "Row", "Trades", "Discarded")[:2] == [("Baseline", 1, 1), ("With", 1, 0)]
-
-
-def test_signals_left_out_by_the_bias_are_not_discarded(run_batch):
-    (row,) = run_batch(rising_bars(), long_at(0, 2, 4, 6, 8, 10), LONG_THEN_SHORT_THEN_FLAT).rows
-
-    assert bias_table(row, "Discarded") == [(0,)] * 5
+    assert bias_table(row, "Row", "Trades")[:2] == [("Baseline", 1), ("With", 1)]
 
 
 def test_the_baseline_is_the_normal_result_and_is_not_simulated_again_when_nothing_is_unavailable(run_batch):
@@ -152,7 +146,7 @@ def test_the_baseline_is_the_normal_result_and_is_not_simulated_again_when_nothi
     assert len(result.simulated) == 1 + 4
     baseline = row["_bias"][0]
     assert (baseline["Row"], baseline["Method"], baseline["Unavailable"]) == ("Baseline", "", 0)
-    assert all(baseline[column] == row[column] for column in ("Trades", "Expectancy R", "Return", "Discarded"))
+    assert all(baseline[column] == row[column] for column in ("Trades", "Expectancy R", "Return"))
 
 
 def test_unavailable_signals_are_left_out_of_every_row_and_counted(run_batch):
@@ -276,7 +270,7 @@ def test_rows_keep_the_session_filter_and_the_session_exit(run_batch):
 def test_rows_keep_the_calendar_filters(run_batch):
     result = run_batch(rising_bars(), long_at(0, 4), bias_from((INDEX[0], LONG)), days=(0,))
 
-    assert bias_table(result.rows[0], "Row", "Signals", "Trades", "Discarded")[1] == ("With", 2, 0, 2)
+    assert bias_table(result.rows[0], "Row", "Signals", "Trades")[1] == ("With", 2, 0)
 
 
 def test_max_trades_applies_to_each_row(run_batch):

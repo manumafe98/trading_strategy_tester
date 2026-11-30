@@ -128,7 +128,6 @@ def bias_row(
         "Row": row.name,
         "Signals": row.counted,
         "Trades": stats["Trades"],
-        "Discarded": metrics["Discarded"],
         "Win Rate": _when_traded(stats, "Win Rate"),
         "Expectancy R": _when_traded(stats, "Expectancy R"),
         "Std Error": _standard_error(values),
