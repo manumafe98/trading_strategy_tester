@@ -56,6 +56,10 @@ _Avoid_: signal timeframe, timeframe, interval
 The bar size the strategy reads for its triggers and the engine uses to simulate fills and exits; it equals the high timeframe unless the strategy declares `LOW_TIMEFRAME`.
 _Avoid_: execution timeframe, timeframe, base timeframe
 
+**Bias timeframe**:
+A bar size above a variant's high timeframe that a bias is read on; each high timeframe has a near one and a far one.
+_Avoid_: level, higher timeframe
+
 **Cutoff**:
 The first bar of the out-of-sample period, always the first bar of a market session; it is set per asset and low timeframe by `--oos_start` or `--oos_fraction`.
 _Avoid_: split date, holdout start
@@ -77,6 +81,14 @@ _Avoid_: straddling trade, crossover trade
 **Signal**:
 A strategy's request to enter: a time, a side, and a stop.
 _Avoid_: order
+
+**Bias**:
+The side, long or short, or flat for no side, that a bias method reads from the closed bars of a bias timeframe; it is unavailable while there is too little history to read it. Write "lookahead bias" in full for the other meaning.
+_Avoid_: trend, direction, regime
+
+**Bias method**:
+A named rule, the same for every strategy, that turns bias timeframe bars into a bias.
+_Avoid_: bias indicator, bias strategy
 
 **Close entry**:
 A signal that fills at a given price on its own bar instead of at the next bar's open.
@@ -144,6 +156,18 @@ A setting a strategy declares with a default and the framework can sweep per var
 **Selected variant**:
 One of the top N variants of a strategy and asset, ranked on an in-sample metric (`--select_by`, `--select_top`) in split mode.
 _Avoid_: winner, best variant, optimized variant
+
+**Bias row**:
+A variant backtested on only the signals that stand in one relation to a bias: with it, with it or flat, against it, or flat.
+_Avoid_: bias variant, bias filter
+
+**Baseline**:
+A variant backtested on every signal whose bias is available, whatever its side; bias rows are compared with it.
+_Avoid_: no-bias run, control
+
+**Selected bias**:
+The bias row of a variant, with it or with it or flat, whose in-sample expectancy gains most over its baseline in split mode; a variant has none when no such row gains.
+_Avoid_: best bias, optimized bias
 
 **Walk-forward efficiency (WFE)**:
 A variant's out-of-sample annualized return as a percentage of its in-sample annualized return; blank when the in-sample annualized return is zero or negative.
