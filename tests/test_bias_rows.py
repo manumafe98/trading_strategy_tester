@@ -12,8 +12,8 @@ import tester_framework.reports as reports
 import tester_framework.runner as runner
 from tester_framework.analytics import decode_analytics
 from tester_framework.bias_methods import FLAT, LONG, SHORT
-from tester_framework.costs import DataSpread, Financing
-from tester_framework.financing import FinancingSchedule
+from tester_framework.costs import DataSpread, Financing, Swap
+from tester_framework.financing import FinancingSchedule, swap_schedule
 from tester_framework.sessions import parse_sessions
 from tests.asset_costs import fixed_costs
 
@@ -283,14 +283,18 @@ def test_rows_keep_the_session_filter_and_the_session_exit(run_batch):
     bars = flat_bars()
     bars.loc[INDEX[3] :, "close"] = bars.loc[INDEX[3] :, "low"] = 99.5
 
-    result = run_batch(bars, long_at(0, 6), bias_from((INDEX[0], LONG)), session=session, session_exit=True)
+    signals = pd.concat([long_at(0, 6), short_at(1)])
 
+    result = run_batch(bars, signals, bias_from((INDEX[0], LONG)), session=session, session_exit=True)
+
+    assert result.simulated[:2] == [[(1, "long")]] * 2
     assert bias_table(result.rows[0], "Row", "Signals", "Trades", "Expectancy R")[1] == ("With", 1, 1, 0.0)
 
 
 def test_rows_keep_the_calendar_filters(run_batch):
-    result = run_batch(rising_bars(), long_at(0, 4), bias_from((INDEX[0], LONG)), days=(0,))
+    result = run_batch(rising_bars(), pd.concat([long_at(0, 4), short_at(8)]), bias_from((INDEX[0], LONG)), days=(0,))
 
+    assert result.simulated[:2] == [[], []]
     assert bias_table(result.rows[0], "Row", "Signals", "Trades")[1] == ("With", 2, 0)
 
 
@@ -307,15 +311,40 @@ def test_rows_use_the_bid_and_ask_fills_and_the_financing_of_the_main_run(run_ba
     rates = np.array([0.001])
     financing = FinancingSchedule(pd.DatetimeIndex([INDEX[3]]), rates, rates)
 
-    result = run_batch(data, long_at(0), bias_from((INDEX[0], LONG)), cfg=cfg, with_costs=True, financing=financing)
+    signals = pd.concat([long_at(0), short_at(5)])
+
+    result = run_batch(data, signals, bias_from((INDEX[0], LONG)), cfg=cfg, with_costs=True, financing=financing)
 
     (row,) = result.rows
+    assert result.simulated[:2] == [[(1, "long")]] * 2
     with_row = row["_bias"][1]
     (trade,) = decode_analytics(row["_analytics"])["trades"]
     assert with_row["Row"] == "With"
     assert trade["financing"] > 0 and trade["spread"] > 0
     assert with_row["Expectancy R"] == row["Expectancy R"][1] == pytest.approx(trade["net_realized_r"])
     assert with_row["Return"] == row["Return"][1] != row["Return"][0]
+
+
+@pytest.mark.parametrize(
+    ("signal", "blocked", "bias", "swap_r"),
+    [(long_at(0), short_at(5), LONG, -2.5 / 365), (short_at(0), long_at(5), SHORT, 0.5 / 365)],
+)
+def test_rows_pay_the_swap_of_their_side(run_batch, five_minute_cfg, signal, blocked, bias, swap_r):
+    until_swap = pd.Timestamp("2025-01-02 21:30") - INDEX[0]
+    data = flat_bars().shift(freq=until_swap)
+    signals = pd.concat([signal, blocked])
+    signals["time"] += until_swap
+    cfg = replace(five_minute_cfg, costs=replace(fixed_costs(), financing=Swap("EUR", "USD", 1.0)))
+    rates = pd.DataFrame({"EUR": [3.0], "USD": [4.5]}, index=pd.DatetimeIndex(["2025-01-02"]))
+    financing = swap_schedule(cfg.costs.financing, rates, data.index[0], data.index[-1])
+
+    result = run_batch(data, signals, bias_from((data.index[0], bias)), cfg=cfg, with_costs=True, financing=financing)
+
+    (row,) = result.rows
+    assert result.simulated[:2] == [[(1, signal["side"].iloc[0])]] * 2
+    with_row = row["_bias"][1]
+    assert (with_row["Row"], with_row["Trades"]) == ("With", 1)
+    assert with_row["Expectancy R"] == row["Expectancy R"][1] == pytest.approx(swap_r, abs=5e-5)
 
 
 def bars_with_outcomes(*highs_and_lows) -> pd.DataFrame:
@@ -365,8 +394,12 @@ def test_every_statistic_of_a_row_is_net_with_costs(run_batch, five_minute_cfg):
     rates = np.array([0.001])
     financing = FinancingSchedule(pd.DatetimeIndex([INDEX[10]]), rates, rates)
 
-    (row,) = run_batch(data, long_at(0, 4, 8), bias_from((INDEX[0], LONG)), cfg=cfg, with_costs=True, financing=financing).rows
+    signals = pd.concat([long_at(0, 4, 8), short_at(10)])
 
+    result = run_batch(data, signals, bias_from((INDEX[0], LONG)), cfg=cfg, with_costs=True, financing=financing)
+
+    (row,) = result.rows
+    assert result.simulated[:2] == [[(1, "long"), (5, "long"), (9, "long")]] * 2
     with_row = row["_bias"][1]
     gross, net = (np.array([trade[key] for trade in decode_analytics(row["_analytics"])["trades"]]) for key in ("realized_r", "net_realized_r"))
     assert with_row["Trades"] == len(net) == 3
