@@ -119,7 +119,7 @@ function shareLayout(box, table) {
   const header = table.tHead.rows[0];
   const pinned = Array.from(header.querySelectorAll(".pinned"));
   const measure = () => {
-    const sizes = { "--header-height": header.offsetHeight, "--box-width": box.clientWidth };
+    const sizes = { "--header-height": header.getBoundingClientRect().height, "--box-width": box.clientWidth };
     let left = 0;
     for (const cell of pinned) {
       sizes[`--pinned-left-${cell.cellIndex + 1}`] = left;
