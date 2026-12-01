@@ -20,7 +20,8 @@ def _trade(entry_i, exit_i, entry, side, gross, net, *, gap_exits=0, exit_reason
     ]
     return {
         "entry_i": entry_i, "exit_i": exit_i, "entry_time": entry_time, "exit_time": entry_time + pd.Timedelta(hours=1),
-        "holding_duration": pd.Timedelta(hours=1), "side": side, "outcome": "win" if gross > 0 else "loss", "exits": fills,
+        "holding_duration": pd.Timedelta(hours=1), "side": side, "outcome": "win" if gross > 0 else "loss",
+        "net_outcome": "win" if net > 0 else "loss", "exits": fills,
         "exit_reason": exit_reason, "risk_reward_ratio": 2.0, "realized_r": gross, "net_realized_r": net, "mfe_r": mfe,
         "giveback_r": giveback, "chart_path": None,
     }
@@ -104,6 +105,11 @@ def _section(page, heading):
         [re.sub(r"<[^>]+>", "", cell) for cell in re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", row, re.S)]
         for row in re.findall(r"<tr[^>]*>(.*?)</tr>", section.group(1), re.S)
     ]
+
+
+def _trade_cells(page, *headers):
+    columns, *rows = _section(page, "Fixed trades")
+    return [[row[columns.index(header)] for header in headers] for row in rows]
 
 
 def test_outcomes_show_net_statistics_per_period_with_gross_expectancy_beside_net(variant_page):
@@ -328,3 +334,52 @@ def test_every_trade_page_has_the_same_title_and_boxes(write_bundle, monkeypatch
     first, second = ((variants_dir / name).read_text(encoding="utf-8") for name in ("000000.html", "000000-p2.html"))
     assert _title(first) == _title(second)
     assert _boxes(first) == _boxes(second)
+
+
+def test_each_trade_shows_its_net_outcome_and_net_beside_gross_realized_r(variant_page):
+    headers, *rows = _section(variant_page(_trades()), "Fixed trades")
+
+    assert headers == [
+        "Trade", "Entry UTC", "Exit UTC", "Duration", "Side", "Outcome net", "Exit path gross", "Target", "Realized net",
+        "Realized gross", "MFE gross", "Giveback gross", "Sample",
+    ]
+    assert [row[1:2] + row[5:6] + row[8:] for row in rows] == [
+        ["2025-01-06 10:00", "Win", "+1.80R", "+2.00R", "+2.50R", "+0.50R", "in-sample"],
+        ["2025-01-07 10:00", "Loss", "-0.10R", "+0.10R", "+0.50R", "+0.40R", "in-sample"],
+        ["2025-01-31 10:00", "Loss", "-1.20R", "-1.00R", "+0.00R", "+0.00R", "in-sample"],
+        ["2026-02-02 10:00", "Win", "+0.70R", "+1.00R", "+1.50R", "+0.50R", "out-of-sample"],
+        ["2026-02-04 10:00", "Loss", "-1.10R", "-1.00R", "+0.50R", "+0.50R", "out-of-sample"],
+    ]
+    assert rows[1][6] == "1 @ +0.10R stop"
+
+
+def test_trades_without_costs_have_one_realized_r_and_the_gross_outcome(variant_page):
+    headers, *rows = _section(variant_page(_trades(), with_costs=False, split=False), "Fixed trades")
+
+    assert headers == [
+        "Trade", "Entry UTC", "Exit UTC", "Duration", "Side", "Outcome", "Exit path", "Target", "Realized", "MFE", "Giveback",
+    ]
+    assert rows[1][5:] == ["Win", "1 @ +0.10R stop", "2R", "+0.10R", "+0.50R", "+0.40R"]
+
+
+def test_split_trade_pages_hold_every_trade_once_with_its_sample(write_bundle, monkeypatch):
+    monkeypatch.setattr(reports, "TRADE_ROWS_PER_PAGE", 2)
+
+    variants_dir = write_bundle(_row(_trades())) / "variants"
+    pages = [(variants_dir / name).read_text(encoding="utf-8") for name in ("000000.html", "000000-p2.html", "000000-p3.html")]
+
+    assert [_trade_cells(page, "Entry UTC", "Sample") for page in pages] == [
+        [["2025-01-06 10:00", "in-sample"], ["2025-01-07 10:00", "in-sample"]],
+        [["2025-01-31 10:00", "in-sample"], ["2026-02-02 10:00", "out-of-sample"]],
+        [["2026-02-04 10:00", "out-of-sample"]],
+    ]
+
+
+def test_the_trade_table_is_boxed_and_keeps_its_chart_links(variant_page):
+    charted, uncharted = {**_trades()[0], "chart_path": "chart&1.html"}, _trades()[1]
+    section = re.search(r"<section><h2>Fixed trades</h2>(.*?)</section>", variant_page([charted, uncharted]), re.S).group(1)
+
+    assert re.match(r'<div class="table-frame"><div class="table-box"[^>]*><table class="data-table">', section)
+    assert re.findall(r"<tr class=\"trade-row\"><td>(.*?)</td>", section) == [
+        '<a href="../../../trades/chart&amp;1.html" target="_blank" rel="noopener">chart</a>', "-",
+    ]
