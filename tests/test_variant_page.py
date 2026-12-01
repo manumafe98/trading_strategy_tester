@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from html import unescape
 
 import pandas as pd
 import pytest
@@ -35,22 +36,65 @@ def _trades():
     ]
 
 
+def _returns(with_costs):
+    pairs = {"Return": (2.0, 1.5), "Max DD": (1.0, 1.25), "Sharpe Ratio": (0.5, 0.25), "Return / DD": (2.0, 1.2)}
+    return pairs if with_costs else {column: gross for column, (gross, _) in pairs.items()}
+
+
+def _split_values(with_costs):
+    pairs = {"OOS Return": (-3.0, -4.5), "OOS Max DD": (5.0, 6.0), "OOS Sharpe": (-0.5, -1.0), "OOS Return / DD": (-0.6, -0.75)}
+    return {
+        "_oos_cutoff": CUTOFF, "IS Rank": 3, "OOS Rank": 7, "Selected": True, "Spanning": 1,
+        **(pairs if with_costs else {column: gross for column, (gross, _) in pairs.items()}),
+    }
+
+
+def _row(trades, *, with_costs=True, split=True, exit_mode="fixed", **values):
+    return {
+        "Strategy": "ema50", "Asset": "MGC", "High TF": "1h", "Low TF": "1h", "RR": "2", "Exit Mode": exit_mode,
+        **_returns(with_costs), **(_split_values(with_costs) if split else {}),
+        "_analytics": {"trades": trades}, "_strategy_metrics": {}, **values,
+    }
+
+
 @pytest.fixture
-def variant_page(monkeypatch, tmp_path):
+def write_bundle(monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
 
-    def write(trades, *, with_costs=True, cutoff=CUTOFF, exit_mode="fixed", strategy_metrics=None):
-        row = {
-            "Strategy": "ema50", "Asset": "MGC", "High TF": "1h", "Low TF": "1h", "RR": "2", "Exit Mode": exit_mode,
-            "Return": (2.0, 1.5) if with_costs else 2.0, "_analytics": {"trades": trades}, "_strategy_metrics": strategy_metrics or {},
-        }
-        if cutoff is not None:
-            row["_oos_cutoff"] = cutoff
-        config = RunConfig(("ema50",), "MGC", "1h", None, "2025", "all", "2", exit_mode, "1", 10_000, with_costs, None)
-        index = reports.write_results_html(pd.DataFrame([row]), config)
-        return (index.parent / "variants" / "000000.html").read_text(encoding="utf-8")
+    def write(*rows, with_costs=True):
+        config = RunConfig(("ema50",), "MGC", "1h", None, "2025", "all", "2", "fixed", "1", 10_000, with_costs, None)
+        return reports.write_results_html(pd.DataFrame(rows), config).parent
 
     return write
+
+
+@pytest.fixture
+def variant_page(write_bundle):
+    def write(trades, *, with_costs=True, **values):
+        bundle = write_bundle(_row(trades, with_costs=with_costs, **values), with_costs=with_costs)
+        return (bundle / "variants" / "000000.html").read_text(encoding="utf-8")
+
+    return write
+
+
+def _text(markup):
+    return " ".join(unescape(re.sub(r"<[^>]+>", "", markup)).split())
+
+
+def _header(page):
+    return re.search(r"<header.*?</header>", page, re.S).group(0)
+
+
+def _title(page):
+    return _text(re.search(r"<h1>(.*?)</h1>", page, re.S).group(1))
+
+
+def _boxes(page):
+    boxes = re.findall(r'<div class="period-box([^"]*)"><h2>(.*?)</h2><dl>(.*?)</dl>', _header(page), re.S)
+    return [
+        (name, "main" in kind.split(), dict(zip(re.findall(r"<dt>(.*?)</dt>", values), re.findall(r"<dd[^>]*>(.*?)</dd>", values))))
+        for kind, name, values in boxes
+    ]
 
 
 def _section(page, heading):
@@ -79,7 +123,7 @@ def test_outcomes_show_net_statistics_per_period_with_gross_expectancy_beside_ne
 
 
 def test_outcomes_without_a_split_cover_the_whole_period(variant_page):
-    _, *rows = _section(variant_page(_trades(), cutoff=None), "Outcomes")
+    _, *rows = _section(variant_page(_trades(), split=False), "Outcomes")
 
     assert [row[:6] for row in rows] == [
         ["Whole period", "All", "5", "2", "0", "3"],
@@ -122,7 +166,7 @@ def test_entry_period_tables_put_in_sample_and_out_of_sample_side_by_side(varian
 
 
 def test_entry_period_tables_without_a_split_have_one_whole_period_group(variant_page):
-    assert _section(variant_page(_trades(), cutoff=None), "Entry month (UTC)") == [
+    assert _section(variant_page(_trades(), split=False), "Entry month (UTC)") == [
         ["", "Whole period"],
         ["Month", "Trades", "W", "BE", "L", "Win rate"],
         ["January", "3", "1", "0", "2", "33.33%"],
@@ -132,7 +176,7 @@ def test_entry_period_tables_without_a_split_have_one_whole_period_group(variant
 
 def test_gap_exits_are_counted_per_period_of_their_trades_entry(variant_page):
     assert _section(variant_page(_trades()), "Exits") == [["Period", "Gap exits"], ["In-sample", "3"], ["Out-of-sample", "1"]]
-    assert _section(variant_page(_trades(), cutoff=None), "Exits")[1:] == [["Whole period", "4"]]
+    assert _section(variant_page(_trades(), split=False), "Exits")[1:] == [["Whole period", "4"]]
 
 
 @pytest.mark.parametrize("exit_mode", ["trailing", "partial"])
@@ -150,7 +194,7 @@ def test_managed_summary_is_per_period_with_net_realized_and_gross_mfe_and_giveb
 
 
 def test_managed_summary_without_costs_has_no_net_or_gross_label(variant_page):
-    headers, row = _section(variant_page(_trades(), with_costs=False, cutoff=None, exit_mode="partial"), "Partial summary")
+    headers, row = _section(variant_page(_trades(), with_costs=False, split=False, exit_mode="partial"), "Partial summary")
 
     assert headers[-3:] == ["Avg realized", "Avg MFE", "Avg giveback"]
     assert row[0] == "Whole period"
@@ -160,8 +204,8 @@ def test_managed_summary_without_costs_has_no_net_or_gross_label(variant_page):
 def test_strategy_metrics_are_labelled_whole_period_only_in_split_mode(variant_page):
     metrics = {"Touches": 3}
 
-    assert _section(variant_page(_trades(), strategy_metrics=metrics), "Strategy metrics (Whole period)")[1] == ["Touches", "3"]
-    assert _section(variant_page(_trades(), cutoff=None, strategy_metrics=metrics), "Strategy metrics")[1] == ["Touches", "3"]
+    assert _section(variant_page(_trades(), _strategy_metrics=metrics), "Strategy metrics (Whole period)")[1] == ["Touches", "3"]
+    assert _section(variant_page(_trades(), split=False, _strategy_metrics=metrics), "Strategy metrics")[1] == ["Touches", "3"]
 
 
 def test_statistics_count_trades_of_every_page(variant_page, monkeypatch):
@@ -186,3 +230,101 @@ def test_a_variant_without_trades_has_no_entry_periods(variant_page):
 
     assert [row[2] for row in _section(page, "Outcomes")[1:]] == ["0"] * 6
     assert "No trades" in re.search(r"<section><h2>Entry month \(UTC\)</h2>(.*?)</section>", page, re.S).group(1)
+
+
+def test_the_title_is_the_full_variant_even_when_the_run_has_only_that_one(variant_page):
+    params = {"length": 20, "mode": "<a>", "limit": None}
+    page = variant_page(
+        _trades(), exit_mode="partial", _strategy_params=params, _param_defaults=params,
+        **{"Low TF": "5m", "Session": "ny", "Stop Distance": "0.1-0.5%"},
+    )
+
+    title = "MGC ema50 1h 5m ny 2R partial 0.1-0.5% length=20 mode=<a> limit=none"
+    assert _title(page) == title
+    assert unescape(re.search(r"<title>(.*?)</title>", page).group(1)) == title
+    assert "<a>" not in _header(page)
+
+
+def test_the_title_leaves_out_a_session_and_stop_distance_limits_the_variant_lacks(variant_page):
+    page = variant_page(_trades(), **{"Session": None, "Stop Distance": ""})
+
+    assert _title(page) == "MGC ema50 1h 1h 2R fixed"
+    assert "<title>MGC ema50 1h 1h 2R fixed</title>" in page
+
+
+def test_each_period_has_a_header_box_and_the_in_sample_one_is_the_main_one(variant_page):
+    assert _boxes(variant_page(_trades())) == [
+        ("In-sample", True, {
+            "Expectancy net": "+0.17R", "Expectancy gross": "+0.37R", "Trades": "3", "W / BE / L": "1 / 0 / 2",
+            "Return net": "+1.50%", "Max DD net": "1.25%", "Return / DD net": "1.20",
+        }),
+        ("Out-of-sample", False, {
+            "Expectancy net": "-0.20R", "Expectancy gross": "+0.00R", "Trades": "2", "W / BE / L": "1 / 0 / 1",
+            "Return net": "-4.50%", "Max DD net": "6.00%", "Return / DD net": "-0.75",
+        }),
+    ]
+
+
+def test_without_a_split_there_is_one_whole_period_box_and_no_ranks_or_selected(variant_page):
+    page = variant_page(_trades(), split=False)
+
+    assert _boxes(page) == [
+        ("Whole period", True, {
+            "Expectancy net": "+0.02R", "Expectancy gross": "+0.22R", "Trades": "5", "W / BE / L": "2 / 0 / 3",
+            "Return net": "+1.50%", "Max DD net": "1.25%", "Return / DD net": "1.20",
+        }),
+    ]
+    assert "Rank" not in _header(page)
+    assert "Selected" not in _header(page)
+
+
+def test_header_boxes_without_costs_have_one_expectancy_and_the_single_return_figures(variant_page):
+    in_sample, out_of_sample = (values for _, _, values in _boxes(variant_page(_trades(), with_costs=False)))
+
+    assert in_sample == {
+        "Expectancy": "+0.37R", "Trades": "3", "W / BE / L": "2 / 0 / 1", "Return": "+2.00%", "Max DD": "1.00%", "Return / DD": "2.00",
+    }
+    assert (out_of_sample["Return"], out_of_sample["Max DD"], out_of_sample["Return / DD"]) == ("-3.00%", "5.00%", "-0.60")
+
+
+def test_an_undefined_return_over_drawdown_is_na_as_on_the_results_page(variant_page):
+    (_, _, values), _ = _boxes(variant_page(_trades(), **{"Return / DD": (float("nan"), float("nan"))}))
+
+    assert values["Return / DD net"] == "N/A"
+
+
+@pytest.mark.parametrize(("selected", "shown"), [(True, "yes"), (False, "no")])
+def test_split_mode_shows_selected_and_both_ranks(variant_page, selected, shown):
+    header = _text(_header(variant_page(_trades(), Selected=selected)))
+
+    assert f"Selected {shown} | IS Rank 3 | OOS Rank 7" in header
+
+
+@pytest.mark.parametrize(
+    ("spanning", "counted", "owner"), [(1, "1 spanning trade counts", "its"), (2, "2 spanning trades count", "their")]
+)
+def test_spanning_trades_are_noted(variant_page, spanning, counted, owner):
+    header = _text(_header(variant_page(_trades(), Spanning=spanning)))
+
+    assert f"{counted} as in-sample while {owner} P&L is in the out-of-sample return." in header
+
+
+def test_there_is_no_spanning_note_without_spanning_trades_or_without_a_split(variant_page):
+    for page in (variant_page(_trades(), Spanning=0), variant_page(_trades(), split=False)):
+        assert "spanning" not in _header(page).lower()
+
+
+def test_variant_pages_link_to_no_other_variant(write_bundle):
+    bundle = write_bundle(*(_row(_trades(), RR=rr) for rr in ("1", "2", "3")))
+
+    page = (bundle / "variants" / "000001.html").read_text(encoding="utf-8")
+    assert set(re.findall(r'href="([^"]+)"', page)) == {"../index.html"}
+
+
+def test_every_trade_page_has_the_same_title_and_boxes(write_bundle, monkeypatch):
+    monkeypatch.setattr(reports, "TRADE_ROWS_PER_PAGE", 3)
+
+    variants_dir = write_bundle(_row(_trades())) / "variants"
+    first, second = ((variants_dir / name).read_text(encoding="utf-8") for name in ("000000.html", "000000-p2.html"))
+    assert _title(first) == _title(second)
+    assert _boxes(first) == _boxes(second)

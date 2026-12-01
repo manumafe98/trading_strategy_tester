@@ -234,7 +234,7 @@ def test_write_results_html_creates_filterable_static_bundle(monkeypatch, tmp_pa
     assert "Managed trades" not in fixed
     assert "Trailing summary" not in fixed
     assert "Fixed trades" in fixed
-    assert "<title>ema50 MES 5m 1m london | 1R | fixed" in fixed
+    assert "<title>MES ema50 5m 1m london 1R fixed</title>" in fixed
     assert "Trailing summary" in trailing
     summary_headers = [f"{name} completions" for name in ("Target", "Stop", "Session", "Roll", "End")] + ["Avg realized"]
     assert sorted(summary_headers, key=trailing.index) == summary_headers
@@ -546,8 +546,8 @@ def test_results_page_shows_stop_distance_limits_in_the_variant_and_each_variant
     assert variants == ["MGC ema50 0.1-0.5%", "MGC ema50"]
     assert '<span class="tag">stop distance 0.1-0.5%</span>' in html
     limited, unlimited = ((path.parent / "variants" / f"00000{i}.html").read_text(encoding="utf-8") for i in (0, 1))
-    assert "<title>ema50 MGC 1h 1h | 1R | fixed | stop distance 0.1-0.5%</title>" in limited
-    assert "<title>ema50 MGC 1h 1h | 1R | fixed</title>" in unlimited
+    assert "<title>MGC ema50 1h 1h 1R fixed 0.1-0.5%</title>" in limited
+    assert "<title>MGC ema50 1h 1h 1R fixed</title>" in unlimited
 
 
 def test_reset_output_dirs_empties_folders_inside_root(monkeypatch, tmp_path):
