@@ -5,11 +5,14 @@ from html import escape as html_escape
 
 import pandas as pd
 
+from .settings import TIMEFRAMES
 from .strategy_params import format_param_value
 
 
 ASSET_COLORS = ["#f9c22e", "#ff922b", "#4c8bf5", "#5cc9c8", "#b197fc", "#69db7c"]
-FIELD_COLUMNS = ("High TF", "Low TF", "Session", "RR", "Exit Mode", "Stop Distance")
+TIMEFRAME_COLUMNS = ("High TF", "Low TF")
+TIMEFRAME_ORDER = {timeframe: str(index) for index, timeframe in enumerate(TIMEFRAMES)}
+FIELD_COLUMNS = (*TIMEFRAME_COLUMNS, "Session", "RR", "Exit Mode", "Stop Distance")
 
 
 @dataclass(frozen=True)
@@ -21,6 +24,10 @@ class VariantField:
     @property
     def text(self) -> str:
         return f"{self.value}R" if self.name == "RR" else self.value
+
+    @property
+    def sort_text(self) -> str:
+        return TIMEFRAME_ORDER.get(self.value, self.value) if self.name in TIMEFRAME_COLUMNS else self.text
 
 
 @dataclass(frozen=True)
@@ -40,6 +47,10 @@ class Variant:
     strategy: str
     fields: tuple[VariantField, ...]
     params: tuple[VariantParam, ...]
+
+    @property
+    def sort_text(self) -> str:
+        return " ".join([self.asset, self.strategy, *(item.sort_text for item in self._items if item.differs)])
 
     def html(self) -> str:
         return self._html([item.text for item in self._items if item.differs])

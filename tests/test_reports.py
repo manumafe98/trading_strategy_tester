@@ -40,7 +40,7 @@ def test_format_metric_undefined_and_count_pair():
 def test_metric_class_return():
     assert metric_class("Return", 1.0) == "good"
     assert metric_class("Return", -1.0) == "bad"
-    assert metric_class("Return", 0.0) == "neutral"
+    assert metric_class("Return", 0.0) == ""
 
 
 def test_metric_class_pair_uses_last():
@@ -89,8 +89,8 @@ def test_results_index_shows_quick_view_headers_sort_buttons_and_run_notes(monke
         "Sharpe",
         "Ret / DD",
     ]
-    assert header_row.group(1).count('aria-sort="none"') == 4
-    assert header_row.group(1).count('class="sort-button"') == 4
+    assert header_row.group(1).count('aria-sort="none"') == 5
+    assert header_row.group(1).count('class="sort-button"') == 5
     assert "first 2 closed trades per variant" in html
     assert "trade charts off" in html
     assert "days Monday, Wednesday" in html
@@ -221,7 +221,7 @@ def test_write_results_html_creates_filterable_static_bundle(monkeypatch, tmp_pa
     assert path.name == "index.html"
     for key in ("strategy", "asset", "high-timeframe", "low-timeframe", "session", "rr", "exit-mode", "risk"):
         assert f'data-filter-menu="{key}"' in html
-    assert 'data-variant-id="0" data-original-order="0"' in html
+    assert re.findall(r'data-variant-id="(\d+)"', html) == ["0", "1"]
     assert 'data-risk="0.5%"' in html
     assert 'href="variants/000000.html" target="_blank" rel="noopener"' in html
     assert 'href="variants/000001.html" target="_blank" rel="noopener"' in html
@@ -421,10 +421,8 @@ def test_results_index_shows_session_and_gross_net_pairs(monkeypatch, tmp_path):
     assert '<span class="shared-value">Session ny=09:30-12:00</span>' in html
     assert "Entry year (UTC)" not in html
     assert "Entry year (UTC)" in details
-    assert '<td class="c" data-sort-value="1.25">' in html
-    assert 'data-sort-value=""' in html
-    assert "+9.00% / +1.25%" in html
-    assert 'data-original-order="0"' in html
+    assert '<td class="good" data-sort-value="1.25">+9.00% / +1.25%</td>' in html
+    assert '<td data-sort-value="">7.00 / N/A</td>' in html
     assert 'id="filter-bar"' not in html
 
 
@@ -460,24 +458,23 @@ def test_results_page_shows_split_columns_and_period_ranges_only_in_split_mode(m
     headers = [re.sub(r"<[^>]+>", "", value) for value in re.findall(r"<th[^>]*>(.*?)</th>", header_row)]
     assert headers[-10:] == [
         "OOS Trades",
-        "OOS ReturnGross / Net",
-        "OOS Max DDGross / Net",
-        "OOS SharpeGross / Net",
-        "OOS Ret / DDGross / Net",
+        "OOS Return Gross / Net",
+        "OOS Max DD Gross / Net",
+        "OOS Sharpe Gross / Net",
+        "OOS Ret / DD Gross / Net",
         "IS Rank",
         "OOS Rank",
-        "WFEGross / Net",
+        "WFE Gross / Net",
         "Spanning",
         "Selected",
     ]
-    assert header_row.count('class="sort-button"') == 8
-    assert "-3.00% / -4.50%" in html
+    assert header_row.count('class="sort-button"') == len(headers)
     assert "N/A / -1.00" in html
-    assert '<td class="c" data-sort-value="-4.5"><span class="pill bad">' in html
+    assert '<td class="bad" data-sort-value="-4.5">-3.00% / -4.50%</td>' in html
     assert "MGC 1h in-sample 2021-01-03 23:00 to 2021-06-30 20:00 UTC" in html
     assert "MGC 1h out-of-sample 2021-07-01 22:00 to 2021-12-30 21:00 UTC" in html
-    assert '<span class="pill plain">120.50% / </span>' in html
-    assert '<span class="pill plain">yes</span>' in html
+    assert '<td data-sort-value="">120.50% / </td>' in html
+    assert '<td data-sort-value="1.0">yes</td>' in html
     assert "ranked by in-sample Return / DD" in html
     assert "top 5 selected per strategy and asset" in html
     assert '<span class="tag">1 variant</span>' in html
@@ -486,7 +483,7 @@ def test_results_page_shows_split_columns_and_period_ranges_only_in_split_mode(m
     assert "OOS" not in plain and "in-sample" not in plain and "selected per strategy" not in plain
 
 
-def test_results_page_shows_the_break_even_cost_multiplier_unpaired_and_unsorted_only_with_costs(monkeypatch, tmp_path):
+def test_results_page_shows_the_break_even_cost_multiplier_unpaired_only_with_costs(monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
     config = RunConfig(("ema50",), "MGC", "1h", None, "2021", "all", "1", "fixed", "1", 10_000, True, None)
     table = _split_table().assign(**{"Break-even Cost Multiplier": 1.5})
@@ -497,9 +494,9 @@ def test_results_page_shows_the_break_even_cost_multiplier_unpaired_and_unsorted
     ).read_text(encoding="utf-8")
     without_costs = reports.write_results_html(table, config, result_columns("all")).read_text(encoding="utf-8")
 
-    assert "<th>Break-even Cost Multiplier</th>" in html
-    assert '<td class="c"><span class="pill plain">1.50x</span></td>' in html
-    assert '<td class="c"><span class="pill plain">N/A</span></td>' in missing
+    assert ">Break-even Cost Multiplier</button>" in html
+    assert '<td data-sort-value="1.5">1.50x</td>' in html
+    assert '<td data-sort-value=""></td>' in missing
     assert "Break-even" not in without_costs
 
 
@@ -511,9 +508,9 @@ def test_results_page_shows_estimated_ask_trades_as_a_whole_number(monkeypatch, 
         reports.write_results_html(_split_table().assign(**{"Break-even Cost Multiplier": 1.5, "Estimated Ask Trades": count}), config, columns).read_text(encoding="utf-8")
         for count in (3.0, math.nan)
     )
-    assert "<th>Estimated Ask Trades</th>" in shown
-    assert '<td class="c"><span class="pill plain">3</span></td>' in shown
-    assert '<td class="c"><span class="pill plain">N/A</span></td>' in missing
+    assert ">Estimated Ask Trades</button>" in shown
+    assert '<td data-sort-value="3.0">3</td>' in shown
+    assert '<td data-sort-value=""></td>' in missing
     assert "Estimated Ask Trades" not in result_columns("all", with_costs=True)
 
 
@@ -545,7 +542,7 @@ def test_results_page_shows_stop_distance_limits_in_the_variant_and_each_variant
     path = reports.write_results_html(table, config, result_columns("all", include_stop_distance=True))
 
     html = path.read_text(encoding="utf-8")
-    variants = [re.sub(r"<[^>]+>", "", cell) for cell in re.findall(r'<td class="variant">(.*?)</td>', html)]
+    variants = [re.sub(r"<[^>]+>", "", cell) for cell in re.findall(r'<td class="variant[^>]*>(.*?)</td>', html)]
     assert variants == ["MGC ema50 0.1-0.5%", "MGC ema50"]
     assert '<span class="tag">stop distance 0.1-0.5%</span>' in html
     limited, unlimited = ((path.parent / "variants" / f"00000{i}.html").read_text(encoding="utf-8") for i in (0, 1))
