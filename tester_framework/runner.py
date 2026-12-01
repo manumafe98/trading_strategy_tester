@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .analytics import analyze_trades, break_even_cost_multiplier, encode_analytics, estimated_ask_trades, strategy_metrics
+from .analytics import break_even_cost_multiplier, encode_analytics, estimated_ask_trades, strategy_metrics
 from .backtest import add_trade_counts, run_backtest
 from .bias_rows import BiasTimeframeSignals, RowSignals, bias_row, out_of_sample_values, row_statistics, split_signals
 from .bias_selection import select_bias
@@ -170,7 +170,6 @@ def _run_variant(
     finally:
         if charted % CHARTS_PER_PLOTLY_GC:
             gc.collect()
-    analytics = analyze_trades(trades, exit_mode)
     counted = trades if task["oos_cutoff"] is None else [trade for trade in trades if entered_in_sample(trade, task["oos_cutoff"])]
     row = add_trade_counts(metrics, counted, task["operation"], task["with_costs"])
     if task["with_costs"]:
@@ -194,7 +193,7 @@ def _run_variant(
     row["_sort_return"] = metrics["Net" if task["with_costs"] else "Gross"]["Return"]
     if task["oos_cutoff"] is not None:
         row["_oos_cutoff"] = task["oos_cutoff"]
-    row["_analytics"] = encode_analytics(analytics)
+    row["_analytics"] = encode_analytics({"trades": trades})
     row["_strategy_metrics"] = custom_metrics
     row["_strategy_params"] = task["strategy_params"]
     if bias_groups:

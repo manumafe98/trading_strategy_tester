@@ -94,7 +94,7 @@ def estimated_ask_trades(trades: list[dict], ask_estimated: np.ndarray) -> int:
     )
 
 
-def period_stats(trades: list[dict], period: str) -> list[dict]:
+def period_stats(trades: list[dict], period: str, value_key: str = "realized_r") -> list[dict]:
     labels = WEEKDAYS if period == "weekday" else MONTHS if period == "month" else ()
     if period not in {"weekday", "month", "year"}:
         raise ValueError(f"Unknown calendar period: {period}")
@@ -108,35 +108,34 @@ def period_stats(trades: list[dict], period: str) -> list[dict]:
     for key in sorted(grouped) if period == "year" else labels:
         if key not in grouped:
             continue
-        items = grouped[key]
-        stats = trade_stats(items)
+        stats = trade_stats(grouped[key], value_key=value_key)
         rows.append({"Period": key, **{name: stats[name] for name in ("Trades", "Wins", "BE", "Losses", "Win Rate")}})
     return rows
 
 
-def analyze_trades(trades: list[dict], exit_mode: str) -> dict:
-    outcome_rows = [
-        trade_stats(trades),
-        trade_stats([trade for trade in trades if trade["side"] == Side.LONG], "Long"),
-        trade_stats([trade for trade in trades if trade["side"] == Side.SHORT], "Short"),
-    ]
+def analyze_trades(trades: list[dict], exit_mode: str, value_key: str = "realized_r") -> dict:
+    sides = [("All", trades), *((side.title(), [trade for trade in trades if trade["side"] == side]) for side in (Side.LONG, Side.SHORT))]
     managed_trades = trades if exit_mode in {"trailing", "partial"} else []
+
+    def average(key: str) -> float:
+        return round(mean(float(trade[key]) for trade in managed_trades), 4) if managed_trades else 0.0
+
     return {
-        "outcomes": outcome_rows,
-        "weekday": period_stats(trades, "weekday"),
-        "month": period_stats(trades, "month"),
-        "year": period_stats(trades, "year"),
+        "outcomes": [
+            {**trade_stats(items, label, value_key), "Gross Expectancy R": trade_stats(items)["Expectancy R"]} for label, items in sides
+        ],
+        "weekday": period_stats(trades, "weekday", value_key),
+        "month": period_stats(trades, "month", value_key),
+        "year": period_stats(trades, "year", value_key),
         "Gap Exits": sum(fill["gap_exit"] for trade in trades for fill in trade["exits"]),
-        "trades": trades,
         "managed": {
-            "Mode": exit_mode,
             **{
                 f"{reason.title()} Completions": sum(trade["exit_reason"] == reason for trade in managed_trades)
                 for reason in ExitReason
             },
-            "Avg Realized R": round(mean(float(trade["realized_r"]) for trade in managed_trades), 4) if managed_trades else 0.0,
-            "Avg MFE R": round(mean(float(trade["mfe_r"]) for trade in managed_trades), 4) if managed_trades else 0.0,
-            "Avg Giveback R": round(mean(float(trade["giveback_r"]) for trade in managed_trades), 4) if managed_trades else 0.0,
+            "Avg Realized R": average(value_key),
+            "Avg MFE R": average("mfe_r"),
+            "Avg Giveback R": average("giveback_r"),
         },
     }
 
@@ -154,6 +153,6 @@ def strategy_metrics(strategy, data, signals, trades, asset: str, timeframe: str
 
 
 __all__ = [
-    "analyze_trades", "break_even_cost_multiplier", "classify_outcome", "estimated_ask_trades", "format_duration",
+    "analyze_trades", "break_even_cost_multiplier", "classify_outcome", "estimated_ask_trades", "format_duration", "period_stats",
     "strategy_metrics", "trade_stats",
 ]
