@@ -15,7 +15,9 @@ function compareParts(left, right) {
 }
 
 function sortKey(cell, isText) {
-  const value = cell.dataset.sortValue;
+  const { sortValue, grossSortValue } = cell.dataset;
+  const showsGross = cell.closest("table").dataset.costs === "gross";
+  const value = showsGross ? grossSortValue ?? sortValue : sortValue;
   if (!value) return null;
   return isText ? naturalParts(value) : Number(value);
 }
@@ -39,6 +41,12 @@ function sortRows(table, originalOrder) {
   }
 }
 
+function sortLabel(header, table) {
+  const name = header.querySelector("button").firstChild.textContent.trim();
+  if (!header.querySelector(".pair-label")) return name;
+  return `${table.dataset.costs === "gross" ? "Gross" : "Net"} ${name}`;
+}
+
 function enableSorting(frame, table) {
   const headers = Array.from(table.querySelectorAll("th[aria-sort]"));
   if (!headers.length) return;
@@ -47,6 +55,12 @@ function enableSorting(frame, table) {
   status.className = "table-status";
   status.setAttribute("role", "status");
   frame.append(status);
+  const sort = () => {
+    const header = headers.find(item => item.getAttribute("aria-sort") !== "none");
+    if (!header) return;
+    sortRows(table, originalOrder);
+    status.textContent = `Sorted by ${sortLabel(header, table)}, ${header.getAttribute("aria-sort")}`;
+  };
   for (const header of headers) {
     const button = header.querySelector("button");
     button.addEventListener("click", () => {
@@ -54,17 +68,17 @@ function enableSorting(frame, table) {
       const reversed = current === "ascending" ? "descending" : "ascending";
       const order = current === "none" ? header.dataset.firstSort ?? "descending" : reversed;
       for (const item of headers) item.setAttribute("aria-sort", item === header ? order : "none");
-      sortRows(table, originalOrder);
-      status.textContent = `Sorted by ${button.textContent}, ${order}`;
+      sort();
     });
   }
+  for (const button of frame.querySelectorAll("[data-switch='costs'] button")) button.addEventListener("click", sort);
 }
 
-function enableColumnsSwitch(frame, table) {
-  const buttons = frame.querySelectorAll("[data-switch='columns'] button");
+function enableSwitch(frame, table, name) {
+  const buttons = frame.querySelectorAll(`[data-switch='${name}'] button`);
   for (const button of buttons) {
     button.addEventListener("click", () => {
-      table.dataset.columns = button.value;
+      table.dataset[name] = button.value;
       for (const item of buttons) item.setAttribute("aria-pressed", item === button);
     });
   }
@@ -104,6 +118,7 @@ for (const frame of document.querySelectorAll(".table-frame")) {
   const box = frame.querySelector(".table-box");
   const table = box.querySelector("table");
   enableTopScrollbar(frame, box, table);
+  enableSwitch(frame, table, "columns");
+  enableSwitch(frame, table, "costs");
   enableSorting(frame, table);
-  enableColumnsSwitch(frame, table);
 }

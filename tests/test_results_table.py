@@ -59,6 +59,23 @@ def texts(page, column):
     return [text_of(row[column]) for row in cells(page)]
 
 
+def gross_sort_values(page, column):
+    return [attribute(row[column], "data-gross-sort-value") for row in cells(page)]
+
+
+def halves(page, column):
+    rows = [dict(re.findall(r'<span class="(gross|net)[^"]*">(.*?)</span>', row[column])) for row in cells(page)]
+    return [(row.get("gross"), row.get("net")) for row in rows]
+
+
+def half_classes(page, column):
+    return [re.findall(r'<span class="((?:gross|net)[^"]*)">', row[column]) for row in cells(page)]
+
+
+def costs_switch(page):
+    return re.search(r'<div[^>]*aria-label="Costs".*?</div>', page, re.S)
+
+
 def is_essential(markup):
     return "extra" not in (attribute(markup, "class") or "").split()
 
@@ -111,11 +128,11 @@ def test_the_columns_switch_starts_on_all(results_page):
 
 
 def test_trades_win_rate_and_expectancy_show_their_values(results_page):
-    page = results_page(COUNTS | {"Expectancy R": -0.126}, COUNTS | {"Win Rate": (50.0, 37.5), "Expectancy R": (0.25, 0.1)})
+    page = results_page(COUNTS | {"Expectancy R": -0.126}, COUNTS | {"Win Rate": 50.0, "Expectancy R": 0.1})
 
     assert texts(page, "Trades") == ["40", "40"]
-    assert texts(page, "Win Rate") == ["37.50%", "50.00% / 37.50%"]
-    assert texts(page, "Expectancy R") == ["-0.13R", "+0.25R / +0.10R"]
+    assert texts(page, "Win Rate") == ["37.50%", "50.00%"]
+    assert texts(page, "Expectancy R") == ["-0.13R", "+0.10R"]
     assert sort_values(page, "Expectancy R") == ["-0.126", "0.1"]
 
 
@@ -143,11 +160,83 @@ def test_cells_carry_unrounded_sort_values(results_page):
     assert [float(value) for value in sort_values(page, "Break-even Cost Multiplier")] == [1.5, 1.5]
 
 
-def test_the_sort_value_of_a_gross_and_net_pair_is_net(results_page):
-    page = results_page({"Return": (9.0, 1.25), "Sharpe Ratio": (7.0, math.nan)}, with_costs=True)
+def test_paired_cells_hold_gross_and_net_with_their_sort_values(results_page):
+    page = results_page(
+        SPLIT | COUNTS | {"Return": (9.0, 1.23456), "Win Rate": (50.0, 37.5), "Expectancy R": (0.25, -0.126), "OOS Max DD": (3.0, 4.0)},
+        with_costs=True,
+    )
 
-    assert sort_values(page, "Return Gross / Net") == ["1.25"]
-    assert sort_values(page, "Sharpe Gross / Net") == [""]
+    for column, shown, sorted_by in (
+        ("Return Gross / Net", ("+9.00%", "+1.23%"), ("9.0", "1.23456")),
+        ("Win Rate Gross / Net", ("50.00%", "37.50%"), ("50.0", "37.5")),
+        ("Expectancy R Gross / Net", ("+0.25R", "-0.13R"), ("0.25", "-0.126")),
+        ("OOS Max DD Gross / Net", ("3.00%", "4.00%"), ("3.0", "4.0")),
+    ):
+        assert texts(page, column) == [" / ".join(shown)]
+        assert halves(page, column) == [shown]
+        assert (gross_sort_values(page, column), sort_values(page, column)) == ([sorted_by[0]], [sorted_by[1]])
+
+
+def test_unpaired_cells_hold_one_value_with_costs(results_page):
+    page = results_page(SPLIT | COUNTS, with_costs=True)
+
+    for column in ("Trades", "Break-even Cost Multiplier", "OOS Rank", "Spanning"):
+        assert halves(page, column) == [(None, None)]
+        assert gross_sort_values(page, column) == [None]
+
+
+def test_the_costs_switch_starts_on_net(results_page):
+    page = results_page(SPLIT | COUNTS, with_costs=True)
+
+    buttons = re.findall(r"<button.*?</button>", costs_switch(page).group(0), re.S)
+    assert [(text_of(button), attribute(button, "aria-pressed")) for button in buttons] == [("Net", "true"), ("Gross", "false"), ("Both", "false")]
+    assert re.search(r'<table[^>]*data-costs="net"', page)
+
+
+def test_a_run_without_costs_has_no_switch_and_no_net_or_gross_label(results_page):
+    page = results_page(SPLIT | COUNTS)
+
+    body = page.partition("<body>")[2].partition("<script>")[0]
+    assert costs_switch(body) is None
+    assert not re.search(r"\b(net|gross)\b", text_of(body), re.I)
+
+
+def test_missing_halves_of_a_pair_are_empty(results_page):
+    nan = math.nan
+    page = results_page(
+        SPLIT | {"Return": (nan, nan), "Max DD": (nan, 2.5), "Sharpe Ratio": (7.0, nan), "Return / DD": (nan, nan), "WFE": (120.5, nan)},
+        with_costs=True,
+    )
+
+    assert texts(page, "Return Gross / Net") == [""]
+    assert halves(page, "Return Gross / Net") == [("", "")]
+    assert halves(page, "Max DD Gross / Net") == [("", "2.50%")]
+    assert halves(page, "WFE Gross / Net") == [("120.50%", "")]
+    assert texts(page, "WFE Gross / Net") == ["120.50% /"]
+    assert halves(page, "Sharpe Gross / Net") == [("7.00", "N/A")]
+    assert halves(page, "Return / DD Gross / Net") == [("N/A", "N/A")]
+    assert (gross_sort_values(page, "Sharpe Gross / Net"), sort_values(page, "Sharpe Gross / Net")) == (["7.0"], [""])
+    assert (gross_sort_values(page, "Max DD Gross / Net"), sort_values(page, "Max DD Gross / Net")) == ([""], ["2.5"])
+
+
+def test_without_trades_neither_half_of_a_pair_has_a_sort_value(results_page):
+    page = results_page(COUNTS | {"Trades": 0, "Return": (0.0, 0.0), "Expectancy R": (0.0, 0.0)}, with_costs=True)
+
+    for column in ("Return Gross / Net", "Expectancy R Gross / Net"):
+        assert (gross_sort_values(page, column), sort_values(page, column)) == ([""], [""])
+
+
+def test_each_half_of_a_pair_takes_the_colour_of_its_own_value(results_page):
+    page = results_page(
+        COUNTS | {"Return": (1.0, -1.0), "Expectancy R": (0.1, -0.1), "Max DD": (1.0, 2.0)},
+        COUNTS | {"Return": (0.0, 2.0), "Expectancy R": (0.0, 0.1), "Max DD": (1.0, 2.0)},
+        with_costs=True,
+    )
+
+    for column in ("Return Gross / Net", "Expectancy R Gross / Net"):
+        assert half_classes(page, column) == [["gross good", "net bad"], ["gross", "net good"]]
+        assert [attribute(row[column], "class") for row in cells(page)] == [None, None]
+    assert half_classes(page, "Max DD Gross / Net") == [["gross", "net"], ["gross", "net"]]
 
 
 def test_missing_values_are_empty_and_undefined_ratios_stay_na(results_page):
@@ -198,9 +287,15 @@ def test_the_variant_sorts_by_what_it_shows_with_timeframes_by_duration(results_
 
 
 def test_gains_and_losses_are_coloured_text(results_page):
-    page = results_page(SPLIT | {"Return": 1.0}, SPLIT | {"Return": 0.0, "OOS Return": math.nan}, SPLIT | {"Return": (1.0, -1.0)})
+    page = results_page(SPLIT | {"Return": 1.0}, SPLIT | {"Return": 0.0, "OOS Return": math.nan}, SPLIT | {"Return": -1.0})
 
     assert [attribute(row["Return"], "class") for row in cells(page)] == ["good", None, "bad"]
     assert [attribute(row["OOS Return"], "class") for row in cells(page)] == ["bad", None, "bad"]
     assert all(attribute(row["Max DD"], "class") is None for row in cells(page))
     assert "pill" not in page
+
+
+def test_expectancy_is_coloured_like_return(results_page):
+    page = results_page(*(COUNTS | {"Expectancy R": value} for value in (0.1, 0.0, -0.1)))
+
+    assert [attribute(row["Expectancy R"], "class") for row in cells(page)] == ["good", None, "bad"]

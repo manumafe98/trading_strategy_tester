@@ -307,7 +307,7 @@ The statistics tables of a variant page show the in-sample and out-of-sample per
 
 The trade table of a variant page scrolls inside its own box, with its header and the Entry UTC column fixed and the sideways scrollbar on top, and holds 1,000 trades per page. With `--with_costs` a trade shows its net outcome and net and gross realized R, and its exit path, MFE and giveback are labelled gross.
 
-Undefined Sharpe and Return/DD values display as `N/A`. With `--with_costs`, outcome and financial columns show Gross / Net pairs.
+Undefined Sharpe and Return/DD values display as `N/A`. With `--with_costs`, the outcome and financial columns of the console table show Gross / Net pairs. The results page shows their Net values, and the Costs switch above its table changes them to Gross or to Both, as Gross / Net. Sorting and colours follow the value shown, and sorting uses Net under Both. A missing half of a pair is empty. Without costs there is no switch.
 
 ### Out-of-sample split
 

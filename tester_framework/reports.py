@@ -66,6 +66,7 @@ FILTER_SCRIPT = Path(__file__).resolve().parent / "templates" / "filters.js"
 TABLE_STYLES = Path(__file__).resolve().parent / "templates" / "table.css"
 TABLE_SCRIPT = Path(__file__).resolve().parent / "templates" / "table.js"
 COLUMNS_SWITCH = Path(__file__).resolve().parent / "templates" / "columns_switch.html"
+COSTS_SWITCH = Path(__file__).resolve().parent / "templates" / "costs_switch.html"
 RESULTS_TEMPLATE = Path(__file__).resolve().parent / "templates" / "results.html"
 VARIANT_TEMPLATE = Path(__file__).resolve().parent / "templates" / "variant.html"
 HEADER_RETURN_COLUMNS = ("Return", "Max DD", "Return / DD")
@@ -183,10 +184,9 @@ def format_metric(column: str, value: MetricValue) -> str:
     return str(value)
 
 
-def metric_class(column: str, value: MetricValue) -> str:
-    value = net_value(value)
+def metric_class(column: str, value: float) -> str:
     column = OOS_FINANCIAL_COLUMNS.get(column, column)
-    if column == "Return":
+    if column in {"Return", "Expectancy R"}:
         return "good" if float(value) > 0 else "bad" if float(value) < 0 else ""
     return ""
 
@@ -568,7 +568,8 @@ def _extra_class(column: str) -> str:
 
 def _render_header(column: str, with_costs: bool) -> str:
     label = html_escape(HTML_LABELS.get(column, column))
-    suffix = ' <span class="pair-label">Gross / Net</span>' if with_costs and column in COST_PAIR_COLUMNS else ""
+    paired = with_costs and column in COST_PAIR_COLUMNS
+    suffix = f' <span class="pair-label">{_pair_html("Gross", "Net")}</span>' if paired else ""
     first_sort = ' data-first-sort="ascending"' if column in LOWEST_FIRST_COLUMNS else ""
     return _sort_header(label + suffix, _class_attr(_extra_class(column)) + first_sort)
 
@@ -581,24 +582,38 @@ def _variant_cell(variant: Variant, variant_id: int) -> str:
     )
 
 
-def _sort_value(column: str, row: pd.Series) -> str:
+def _pair_html(gross: str, net: str, gross_class: str = "", net_class: str = "") -> str:
+    separator = '<span class="separator"> / </span>' if gross or net else ""
+    return (
+        f'<span{_class_attr("gross", gross_class)}>{html_escape(gross)}</span>{separator}'
+        f'<span{_class_attr("net", net_class)}>{html_escape(net)}</span>'
+    )
+
+
+def _sort_value(column: str, value: float, row: pd.Series) -> str:
     if any(row.get(count) == 0 for count in TRADE_COUNTS.get(column, ())):
         return ""
-    value = float(net_value(row[column]))
-    return str(value) if math.isfinite(value) else ""
+    return str(float(value)) if math.isfinite(float(value)) else ""
 
 
-def _cell_text(column: str, value: MetricValue) -> str:
-    values = value if isinstance(value, (tuple, list)) else (value,)
-    if column not in UNDEFINED_RATIO_COLUMNS and not any(math.isfinite(float(item)) for item in values):
+def _cell_text(column: str, value: float) -> str:
+    if column not in UNDEFINED_RATIO_COLUMNS and not math.isfinite(float(value)):
         return ""
     return format_metric(column, value)
 
 
 def _render_cell(column: str, row: pd.Series) -> str:
     value = row[column]
-    class_attr = _class_attr(metric_class(column, value), _extra_class(column))
-    return f'<td{class_attr} data-sort-value="{_sort_value(column, row)}">{html_escape(_cell_text(column, value))}</td>'
+    extra = _extra_class(column)
+    if isinstance(value, (tuple, list)):
+        gross, net = value
+        content = _pair_html(*(_cell_text(column, half) for half in value), *(metric_class(column, half) for half in value))
+        return (
+            f'<td{_class_attr(extra)} data-sort-value="{_sort_value(column, net, row)}" '
+            f'data-gross-sort-value="{_sort_value(column, gross, row)}">{content}</td>'
+        )
+    class_attr = _class_attr(metric_class(column, value), extra)
+    return f'<td{class_attr} data-sort-value="{_sort_value(column, value, row)}">{html_escape(_cell_text(column, value))}</td>'
 
 
 def fill_rule_tags(config: RunConfig) -> list[str]:
@@ -689,6 +704,8 @@ def write_results_html(
         filters=render_filters(table, filter_specs),
         **filter_assets(),
         **table_assets(),
+        costs_switch=COSTS_SWITCH.read_text(encoding="utf-8") if config.with_costs else "",
+        costs_attr=' data-costs="net"' if config.with_costs else "",
         shared_values=run_variants.shared_html(),
         columns=_sort_header("Variant", ' class="pinned" data-sort-type="text"')
         + "".join(_render_header(col, config.with_costs) for col in columns),
