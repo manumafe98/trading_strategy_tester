@@ -290,55 +290,49 @@ def _managed_summary(periods: dict[str, dict], exit_mode: str, with_costs: bool)
     return f"<section><h2>{html_escape(exit_mode.title())} summary</h2>{_detail_table(headers, rows)}</section>"
 
 
-def _trade_row(trade: dict, oos_cutoff: int | None = None) -> str:
+def _trade_row(trade: dict, oos_cutoff: int | None, with_costs: bool) -> str:
     chart_path = trade.get("chart_path")
     chart = "-"
     if chart_path:
         name = html_escape(Path(chart_path).name, quote=True)
         chart = f'<a href="../../../trades/{name}" target="_blank" rel="noopener">chart</a>'
+    outcome, realized_keys = ("net_outcome", ("net_realized_r", "realized_r")) if with_costs else ("outcome", ("realized_r",))
+    realized = "".join(f"<td>{_r(trade[key])}</td>" for key in realized_keys)
     sample = ""
     if oos_cutoff is not None:
         sample = f'<td>{"in-sample" if entered_in_sample(trade, oos_cutoff) else "out-of-sample"}</td>'
     return (
         '<tr class="trade-row">'
         f"<td>{chart}</td>"
-        f'<td>{html_escape(pd.Timestamp(trade["entry_time"]).strftime("%Y-%m-%d %H:%M"))}</td>'
+        f'<td class="pinned">{html_escape(pd.Timestamp(trade["entry_time"]).strftime("%Y-%m-%d %H:%M"))}</td>'
         f'<td>{html_escape(pd.Timestamp(trade["exit_time"]).strftime("%Y-%m-%d %H:%M"))}</td>'
         f'<td>{html_escape(str(trade["holding_duration"]))}</td>'
         f'<td>{html_escape(str(trade["side"]))}</td>'
-        f'<td>{html_escape(str(trade["outcome"]).replace("_", " ").title())}</td>'
+        f'<td>{html_escape(str(trade[outcome]).replace("_", " ").title())}</td>'
         f'<td>{html_escape(_exit_path(trade))}</td>'
         f'<td>{float(trade["risk_reward_ratio"]):g}R</td>'
-        f'<td>{_r(trade["realized_r"])}</td>'
+        f"{realized}"
         f'<td>{_r(trade["mfe_r"])}</td>'
         f'<td>{_r(trade["giveback_r"])}</td>'
         f"{sample}</tr>"
     )
 
 
-def _trade_table(trades: list[dict], oos_cutoff: int | None = None) -> str:
+def _trade_table(trades: list[dict], oos_cutoff: int | None = None, with_costs: bool = False) -> str:
     if not trades:
         return NO_TRADES
+    net, gross = (" net", " gross") if with_costs else ("", "")
     headers = [
-        "Trade",
-        "Entry UTC",
-        "Exit UTC",
-        "Duration",
-        "Side",
-        "Outcome",
-        "Exit path",
-        "Target",
-        "Realized",
-        "MFE",
-        "Giveback",
+        "Exit UTC", "Duration", "Side", f"Outcome{net}", f"Exit path{gross}", "Target", f"Realized{net}",
+        *(["Realized gross"] if with_costs else []), f"MFE{gross}", f"Giveback{gross}", *([] if oos_cutoff is None else ["Sample"]),
     ]
-    if oos_cutoff is not None:
-        headers.append("Sample")
-    head = "".join(f"<th>{html_escape(header)}</th>" for header in headers)
-    rows = "".join(_trade_row(trade, oos_cutoff) for trade in trades)
+    head = '<th scope="col">Trade</th><th scope="col" class="pinned">Entry UTC</th>' + "".join(
+        f'<th scope="col">{header}</th>' for header in headers
+    )
+    rows = "".join(_trade_row(trade, oos_cutoff, with_costs) for trade in trades)
     return (
-        '<div class="detail-scroll"><table class="detail-table ledger">'
-        f"<thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>"
+        '<div class="table-frame"><div class="table-box" role="region" aria-label="Trades" tabindex="0"><table class="data-table">'
+        f"<thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div></div>"
     )
 
 
@@ -448,7 +442,7 @@ def _write_variant_pages(
         start = (page - 1) * TRADE_ROWS_PER_PAGE
         stop = min(start + TRADE_ROWS_PER_PAGE, len(trades))
         pagination = _pagination(variant_id, page, page_count, start, stop, len(trades))
-        trade_section = f'<section><h2>{mode} trades</h2>{_trade_table(trades[start:stop], oos_cutoff)}</section>'
+        trade_section = f'<section><h2>{mode} trades</h2>{_trade_table(trades[start:stop], oos_cutoff, with_costs)}</section>'
         html = template.substitute(
             title=html_escape(variant.full_text()),
             heading=variant.full_html(),
@@ -458,6 +452,7 @@ def _write_variant_pages(
             trade_section=trade_section,
             pagination=pagination,
             generated=generated,
+            **table_assets(),
         )
         (variants_dir / _variant_filename(variant_id, page)).write_text(html, encoding="utf-8")
 
