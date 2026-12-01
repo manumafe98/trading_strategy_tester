@@ -1,5 +1,5 @@
 const textOrder = new Intl.Collator("en");
-const numberInText = /((?:(?<!\w)-)?\d+(?:\.\d+)?)/;
+const numberInText = /((?:(?<!\w)-)?\d+(?:\.\d+)?(?:e[+-]?\d+)?)/i;
 
 function naturalParts(text) {
   return text.split(numberInText).map((part, index) => index % 2 ? Number(part) : part);

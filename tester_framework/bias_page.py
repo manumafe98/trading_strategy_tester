@@ -13,8 +13,8 @@ from .bias_rows import BASELINE, BiasRelation, compare_with_baseline
 from .bias_selection import TOO_FEW_TRADES, BiasSelection, beat_baseline_out_of_sample, has_too_few_trades, select_bias
 from .bias_values import BIAS_TIMEFRAMES
 from .reports import (
-    FILTER_ORDERS, FILTER_SPECS, add_param_filters, class_attribute, filter_assets, filter_attrs, format_metric, metric_class,
-    render_filters, sort_header, table_assets,
+    COLUMNS_SWITCH, FILTER_ORDERS, FILTER_SPECS, UNDEFINED_RATIO_COLUMNS, add_param_filters, class_attribute, filter_assets, filter_attrs,
+    format_metric, metric_class, render_filters, sort_header, table_assets,
 )
 from .variant_text import Variant, describe_variants
 
@@ -30,7 +30,6 @@ OOS_COLUMNS = ("OOS Trades", "OOS Expectancy R", "OOS Return", "OOS Return / DD"
 SPLIT_PAGE_COLUMNS = ("Selection", *OOS_COLUMNS)
 EXTRA_COLUMNS = ("Signals", "Long", "Long Expectancy R", "Short", "Short Expectancy R", "Unavailable", "OOS Return / DD")
 TEXT_COLUMNS = ("Method", "Row", "Selection")
-UNDEFINED_RATIO_COLUMNS = ("Return / DD", "OOS Return / DD")
 STATISTIC_COUNTS = {
     **dict.fromkeys(("Win Rate", "Expectancy R", "Vs Baseline R", "Std Error", "Return", "Return / DD"), "Trades"),
     "Long Expectancy R": "Long",
@@ -97,18 +96,17 @@ def _selection_mark(row: dict[str, object], selection: BiasSelection) -> str:
     return TOO_FEW_TRADES if has_too_few_trades(row) else ""
 
 
-def _with_selection_marks(rows: list[dict[str, object]]) -> list[dict[str, object]]:
-    selection = select_bias(rows)
+def _with_selection_marks(rows: list[dict[str, object]], selection: BiasSelection) -> list[dict[str, object]]:
     unset = dict.fromkeys(SPLIT_PAGE_COLUMNS)
     return [{**unset, **row, "Selection": _selection_mark(row, selection)} for row in rows]
 
 
-def _page_rows(table: pd.DataFrame, split: bool, filter_columns: list[str]) -> list[dict[str, object]]:
+def _page_rows(table: pd.DataFrame, selections: list[BiasSelection | None], filter_columns: list[str]) -> list[dict[str, object]]:
     variant_columns = [column for column in table if column in filter_columns]
     page_rows = []
-    for _, variant in table.iterrows():
+    for (_, variant), selection in zip(table.iterrows(), selections, strict=True):
         identity = variant[variant_columns].to_dict()
-        rows = compare_with_baseline(_with_selection_marks(variant["_bias"]) if split else variant["_bias"])
+        rows = compare_with_baseline(_with_selection_marks(variant["_bias"], selection) if selection else variant["_bias"])
         page_rows += [{**identity, **row, "_methods": _methods(row, variant["_bias"])} for row in rows]
     return page_rows
 
@@ -190,25 +188,26 @@ def _filters(rows: list[dict[str, object]], specs: tuple[tuple[str, str, str], .
 def write_bias_html(table: pd.DataFrame, bundle_dir: Path, split: bool = False, with_costs: bool = False) -> Path:
     selection_columns, oos_columns = (SPLIT_PAGE_COLUMNS[:1], OOS_COLUMNS) if split else ((), ())
     columns = (*PINNED_COLUMNS, *selection_columns, *BIAS_COLUMNS, *oos_columns)
-    run_variants = describe_variants(table)
-    selections = [select_bias(variant["_bias"]) for _, variant in table.iterrows()] if split else []
-    verdicts = [f" {_verdict(selection)}" for selection in selections] if split else [""] * len(table)
-    table, param_specs = add_param_filters(table, run_variants.variants)
+    described = describe_variants(table)
+    selections = [select_bias(variant["_bias"]) if split else None for _, variant in table.iterrows()]
+    verdicts = [f" {_verdict(selection)}" if selection else "" for selection in selections]
+    table, param_specs = add_param_filters(table, described.variants)
     variant_specs = (*FILTER_SPECS, *param_specs)
     filter_specs = (*variant_specs, *ROW_FILTER_SPECS)
-    rows = _page_rows(table, split, [column for _, _, column in variant_specs])
+    rows = _page_rows(table, selections, [column for _, _, column in variant_specs])
     remaining = iter(rows)
     bodies = [
         _variant_body(variant.html() + verdict, list(islice(remaining, len(row["_bias"]))), columns, filter_specs)
-        for variant, verdict, (_, row) in zip(run_variants.variants, verdicts, table.iterrows())
+        for variant, verdict, (_, row) in zip(described.variants, verdicts, table.iterrows())
     ]
     html = Template(BIAS_TEMPLATE.read_text(encoding="utf-8")).substitute(
         pairs=_pairs_compared(table),
-        selection=_selection_section(run_variants.variants, selections) if split else f'<p class="pairs">{EXPLORATORY_NOTE}</p>',
+        selection=_selection_section(described.variants, selections) if split else f'<p class="pairs">{EXPLORATORY_NOTE}</p>',
         filters=_filters(rows, filter_specs),
         **filter_assets(),
         **table_assets(),
-        shared_values=run_variants.shared_html(),
+        columns_switch=COLUMNS_SWITCH.read_text(encoding="utf-8"),
+        shared_values=described.shared_html(),
         columns="".join(_header(column, with_costs) for column in columns),
         rows="\n".join(bodies),
         generated=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),

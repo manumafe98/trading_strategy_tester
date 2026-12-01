@@ -279,6 +279,13 @@ def test_each_period_has_a_header_box_and_the_in_sample_one_is_the_main_one(vari
     ]
 
 
+@pytest.mark.parametrize(("net", "headline"), [(0.5, 'class="good">+0.50R'), (0.0, ">+0.00R"), (-0.5, 'class="bad">-0.50R')])
+def test_the_headline_expectancy_is_coloured_like_the_results_page(variant_page, net, headline):
+    page = variant_page([_trade(10, 12, "2025-01-06 10:00", "long", 1.0, net)], split=False)
+
+    assert re.findall(r'<div class="headline">.*?<dd ?(.*?)</dd>', _header(page)) == [headline]
+
+
 def test_without_a_split_there_is_one_whole_period_box_and_no_ranks_or_selected(variant_page):
     page = variant_page(_trades(), split=False)
 

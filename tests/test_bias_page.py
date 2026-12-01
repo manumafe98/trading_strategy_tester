@@ -106,7 +106,7 @@ def test_values_identical_across_the_run_are_listed_above_the_table(page):
     html = page(variant(group("15m", "rsi50")), variant(group("15m", "rsi50"), RR="2"))
 
     listed = re.search(r'<p class="shared-values">.*?</p>', html.partition('id="bias-table"')[0], re.S).group(0)
-    assert text_of(listed) == "All variants: High TF 5m | Low TF 1m | Exit Mode fixed"
+    assert text_of(listed) == "Shared values: High TF 5m | Low TF 1m | Exit Mode fixed"
 
 
 def test_method_bias_timeframe_and_row_are_the_first_columns_and_pinned(page):
