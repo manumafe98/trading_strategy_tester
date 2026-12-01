@@ -568,7 +568,7 @@ def test_variant_page_trade_rows_show_period_by_entry_bar_only_in_split_mode(
     if oos_cutoff is None:
         assert "sample" not in page.lower()
     else:
-        assert "<th>Sample</th>" in trade_table
+        assert ">Sample</th>" in trade_table
         assert ["in-sample" in row for row in rows] == [True, False]
         assert ["out-of-sample" in row for row in rows] == [False, True]
 

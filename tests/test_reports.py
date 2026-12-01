@@ -313,7 +313,7 @@ def test_variant_trade_history_is_paginated_without_data_loss(monkeypatch, tmp_p
     pages = [page.read_text(encoding="utf-8") for page in page_paths]
     row_counts = [page.count('class="trade-row"') for page in pages]
     entry_times = re.findall(
-        r'<tr class="trade-row"><td>.*?</td><td>(.*?)</td>',
+        r'<tr class="trade-row"><td>.*?</td><td[^>]*>(.*?)</td>',
         "".join(pages),
         re.S,
     )
