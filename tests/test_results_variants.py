@@ -66,7 +66,7 @@ def shared_values(page):
 def test_a_run_of_one_variant_names_its_asset_and_strategy_and_links_to_its_variant_page(results_page):
     page = results_page({"Asset": "M&ES"})
 
-    assert headers(page) == ["Variant", "Return", "Max DD", "Sharpe", "Ret / DD"]
+    assert headers(page) == ["Variant", "Return", "Max DD", "Sharpe", "Return / DD"]
     assert variants(page) == ["M&ES ema50"]
     assert re.findall(r'href="(variants/[^"]+)" target="_blank" rel="noopener"', variant_cells(page)[0]) == ["variants/000000.html"]
     assert shared_values(page) == ["High TF 1h", "Low TF 5m", "Session ny", "RR 2", "Exit Mode fixed"]

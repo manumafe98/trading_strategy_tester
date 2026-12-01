@@ -84,13 +84,16 @@ def test_results_index_shows_quick_view_headers_sort_buttons_and_run_notes(monke
     headers = [re.sub(r"<[^>]+>", "", value) for value in re.findall(r"<th[^>]*>(.*?)</th>", header_row.group(1))]
     assert headers == [
         "Variant",
+        "Trades",
+        "Win Rate",
+        "Expectancy R",
         "Return",
         "Max DD",
         "Sharpe",
-        "Ret / DD",
+        "Return / DD",
     ]
-    assert header_row.group(1).count('aria-sort="none"') == 5
-    assert header_row.group(1).count('class="sort-button"') == 5
+    assert header_row.group(1).count('aria-sort="none"') == 8
+    assert header_row.group(1).count('class="sort-button"') == 8
     assert "first 2 closed trades per variant" in html
     assert "trade charts off" in html
     assert "days Monday, Wednesday" in html
@@ -422,7 +425,7 @@ def test_results_index_shows_session_and_gross_net_pairs(monkeypatch, tmp_path):
     assert "Entry year (UTC)" not in html
     assert "Entry year (UTC)" in details
     assert '<td class="good" data-sort-value="1.25">+9.00% / +1.25%</td>' in html
-    assert '<td data-sort-value="">7.00 / N/A</td>' in html
+    assert '<td class="extra" data-sort-value="">7.00 / N/A</td>' in html
     assert 'id="filter-bar"' not in html
 
 
@@ -432,6 +435,7 @@ def _split_table():
         [
             {
                 "Strategy": "ema50", "Asset": "MGC", "High TF": "1h", "Low TF": "1h", "RR": "1", "Exit Mode": "fixed",
+                "Trades": 12, "Win Rate": (50.0, 41.67), "Expectancy R": (0.2, 0.1),
                 "Return": (2.0, 1.5), "Max DD": (1.0, 1.25), "Sharpe Ratio": (0.5, 0.25), "Return / DD": (2.0, 1.2),
                 "OOS Trades": 7, "OOS Return": (-3.0, -4.5), "OOS Max DD": (5.0, 6.0), "OOS Sharpe": (math.nan, -1.0),
                 "OOS Return / DD": (-0.6, -0.75), "Spanning": 2, "WFE": (120.5, math.nan),
@@ -456,24 +460,23 @@ def test_results_page_shows_split_columns_and_period_ranges_only_in_split_mode(m
 
     header_row = re.search(r"<thead><tr>(.*?)</tr></thead>", html, re.S).group(1)
     headers = [re.sub(r"<[^>]+>", "", value) for value in re.findall(r"<th[^>]*>(.*?)</th>", header_row)]
-    assert headers[-10:] == [
+    assert headers[:4] == ["Variant", "Selected", "IS Rank", "Trades"]
+    assert headers[-8:] == [
         "OOS Trades",
         "OOS Return Gross / Net",
         "OOS Max DD Gross / Net",
         "OOS Sharpe Gross / Net",
-        "OOS Ret / DD Gross / Net",
-        "IS Rank",
+        "OOS Return / DD Gross / Net",
         "OOS Rank",
         "WFE Gross / Net",
         "Spanning",
-        "Selected",
     ]
     assert header_row.count('class="sort-button"') == len(headers)
     assert "N/A / -1.00" in html
     assert '<td class="bad" data-sort-value="-4.5">-3.00% / -4.50%</td>' in html
     assert "MGC 1h in-sample 2021-01-03 23:00 to 2021-06-30 20:00 UTC" in html
     assert "MGC 1h out-of-sample 2021-07-01 22:00 to 2021-12-30 21:00 UTC" in html
-    assert '<td data-sort-value="">120.50% / </td>' in html
+    assert '<td class="extra" data-sort-value="">120.50% / </td>' in html
     assert '<td data-sort-value="1.0">yes</td>' in html
     assert "ranked by in-sample Return / DD" in html
     assert "top 5 selected per strategy and asset" in html
@@ -495,8 +498,8 @@ def test_results_page_shows_the_break_even_cost_multiplier_unpaired_only_with_co
     without_costs = reports.write_results_html(table, config, result_columns("all")).read_text(encoding="utf-8")
 
     assert ">Break-even Cost Multiplier</button>" in html
-    assert '<td data-sort-value="1.5">1.50x</td>' in html
-    assert '<td data-sort-value=""></td>' in missing
+    assert '<td class="extra" data-sort-value="1.5">1.50x</td>' in html
+    assert '<td class="extra" data-sort-value=""></td>' in missing
     assert "Break-even" not in without_costs
 
 
@@ -508,9 +511,9 @@ def test_results_page_shows_estimated_ask_trades_as_a_whole_number(monkeypatch, 
         reports.write_results_html(_split_table().assign(**{"Break-even Cost Multiplier": 1.5, "Estimated Ask Trades": count}), config, columns).read_text(encoding="utf-8")
         for count in (3.0, math.nan)
     )
-    assert ">Estimated Ask Trades</button>" in shown
-    assert '<td data-sort-value="3.0">3</td>' in shown
-    assert '<td data-sort-value=""></td>' in missing
+    assert ">Estimated Ask</button>" in shown
+    assert '<td class="extra" data-sort-value="3.0">3</td>' in shown
+    assert '<td class="extra" data-sort-value=""></td>' in missing
     assert "Estimated Ask Trades" not in result_columns("all", with_costs=True)
 
 

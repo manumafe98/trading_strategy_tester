@@ -60,6 +60,16 @@ function enableSorting(frame, table) {
   }
 }
 
+function enableColumnsSwitch(frame, table) {
+  const buttons = frame.querySelectorAll("[data-switch='columns'] button");
+  for (const button of buttons) {
+    button.addEventListener("click", () => {
+      table.dataset.columns = button.value;
+      for (const item of buttons) item.setAttribute("aria-pressed", item === button);
+    });
+  }
+}
+
 function enableTopScrollbar(frame, box, table) {
   const scrollbar = document.createElement("div");
   const range = document.createElement("div");
@@ -67,7 +77,7 @@ function enableTopScrollbar(frame, box, table) {
   scrollbar.tabIndex = -1;
   scrollbar.setAttribute("aria-hidden", "true");
   scrollbar.append(range);
-  frame.prepend(scrollbar);
+  box.before(scrollbar);
 
   const followed = new Map();
   const follow = (leader, follower) => leader.addEventListener("scroll", () => {
@@ -95,4 +105,5 @@ for (const frame of document.querySelectorAll(".table-frame")) {
   const table = box.querySelector("table");
   enableTopScrollbar(frame, box, table);
   enableSorting(frame, table);
+  enableColumnsSwitch(frame, table);
 }
