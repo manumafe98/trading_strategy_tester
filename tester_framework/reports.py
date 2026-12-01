@@ -30,7 +30,13 @@ MetricValue: TypeAlias = float | int | tuple[float | int, ...] | list[float | in
 
 
 HTML_LABELS = {"Sharpe Ratio": "Sharpe", "Return / DD": "Ret / DD", "OOS Return / DD": "OOS Ret / DD"}
-SORTABLE_COLUMNS = (*FINANCIAL_COLUMNS, *OOS_FINANCIAL_COLUMNS)
+LOWEST_FIRST_COLUMNS = ("Max DD", "OOS Max DD", "IS Rank", "OOS Rank")
+UNDEFINED_RATIO_COLUMNS = ("Sharpe Ratio", "Return / DD", "OOS Sharpe", "OOS Return / DD")
+TRADE_COUNTS = {
+    **dict.fromkeys((*FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN), ("Trades",)),
+    **dict.fromkeys(OOS_FINANCIAL_COLUMNS, ("OOS Trades",)),
+    "WFE": ("Trades", "OOS Trades"),
+}
 FILTER_SPECS = (
     ("strategy", "Strategy", "Strategy"),
     ("asset", "Asset", "Asset"),
@@ -49,6 +55,8 @@ FILTER_ORDERS = {
 }
 FILTER_STYLES = Path(__file__).resolve().parent / "templates" / "filters.css"
 FILTER_SCRIPT = Path(__file__).resolve().parent / "templates" / "filters.js"
+TABLE_STYLES = Path(__file__).resolve().parent / "templates" / "table.css"
+TABLE_SCRIPT = Path(__file__).resolve().parent / "templates" / "table.js"
 RESULTS_TEMPLATE = Path(__file__).resolve().parent / "templates" / "results.html"
 VARIANT_TEMPLATE = Path(__file__).resolve().parent / "templates" / "variant.html"
 ENTRY_PERIOD_HEADERS = ("Trades", "W", "BE", "L", "Win rate")
@@ -169,12 +177,8 @@ def metric_class(column: str, value: MetricValue) -> str:
     value = net_value(value)
     column = OOS_FINANCIAL_COLUMNS.get(column, column)
     if column == "Return":
-        return "good" if float(value) > 0 else "bad" if float(value) < 0 else "neutral"
-    if column == "Max DD":
-        return "warn"
-    if column == "Return / DD":
-        return "neutral"
-    return "plain"
+        return "good" if float(value) > 0 else "bad" if float(value) < 0 else ""
+    return ""
 
 
 def _detail_table(headers: list[str], rows: list[list[object]], extra_class: str = "") -> str:
@@ -489,27 +493,50 @@ def render_filters(
     )
 
 
+def table_assets() -> dict[str, str]:
+    return {
+        "table_styles": TABLE_STYLES.read_text(encoding="utf-8"),
+        "table_script": TABLE_SCRIPT.read_text(encoding="utf-8"),
+    }
+
+
+def _sort_header(label: str, attributes: str = "") -> str:
+    return f'<th scope="col" aria-sort="none"{attributes}><button type="button" class="sort-button">{label}</button></th>'
+
+
 def _render_header(column: str, with_costs: bool) -> str:
     label = html_escape(HTML_LABELS.get(column, column))
-    suffix = '<span class="pair-label">Gross / Net</span>' if with_costs and column in COST_PAIR_COLUMNS else ""
-    if column in SORTABLE_COLUMNS:
-        return f'<th aria-sort="none"><button type="button" class="sort-button">{label}{suffix}</button></th>'
-    return f"<th>{label}{suffix}</th>"
+    suffix = ' <span class="pair-label">Gross / Net</span>' if with_costs and column in COST_PAIR_COLUMNS else ""
+    return _sort_header(label + suffix, ' data-first-sort="ascending"' if column in LOWEST_FIRST_COLUMNS else "")
 
 
 def _variant_cell(variant: Variant, variant_id: int) -> str:
     return (
-        f'<td class="variant"><a href="variants/{_variant_filename(variant_id)}" target="_blank" rel="noopener">'
+        f'<td class="variant pinned" data-sort-value="{html_escape(variant.sort_text, quote=True)}">'
+        f'<a href="variants/{_variant_filename(variant_id)}" target="_blank" rel="noopener">'
         f"{variant.html()}</a></td>"
     )
 
 
-def _render_cell(col: str, value) -> str:
-    sort_attr = ""
-    if col in SORTABLE_COLUMNS:
-        sort_value = net_value(value)
-        sort_attr = f' data-sort-value="{float(sort_value)}"' if math.isfinite(float(sort_value)) else ' data-sort-value=""'
-    return f'<td class="c"{sort_attr}><span class="pill {metric_class(col, value)}">{html_escape(format_metric(col, value))}</span></td>'
+def _sort_value(column: str, row: pd.Series) -> str:
+    if any(row.get(count) == 0 for count in TRADE_COUNTS.get(column, ())):
+        return ""
+    value = float(net_value(row[column]))
+    return str(value) if math.isfinite(value) else ""
+
+
+def _cell_text(column: str, value: MetricValue) -> str:
+    values = value if isinstance(value, (tuple, list)) else (value,)
+    if column not in UNDEFINED_RATIO_COLUMNS and not any(math.isfinite(float(item)) for item in values):
+        return ""
+    return format_metric(column, value)
+
+
+def _render_cell(column: str, row: pd.Series) -> str:
+    value = row[column]
+    tone = metric_class(column, value)
+    class_attr = f' class="{tone}"' if tone else ""
+    return f'<td{class_attr} data-sort-value="{_sort_value(column, row)}">{html_escape(_cell_text(column, value))}</td>'
 
 
 def fill_rule_tags(config: RunConfig) -> list[str]:
@@ -539,14 +566,14 @@ def write_results_html(
     variant_template = Template(VARIANT_TEMPLATE.read_text(encoding="utf-8"))
     run_variants = describe_variants(table)
     rows = []
-    for original_order, ((_, row), variant) in enumerate(zip(table.iterrows(), run_variants.variants)):
+    for variant_id, ((_, row), variant) in enumerate(zip(table.iterrows(), run_variants.variants)):
         rows.append(
-            f'<tr data-variant-id="{original_order}" data-original-order="{original_order}" {filter_attrs(row)}>'
-            + _variant_cell(variant, original_order)
-            + "".join(_render_cell(col, row[col]) for col in columns)
+            f'<tr data-variant-id="{variant_id}" {filter_attrs(row)}>'
+            + _variant_cell(variant, variant_id)
+            + "".join(_render_cell(col, row) for col in columns)
             + "</tr>"
         )
-        _write_variant_pages(row, original_order, variants_dir, variant_template, generated, config.with_costs)
+        _write_variant_pages(row, variant_id, variants_dir, variant_template, generated, config.with_costs)
     tags = [
         f'<span class="tag">{html_escape(tag)}</span>'
         for tag in (
@@ -598,8 +625,10 @@ def write_results_html(
         bias_link='<a class="details-link" href="bias.html">Bias</a>\n' if config.bias else "",
         filters=render_filters(table),
         **filter_assets(),
+        **table_assets(),
         shared_values=run_variants.shared_html(),
-        columns="<th>Variant</th>" + "".join(_render_header(col, config.with_costs) for col in columns),
+        columns=_sort_header("Variant", ' class="pinned" data-sort-type="text"')
+        + "".join(_render_header(col, config.with_costs) for col in columns),
         rows="\n".join(rows),
         generated=generated,
     )
