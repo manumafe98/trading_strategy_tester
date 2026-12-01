@@ -1,0 +1,47 @@
+.table-frame { position: relative; display: flex; flex-direction: column; max-height: calc(100vh - 64px); }
+.table-switches { display: flex; flex: none; flex-wrap: wrap; column-gap: 20px; }
+.table-switch { display: flex; flex: none; align-items: center; gap: 4px; padding-bottom: 8px; color: var(--sub); font: 11px Consolas, 'Cascadia Mono', ui-monospace, monospace; }
+.table-switch span { margin-right: 4px; }
+.table-switch button { padding: 5px 10px; color: var(--sub); background: var(--surface2); border: 1px solid var(--border2); border-radius: 4px; cursor: pointer; font: inherit; }
+.table-switch button:hover { color: var(--text); }
+.table-switch button[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); }
+.table-switch button:focus-visible { outline: 1px solid var(--gold); outline-offset: 2px; }
+.table-scrollbar { flex: none; height: 16px; overflow-x: scroll; overflow-y: hidden; background: var(--surface2); }
+.table-scrollbar[hidden] { display: none; }
+.table-scrollbar > div { height: 1px; }
+.table-box { min-height: 0; overflow: auto; border: 1px solid var(--border2); }
+.table-box:focus-visible { outline: 1px solid var(--gold); outline-offset: -1px; }
+.table-scrollbar::-webkit-scrollbar { height: 16px; }
+.table-box::-webkit-scrollbar { width: 14px; height: 0; }
+.table-scrollbar::-webkit-scrollbar-track, .table-box::-webkit-scrollbar-track { background: var(--surface2); }
+.table-scrollbar::-webkit-scrollbar-thumb, .table-box::-webkit-scrollbar-thumb { background: #5d6b67; border: 3px solid var(--surface2); border-radius: 8px; }
+.table-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.data-table { width: 100%; border-collapse: separate; border-spacing: 0; font-family: Consolas, 'Cascadia Mono', ui-monospace, monospace; font-size: 12px; }
+.data-table tr[hidden] { display: none; }
+.data-table[data-columns="essential"] .extra { display: none; }
+.data-table[data-costs="net"] :is(.gross, .separator), .data-table[data-costs="gross"] :is(.net, .separator) { display: none; }
+.data-table th { padding: 7px 9px; text-align: right; vertical-align: bottom; color: #a3b0ac; background: var(--surface2); border-bottom: 1px solid var(--border2); font: 600 10px/1.25 Inter, Segoe UI, Arial, sans-serif; letter-spacing: .4px; text-transform: uppercase; }
+.data-table td { padding: 5px 9px; text-align: right; background: var(--surface); border-bottom: 1px solid var(--border); white-space: nowrap; }
+.data-table tbody tr:last-child td { border-bottom: 0; }
+.data-table tbody tr:hover td { background: #1d2422; }
+.data-table thead th { position: sticky; top: 0; z-index: 3; }
+.data-table .pinned { position: sticky; left: 0; z-index: 1; text-align: left; border-right: 1px solid var(--border2); }
+.data-table thead .pinned { z-index: 4; }
+.data-table .pinned:nth-child(2) { left: var(--pinned-left-2, 0); }
+.data-table .pinned:nth-child(3) { left: var(--pinned-left-3, 0); }
+.data-table .row-group:not(:has(> tr:not(.group-heading, [hidden]))) { display: none; }
+.data-table .group-heading th { position: sticky; top: var(--header-height, 0); z-index: 2; padding: 0; text-align: left; color: var(--text); background: #12201b; border-top: 1px solid var(--border2); font: 12px/1.4 Consolas, 'Cascadia Mono', ui-monospace, monospace; letter-spacing: 0; text-transform: none; }
+.data-table .group-heading.passed th { opacity: 0; }
+.data-table .group-heading div { position: sticky; left: 0; width: var(--box-width); padding: 7px 9px; overflow-wrap: anywhere; }
+:is(td, span, dd).good { color: #38d888; }
+:is(td, span, dd).bad { color: #e06878; }
+.sort-button { width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: inherit; text-transform: inherit; cursor: pointer; }
+.sort-button:hover { color: var(--text); }
+.sort-button:focus-visible { outline: 1px solid var(--gold); outline-offset: 3px; }
+.data-table th:is([aria-sort="ascending"], [aria-sort="descending"]) { color: var(--gold); }
+th[aria-sort="ascending"] .sort-button::after { content: "\a0\2191"; }
+th[aria-sort="descending"] .sort-button::after { content: "\a0\2193"; }
+.asset { font-weight: 600; }
+.data-table td.variant { width: 270px; min-width: 270px; max-width: 270px; white-space: normal; }
+.shared-values { margin-bottom: 14px; color: var(--sub); font-family: Consolas, 'Cascadia Mono', ui-monospace, monospace; font-size: 12px; }
+.shared-value { display: inline-block; max-width: 100%; color: var(--text); overflow-wrap: anywhere; }

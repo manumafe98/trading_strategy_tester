@@ -14,6 +14,7 @@ from tester_framework.cli import RunConfig
 from tester_framework.reports import format_metric, metric_class
 from tester_framework.runner import cache_data
 from tester_framework.split import Split
+from tests.bundle_pages import header_cells, menu_options, row_cells, text_of
 
 
 def test_format_metric_return_positive():
@@ -40,11 +41,7 @@ def test_format_metric_undefined_and_count_pair():
 def test_metric_class_return():
     assert metric_class("Return", 1.0) == "good"
     assert metric_class("Return", -1.0) == "bad"
-    assert metric_class("Return", 0.0) == "neutral"
-
-
-def test_metric_class_pair_uses_last():
-    assert metric_class("Return", (1.0, -1.0)) == "bad"
+    assert metric_class("Return", 0.0) == ""
 
 
 def test_results_index_shows_quick_view_headers_sort_buttons_and_run_notes(monkeypatch, tmp_path):
@@ -81,21 +78,18 @@ def test_results_index_shows_quick_view_headers_sort_buttons_and_run_notes(monke
     header_row = re.search(r"<thead><tr>(.*?)</tr></thead>", html, re.S)
 
     assert header_row is not None
-    headers = [re.sub(r"<[^>]+>", "", value) for value in re.findall(r"<th[^>]*>(.*?)</th>", header_row.group(1))]
-    assert headers == [
-        "Asset",
-        "High TF",
-        "Low TF",
-        "RR",
-        "Exit Mode",
+    assert list(header_cells(html)) == [
+        "Variant",
+        "Trades",
+        "Win Rate",
+        "Expectancy R",
         "Return",
         "Max DD",
         "Sharpe",
-        "Ret / DD",
-        "Details",
+        "Return / DD",
     ]
-    assert header_row.group(1).count('aria-sort="none"') == 4
-    assert header_row.group(1).count('class="sort-button"') == 4
+    assert header_row.group(1).count('aria-sort="none"') == 8
+    assert header_row.group(1).count('class="sort-button"') == 8
     assert "first 2 closed trades per variant" in html
     assert "trade charts off" in html
     assert "days Monday, Wednesday" in html
@@ -158,8 +152,8 @@ def test_gap_exits_are_marked_in_exit_cell_and_counted_per_variant(monkeypatch, 
         (path.parent / "variants" / name).read_text(encoding="utf-8") for name in ("000000.html", "000001.html")
     )
 
-    assert "<th>Gap exits</th></tr></thead><tbody><tr><td>1</td>" in fixed_page
-    assert "<th>Gap exits</th></tr></thead><tbody><tr><td>1</td>" in trailing_page
+    assert "<th>Gap exits</th></tr></thead><tbody><tr><td>Whole period</td><td>1</td>" in fixed_page
+    assert "<th>Gap exits</th></tr></thead><tbody><tr><td>Whole period</td><td>1</td>" in trailing_page
     assert "<td>100 @ -3.00R stop (gap)</td>" in trailing_page
 
 
@@ -194,24 +188,10 @@ def test_trade_chart_marks_gap_exit(monkeypatch, tmp_path, test_asset_cfg):
 
 def test_write_results_html_creates_filterable_static_bundle(monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
-    analytics = {
-        "outcomes": [
-            {
-                "Group": "All", "Trades": 1, "Wins": 1, "BE": 0, "Losses": 0, "Win Rate": 100.0,
-                "Avg Win R": 1.0, "Avg Loss R": 0.0, "Expectancy R": 1.0, "Max Losing Streak": 0,
-                "Avg Duration": "5m", "Median Duration": "5m",
-            }
-        ],
-        "weekday": [{"Period": "Monday", "Trades": 1, "Wins": 1, "BE": 0, "Losses": 0, "Win Rate": 100.0}],
-        "month": [{"Period": "January", "Trades": 1, "Wins": 1, "BE": 0, "Losses": 0, "Win Rate": 100.0}],
-        "year": [{"Period": "2025", "Trades": 1, "Wins": 1, "BE": 0, "Losses": 0, "Win Rate": 100.0}],
-        "Gap Exits": 0,
-        "trades": [],
-    }
     table = pd.DataFrame(
         [
-            {"Strategy": "ema50", "Asset": "MES", "High TF": "5m", "Low TF": "1m", "Session": "london", "RR": "1", "Exit Mode": "fixed", "Return": 1.0, "Max DD": 2.0, "Sharpe Ratio": 0.5, "Return / DD": 0.5, "_risk_pct": 0.5, "_analytics": analytics, "_strategy_metrics": {}},
-            {"Strategy": "orb_candle", "Asset": "MNQ", "High TF": "10m", "Low TF": "5m", "Session": "ny", "RR": "2", "Exit Mode": "trailing", "Return": 2.0, "Max DD": 1.0, "Sharpe Ratio": 1.5, "Return / DD": 2.0, "_risk_pct": 1.0, "_analytics": {**analytics, "managed": {"Mode": "trailing", "Target Completions": 0, "Stop Completions": 0, "Session Completions": 0, "Roll Completions": 0, "End Completions": 0, "Avg Realized R": 0, "Avg MFE R": 0, "Avg Giveback R": 0}, "trades": []}, "_strategy_metrics": {}},
+            {"Strategy": "ema50", "Asset": "MES", "High TF": "5m", "Low TF": "1m", "Session": "london", "RR": "1", "Exit Mode": "fixed", "Return": 1.0, "Max DD": 2.0, "Sharpe Ratio": 0.5, "Return / DD": 0.5, "_risk_pct": 0.5, "_analytics": {"trades": []}, "_strategy_metrics": {}},
+            {"Strategy": "orb_candle", "Asset": "MNQ", "High TF": "10m", "Low TF": "5m", "Session": "ny", "RR": "2", "Exit Mode": "trailing", "Return": 2.0, "Max DD": 1.0, "Sharpe Ratio": 1.5, "Return / DD": 2.0, "_risk_pct": 1.0, "_analytics": {"trades": []}, "_strategy_metrics": {}},
         ]
     )
     config = RunConfig(
@@ -226,9 +206,8 @@ def test_write_results_html_creates_filterable_static_bundle(monkeypatch, tmp_pa
     assert path.name == "index.html"
     for key in ("strategy", "asset", "high-timeframe", "low-timeframe", "session", "rr", "exit-mode", "risk"):
         assert f'data-filter-menu="{key}"' in html
-    assert 'data-variant-id="0" data-original-order="0"' in html
+    assert re.findall(r'data-variant-id="(\d+)"', html) == ["0", "1"]
     assert 'data-risk="0.5%"' in html
-    assert html.count('class="details-link"') == 2
     assert 'href="variants/000000.html" target="_blank" rel="noopener"' in html
     assert 'href="variants/000001.html" target="_blank" rel="noopener"' in html
     assert "variant-payload" not in html
@@ -240,8 +219,7 @@ def test_write_results_html_creates_filterable_static_bundle(monkeypatch, tmp_pa
     assert "Managed trades" not in fixed
     assert "Trailing summary" not in fixed
     assert "Fixed trades" in fixed
-    assert "<title>ema50 MES 5m 1m london | 1R | fixed" in fixed
-    assert '<span class="tf-badge">1m</span>' in html
+    assert "<title>MES ema50 5m 1m london 1R fixed</title>" in fixed
     assert "Trailing summary" in trailing
     summary_headers = [f"{name} completions" for name in ("Target", "Stop", "Session", "Roll", "End")] + ["Avg realized"]
     assert sorted(summary_headers, key=trailing.index) == summary_headers
@@ -265,43 +243,19 @@ def test_variant_trade_history_is_paginated_without_data_loss(monkeypatch, tmp_p
                 "side": "<long>" if index == 0 else "long",
                 "outcome": "target_hit",
                 "exits": [{"target_r": 2.0, "realized_r": 2.0, "qty": 1.0, "gap_exit": False}],
+                "exit_reason": "target",
                 "risk_reward_ratio": 2.0,
                 "realized_r": 2.0,
                 "mfe_r": 2.5,
                 "giveback_r": 0.5,
             }
         )
-    analytics = {
-        "outcomes": [
-            {
-                "Group": "All", "Trades": len(trades), "Wins": len(trades), "BE": 0, "Losses": 0,
-                "Win Rate": 100.0, "Avg Win R": 2.0, "Avg Loss R": 0.0, "Expectancy R": 2.0,
-                "Max Losing Streak": 0, "Avg Duration": "5m", "Median Duration": "5m",
-            }
-        ],
-        "weekday": [],
-        "month": [],
-        "year": [],
-        "Gap Exits": 0,
-        "managed": {
-            "Mode": "partial",
-            "Target Completions": len(trades),
-            "Stop Completions": 0,
-            "Session Completions": 0,
-            "Roll Completions": 0,
-            "End Completions": 0,
-            "Avg Realized R": 2.0,
-            "Avg MFE R": 2.5,
-            "Avg Giveback R": 0.5,
-        },
-        "trades": trades,
-    }
     table = pd.DataFrame(
         [
             {
                 "Strategy": "ema50", "Asset": "M&ES", "High TF": "5m", "Low TF": "5m", "RR": "2", "Exit Mode": "partial",
                 "Return": 1.0, "Max DD": 2.0, "Sharpe Ratio": 0.5, "Return / DD": 0.5,
-                "_analytics": analytics, "_strategy_metrics": {"<metric>": "<value>"},
+                "_analytics": {"trades": trades}, "_strategy_metrics": {"<metric>": "<value>"},
             }
         ]
     )
@@ -316,7 +270,7 @@ def test_variant_trade_history_is_paginated_without_data_loss(monkeypatch, tmp_p
     pages = [page.read_text(encoding="utf-8") for page in page_paths]
     row_counts = [page.count('class="trade-row"') for page in pages]
     entry_times = re.findall(
-        r'<tr class="trade-row"><td>.*?</td><td>(.*?)</td>',
+        r'<tr class="trade-row"><td>.*?</td><td[^>]*>(.*?)</td>',
         "".join(pages),
         re.S,
     )
@@ -380,22 +334,17 @@ def test_filter_options_use_domain_order():
 
     html = reports.render_filters(table)
 
-    def options(key):
-        menu = re.search(rf'data-filter-menu="{key}".*?</details>', html, re.S)
-        assert menu is not None
-        return re.findall(r'<input[^>]+value="([^"]+)"', menu.group(0))
-
-    assert options("strategy") == ["ema50", "orb_candle", "orb_fvg"]
-    assert options("asset") == ["MES", "MGC", "MNQ"]
-    assert options("high-timeframe") == ["5m", "10m", "15m", "30m", "1h"]
-    assert options("low-timeframe") == ["1m", "2m", "5m"]
-    assert options("session") == ["sydney", "asia", "london", "ny"]
-    assert options("rr") == ["1", "2", "3", "4", "5"]
-    assert options("exit-mode") == ["fixed", "trailing", "partial"]
-    assert options("risk") == ["0.5%", "1%", "2%"]
+    assert menu_options(html, "strategy") == ["ema50", "orb_candle", "orb_fvg"]
+    assert menu_options(html, "asset") == ["MES", "MGC", "MNQ"]
+    assert menu_options(html, "high-timeframe") == ["5m", "10m", "15m", "30m", "1h"]
+    assert menu_options(html, "low-timeframe") == ["1m", "2m", "5m"]
+    assert menu_options(html, "session") == ["sydney", "asia", "london", "ny"]
+    assert menu_options(html, "rr") == ["1", "2", "3", "4", "5"]
+    assert menu_options(html, "exit-mode") == ["fixed", "trailing", "partial"]
+    assert menu_options(html, "risk") == ["0.5%", "1%", "2%"]
 
 
-def test_results_index_shows_session_column_and_gross_net_pairs(monkeypatch, tmp_path):
+def test_results_index_shows_session_window_and_gross_net_pairs(monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
     table = pd.DataFrame(
         [
@@ -411,7 +360,7 @@ def test_results_index_shows_session_column_and_gross_net_pairs(monkeypatch, tmp
                 "Max DD": (8.0, 2.5),
                 "Sharpe Ratio": (7.0, math.nan),
                 "Return / DD": (6.0, 4.5),
-                "_analytics": {"outcomes": [{"Group": "All", "Trades": 0, "Wins": 0, "BE": 0, "Losses": 0, "Win Rate": 0.0, "Avg Win R": 0.0, "Avg Loss R": 0.0, "Expectancy R": 0.0, "Max Losing Streak": 0, "Avg Duration": "0 days 00:00:00", "Median Duration": "0 days 00:00:00"}], "weekday": [], "month": [], "year": [{"Period": "2025", "Trades": 1, "Wins": 1, "BE": 0, "Losses": 0, "Win Rate": 100.0}], "Gap Exits": 0, "trades": []},
+                "_analytics": {"trades": []},
                 "_strategy_metrics": {},
             }
         ]
@@ -424,28 +373,26 @@ def test_results_index_shows_session_column_and_gross_net_pairs(monkeypatch, tmp
     html = path.read_text(encoding="utf-8")
     details = (path.parent / "variants" / "000000.html").read_text(encoding="utf-8")
 
-    assert "Session" in html
-    assert "ny=09:30-12:00" in html
+    assert '<span class="shared-value">Session ny=09:30-12:00</span>' in html
     assert "Entry year (UTC)" not in html
     assert "Entry year (UTC)" in details
-    assert '<td class="c" data-sort-value="1.25">' in html
-    assert 'data-sort-value=""' in html
-    assert "+9.00% / +1.25%" in html
-    assert 'data-original-order="0"' in html
+    text = text_of(html)
+    assert "+9.00% / +1.25%" in text
+    assert "7.00 / N/A" in text
     assert 'id="filter-bar"' not in html
 
 
 def _split_table():
-    analytics = {"outcomes": [{"Group": "All", "Trades": 0, "Wins": 0, "BE": 0, "Losses": 0, "Win Rate": 0.0, "Avg Win R": 0.0, "Avg Loss R": 0.0, "Expectancy R": 0.0, "Max Losing Streak": 0, "Avg Duration": "0 days 00:00:00", "Median Duration": "0 days 00:00:00"}], "weekday": [], "month": [], "year": [], "Gap Exits": 0, "trades": []}
     return pd.DataFrame(
         [
             {
                 "Strategy": "ema50", "Asset": "MGC", "High TF": "1h", "Low TF": "1h", "RR": "1", "Exit Mode": "fixed",
+                "Trades": 12, "Win Rate": (50.0, 41.67), "Expectancy R": (0.2, 0.1),
                 "Return": (2.0, 1.5), "Max DD": (1.0, 1.25), "Sharpe Ratio": (0.5, 0.25), "Return / DD": (2.0, 1.2),
                 "OOS Trades": 7, "OOS Return": (-3.0, -4.5), "OOS Max DD": (5.0, 6.0), "OOS Sharpe": (math.nan, -1.0),
                 "OOS Return / DD": (-0.6, -0.75), "Spanning": 2, "WFE": (120.5, math.nan),
                 "IS Rank": 1, "OOS Rank": 2, "Selected": True,
-                "_analytics": analytics, "_strategy_metrics": {},
+                "_analytics": {"trades": []}, "_strategy_metrics": {},
             }
         ]
     )
@@ -464,28 +411,26 @@ def test_results_page_shows_split_columns_and_period_ranges_only_in_split_mode(m
     plain = reports.write_results_html(_split_table(), config, result_columns("all")).read_text(encoding="utf-8")
 
     header_row = re.search(r"<thead><tr>(.*?)</tr></thead>", html, re.S).group(1)
-    headers = [re.sub(r"<[^>]+>", "", value) for value in re.findall(r"<th[^>]*>(.*?)</th>", header_row)]
-    assert headers[-11:] == [
+    headers = list(header_cells(html))
+    assert headers[:4] == ["Variant", "Selected", "IS Rank", "Trades"]
+    assert headers[-8:] == [
         "OOS Trades",
-        "OOS ReturnGross / Net",
-        "OOS Max DDGross / Net",
-        "OOS SharpeGross / Net",
-        "OOS Ret / DDGross / Net",
-        "IS Rank",
+        "OOS Return Gross / Net",
+        "OOS Max DD Gross / Net",
+        "OOS Sharpe Gross / Net",
+        "OOS Return / DD Gross / Net",
         "OOS Rank",
-        "WFEGross / Net",
+        "WFE Gross / Net",
         "Spanning",
-        "Selected",
-        "Details",
     ]
-    assert header_row.count('class="sort-button"') == 8
-    assert "-3.00% / -4.50%" in html
-    assert "N/A / -1.00" in html
-    assert '<td class="c" data-sort-value="-4.5"><span class="pill bad">' in html
+    assert header_row.count('class="sort-button"') == len(headers)
+    text = text_of(html)
+    assert "N/A / -1.00" in text
+    assert "-3.00% / -4.50%" in text
     assert "MGC 1h in-sample 2021-01-03 23:00 to 2021-06-30 20:00 UTC" in html
     assert "MGC 1h out-of-sample 2021-07-01 22:00 to 2021-12-30 21:00 UTC" in html
-    assert '<span class="pill plain">120.50% / </span>' in html
-    assert '<span class="pill plain">yes</span>' in html
+    assert "120.50% / " in text
+    assert '<td data-sort-value="1.0">yes</td>' in html
     assert "ranked by in-sample Return / DD" in html
     assert "top 5 selected per strategy and asset" in html
     assert '<span class="tag">1 variant</span>' in html
@@ -494,7 +439,7 @@ def test_results_page_shows_split_columns_and_period_ranges_only_in_split_mode(m
     assert "OOS" not in plain and "in-sample" not in plain and "selected per strategy" not in plain
 
 
-def test_results_page_shows_the_break_even_cost_multiplier_unpaired_and_unsorted_only_with_costs(monkeypatch, tmp_path):
+def test_results_page_shows_the_break_even_cost_multiplier_unpaired_only_with_costs(monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
     config = RunConfig(("ema50",), "MGC", "1h", None, "2021", "all", "1", "fixed", "1", 10_000, True, None)
     table = _split_table().assign(**{"Break-even Cost Multiplier": 1.5})
@@ -505,9 +450,9 @@ def test_results_page_shows_the_break_even_cost_multiplier_unpaired_and_unsorted
     ).read_text(encoding="utf-8")
     without_costs = reports.write_results_html(table, config, result_columns("all")).read_text(encoding="utf-8")
 
-    assert "<th>Break-even Cost Multiplier</th>" in html
-    assert '<td class="c"><span class="pill plain">1.50x</span></td>' in html
-    assert '<td class="c"><span class="pill plain">N/A</span></td>' in missing
+    assert ">Break-even Cost Multiplier</button>" in html
+    assert '<td class="extra" data-sort-value="1.5">1.50x</td>' in html
+    assert '<td class="extra" data-sort-value=""></td>' in missing
     assert "Break-even" not in without_costs
 
 
@@ -519,9 +464,9 @@ def test_results_page_shows_estimated_ask_trades_as_a_whole_number(monkeypatch, 
         reports.write_results_html(_split_table().assign(**{"Break-even Cost Multiplier": 1.5, "Estimated Ask Trades": count}), config, columns).read_text(encoding="utf-8")
         for count in (3.0, math.nan)
     )
-    assert "<th>Estimated Ask Trades</th>" in shown
-    assert '<td class="c"><span class="pill plain">3</span></td>' in shown
-    assert '<td class="c"><span class="pill plain">N/A</span></td>' in missing
+    assert ">Estimated Ask</button>" in shown
+    assert '<td class="extra" data-sort-value="3.0">3</td>' in shown
+    assert '<td class="extra" data-sort-value=""></td>' in missing
     assert "Estimated Ask Trades" not in result_columns("all", with_costs=True)
 
 
@@ -542,7 +487,7 @@ def test_results_page_header_names_the_chosen_ranking_metric_and_top_n(monkeypat
     assert "2 variants" in text
 
 
-def test_results_page_shows_the_stop_distance_column_and_each_variant_page_names_its_limits(monkeypatch, tmp_path):
+def test_results_page_shows_stop_distance_limits_in_the_variant_and_each_variant_page_names_its_limits(monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
     table = pd.concat([_split_table(), _split_table()], ignore_index=True)
     table["Stop Distance"] = ["0.1-0.5%", ""]
@@ -553,15 +498,12 @@ def test_results_page_shows_the_stop_distance_column_and_each_variant_page_names
     path = reports.write_results_html(table, config, result_columns("all", include_stop_distance=True))
 
     html = path.read_text(encoding="utf-8")
-    header_row = re.search(r"<thead><tr>(.*?)</tr></thead>", html, re.S).group(1)
-    headers = [re.sub(r"<[^>]+>", "", value) for value in re.findall(r"<th[^>]*>(.*?)</th>", header_row)]
-    assert headers[headers.index("Exit Mode") + 1] == "Stop Distance"
-    assert '<span class="pill plain">0.1-0.5%</span>' in html
-    assert html.count('<td class="c"></td>') == 1
+    variants = [text_of(row["Variant"]) for row in row_cells(html)]
+    assert variants == ["MGC ema50 0.1-0.5%", "MGC ema50"]
     assert '<span class="tag">stop distance 0.1-0.5%</span>' in html
     limited, unlimited = ((path.parent / "variants" / f"00000{i}.html").read_text(encoding="utf-8") for i in (0, 1))
-    assert "<title>ema50 MGC 1h 1h | 1R | fixed | stop distance 0.1-0.5%</title>" in limited
-    assert "<title>ema50 MGC 1h 1h | 1R | fixed</title>" in unlimited
+    assert "<title>MGC ema50 1h 1h 1R fixed 0.1-0.5%</title>" in limited
+    assert "<title>MGC ema50 1h 1h 1R fixed</title>" in unlimited
 
 
 def test_reset_output_dirs_empties_folders_inside_root(monkeypatch, tmp_path):
