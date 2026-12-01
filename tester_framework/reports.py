@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 import shutil
 import types
 from collections.abc import Mapping
@@ -45,8 +46,11 @@ FILTER_SPECS = (
     ("session", "Session", "Session"),
     ("rr", "RR", "RR"),
     ("exit-mode", "Exit Mode", "Exit Mode"),
+    ("stop-distance", "Stop Distance", "Stop Distance"),
     ("risk", "Risk", "_risk_pct"),
 )
+SELECTED_FILTER_SPEC = ("selected", "Selected", "Selected")
+NUMBER_IN_TEXT = re.compile(r"((?:(?<!\w)-)?\d+(?:\.\d+)?(?:e[+-]?\d+)?)")
 FILTER_ORDERS = {
     "high-timeframe": {value: index for index, value in enumerate(TIMEFRAMES)},
     "low-timeframe": {value: index for index, value in enumerate(TIMEFRAMES)},
@@ -66,8 +70,8 @@ TRADE_ROWS_PER_PAGE = 1_000
 TRADE_CHART_BEFORE_BARS = 20
 TRADE_CHART_AFTER_BARS = 20
 __all__ = [
-    "FILTER_ORDERS", "FILTER_SPECS", "fill_rule_tags", "filter_assets", "filter_attrs", "format_metric", "metric_class", "render_filters",
-    "reset_output_dirs", "write_results_html", "write_trade_html",
+    "FILTER_ORDERS", "FILTER_SPECS", "add_param_filters", "fill_rule_tags", "filter_assets", "filter_attrs", "format_metric", "metric_class",
+    "render_filters", "reset_output_dirs", "write_results_html", "write_trade_html",
 ]
 
 
@@ -454,11 +458,24 @@ def _write_variant_pages(
 
 
 def _filter_text(column: str, value) -> str:
-    if value is None or (not isinstance(value, (tuple, list)) and pd.isna(value)):
+    if pd.isna(value) or (column == "Stop Distance" and not value):
         return "None"
     if column == "_risk_pct":
         return f"{float(value):g}%"
+    if column == "Selected":
+        return "yes" if value else "no"
     return str(value)
+
+
+def _filter_values(column: str, value) -> list[str]:
+    return [_filter_text(column, item) for item in (value if isinstance(value, tuple) else (value,))]
+
+
+def add_param_filters(table: pd.DataFrame, variants: tuple[Variant, ...]) -> tuple[pd.DataFrame, tuple[tuple[str, str, str], ...]]:
+    names = dict.fromkeys(param.name for variant in variants for param in variant.params if param.differs)
+    specs = tuple((f"param-{index}", name, f"_param_filter_{index}") for index, name in enumerate(names))
+    values = [{param.name: param.value for param in variant.params} for variant in variants]
+    return table.assign(**{column: [params.get(name) for params in values] for _, name, column in specs}), specs
 
 
 def filter_assets() -> dict[str, str]:
@@ -468,20 +485,22 @@ def filter_assets() -> dict[str, str]:
     }
 
 
-def filter_attrs(row: Mapping[str, object] | pd.Series, specs: tuple[tuple[str, str, str], ...] = FILTER_SPECS) -> str:
+def filter_attrs(row: Mapping[str, object] | pd.Series, specs: tuple[tuple[str, str, str], ...]) -> str:
     attrs = []
     for key, _, column in specs:
-        value = _filter_text(column, row.get(column))
+        value = ",".join(_filter_values(column, row.get(column)))
         attrs.append(f'data-{key}="{html_escape(value, quote=True)}"')
     return " ".join(attrs)
 
 
+def _natural_parts(text: str) -> list[str | float]:
+    return [float(part) if index % 2 else part for index, part in enumerate(NUMBER_IN_TEXT.split(text.casefold()))]
+
+
 def _filter_sort_key(key: str, value: str, orders: dict[str, dict[str, int]]) -> tuple:
-    if key in {"rr", "risk"}:
-        return 0, float(value.removesuffix("%"))
     order = orders.get(key, {})
     base = value.partition("=")[0]
-    return order.get(base, len(order)), value.casefold()
+    return order.get(base, len(order)), _natural_parts(value)
 
 
 def render_filters(
@@ -495,7 +514,7 @@ def render_filters(
         if column not in table:
             continue
         values = sorted(
-            dict.fromkeys(option for value in table[column] for option in _filter_text(column, value).split(",")),
+            dict.fromkeys(option for value in table[column] for option in _filter_values(column, value)),
             key=lambda value: _filter_sort_key(key, value, orders),
         )
         if len(values) < 2:
@@ -506,11 +525,12 @@ def render_filters(
             option_id = f"filter-{key}-{index}"
             options.append(
                 f'<label class="filter-option" for="{option_id}"><input id="{option_id}" type="checkbox" '
-                f'data-filter-key="{key}" value="{safe_value}" checked><span>{html_escape(value)}</span></label>'
+                f'data-filter-key="{key}" value="{safe_value}" checked><span>{html_escape(value) or "(empty)"}</span></label>'
             )
         count = len(values)
+        list_attr = " data-filter-list" if any(isinstance(value, tuple) for value in table[column]) else ""
         menus.append(
-            f'<details class="filter-menu" data-filter-menu="{key}"><summary><span>{html_escape(label)}</span>'
+            f'<details class="filter-menu" data-filter-menu="{key}"{list_attr}><summary><span>{html_escape(label)}</span>'
             f'<span class="filter-selection">{count}/{count}</span></summary><div class="filter-options">'
             f'{"".join(options)}</div></details>'
         )
@@ -597,10 +617,12 @@ def write_results_html(
     variants_dir.mkdir(parents=True)
     variant_template = Template(VARIANT_TEMPLATE.read_text(encoding="utf-8"))
     run_variants = describe_variants(table)
+    table, param_specs = add_param_filters(table, run_variants.variants)
+    filter_specs = (*FILTER_SPECS, SELECTED_FILTER_SPEC, *param_specs)
     rows = []
     for variant_id, ((_, row), variant) in enumerate(zip(table.iterrows(), run_variants.variants)):
         rows.append(
-            f'<tr data-variant-id="{variant_id}" {filter_attrs(row)}>'
+            f'<tr data-variant-id="{variant_id}" {filter_attrs(row, filter_specs)}>'
             + _variant_cell(variant, variant_id)
             + "".join(_render_cell(col, row) for col in columns)
             + "</tr>"
@@ -655,7 +677,7 @@ def write_results_html(
         strategy=html_escape(strategy_label),
         tags="\n".join(tags),
         bias_link='<a class="details-link" href="bias.html">Bias</a>\n' if config.bias else "",
-        filters=render_filters(table),
+        filters=render_filters(table, filter_specs),
         **filter_assets(),
         **table_assets(),
         shared_values=run_variants.shared_html(),
