@@ -2,6 +2,7 @@ const filterBar = document.getElementById("filter-bar");
 if (filterBar) {
   const inputs = Array.from(filterBar.querySelectorAll("input[data-filter-key]"));
   const menus = Array.from(filterBar.querySelectorAll(".filter-menu"));
+  const listKeys = new Set(menus.filter(menu => "filterList" in menu.dataset).map(menu => menu.dataset.filterMenu));
   const matchCount = document.getElementById("filter-match-count");
   const applyFilters = () => {
     const selected = new Map();
@@ -13,7 +14,9 @@ if (filterBar) {
     for (const row of rows) {
       let visible = true;
       for (const [key, values] of selected) {
-        if (!row.getAttribute("data-" + key).split(",").some(value => values.has(value))) {
+        const text = row.getAttribute("data-" + key);
+        const rowValues = listKeys.has(key) ? text.split(",") : [text];
+        if (!rowValues.some(value => values.has(value))) {
           visible = false;
           break;
         }
