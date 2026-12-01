@@ -3,8 +3,11 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
+import tester_framework.reports as reports
+from tester_framework.cli import RunConfig
 from tester_framework.models import AssetConfig
 from tests.asset_costs import fixed_costs
+from tests.bundle_pages import VARIANT
 
 
 pytest_plugins = ["pytester"]
@@ -57,3 +60,15 @@ def base_data(hourly_index) -> pd.DataFrame:
         },
         index=hourly_index,
     )
+
+
+@pytest.fixture
+def results_page(monkeypatch, tmp_path):
+    monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
+
+    def write(*variants, with_costs=False, columns=None) -> str:
+        config = RunConfig(("ema50",), None, None, None, "2021", "all", "1", "fixed", "1", 10_000, with_costs, None)
+        path = reports.write_results_html(pd.DataFrame([VARIANT | variant for variant in variants]), config, columns)
+        return path.read_text(encoding="utf-8")
+
+    return write

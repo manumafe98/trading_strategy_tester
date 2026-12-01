@@ -17,13 +17,13 @@ from .analytics import analyze_trades, decode_analytics, period_stats
 from .cli import DAY_NAMES, MONTH_NAMES, RunConfig
 from .models import ExitReason, IntrabarRule, Side, TargetFill
 from .settings import (
-    BREAK_EVEN_COLUMN, COST_PAIR_COLUMNS, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, RESULTS_DIR, ROOT, TIMEFRAMES, TRADES_DIR,
+    BREAK_EVEN_COLUMN, COST_PAIR_COLUMNS, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, RESULTS_DIR, ROOT, TRADES_DIR,
 )
 from .split import OUT_OF_SAMPLE, SELECT_BY, WHOLE_PERIOD, Split, entered_in_sample, selection_tags, split_tags, trades_by_period
 from .strategy_params import format_param_value
 from .sessions import SESSION_PRESETS
 from .utils import clean_exit_name, net_value, variant_count, variant_parts
-from .variant_text import Variant, describe_variants
+from .variant_text import TIMEFRAME_ORDER, Variant, describe_variants
 
 
 MetricValue: TypeAlias = float | int | tuple[float | int, ...] | list[float | int] | str
@@ -37,7 +37,7 @@ RESULTS_EXTRA_COLUMNS = ("Sharpe Ratio", BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN
 HTML_LABELS = {"Sharpe Ratio": "Sharpe", ESTIMATED_ASK_COLUMN: "Estimated Ask"}
 LOWEST_FIRST_COLUMNS = ("Max DD", "OOS Max DD", "IS Rank", "OOS Rank")
 UNDEFINED_RATIO_COLUMNS = ("Sharpe Ratio", "Return / DD", "OOS Sharpe", "OOS Return / DD")
-TRADE_COUNTS = {
+TRADE_COUNTS_BY_DEPENDENT_COLUMN = {
     **dict.fromkeys(("Win Rate", "Expectancy R", *FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN), ("Trades",)),
     **dict.fromkeys(OOS_FINANCIAL_COLUMNS, ("OOS Trades",)),
     "WFE": ("Trades", "OOS Trades"),
@@ -56,8 +56,8 @@ FILTER_SPECS = (
 SELECTED_FILTER_SPEC = ("selected", "Selected", "Selected")
 NUMBER_IN_TEXT = re.compile(r"((?:(?<!\w)-)?\d+(?:\.\d+)?(?:e[+-]?\d+)?)")
 FILTER_ORDERS = {
-    "high-timeframe": {value: index for index, value in enumerate(TIMEFRAMES)},
-    "low-timeframe": {value: index for index, value in enumerate(TIMEFRAMES)},
+    "high-timeframe": TIMEFRAME_ORDER,
+    "low-timeframe": TIMEFRAME_ORDER,
     "session": {value: index for index, value in enumerate(SESSION_PRESETS)},
     "exit-mode": {value: index for index, value in enumerate(("fixed", "trailing", "partial"))},
 }
@@ -76,9 +76,9 @@ TRADE_ROWS_PER_PAGE = 1_000
 TRADE_CHART_BEFORE_BARS = 20
 TRADE_CHART_AFTER_BARS = 20
 __all__ = [
-    "FILTER_ORDERS", "FILTER_SPECS", "add_param_filters", "class_attribute", "fill_rule_tags", "filter_assets", "filter_attrs",
-    "format_metric", "metric_class", "render_filters", "reset_output_dirs", "sort_header", "table_assets", "write_results_html",
-    "write_trade_html",
+    "COLUMNS_SWITCH", "FILTER_ORDERS", "FILTER_SPECS", "UNDEFINED_RATIO_COLUMNS", "add_param_filters", "class_attribute", "fill_rule_tags",
+    "filter_assets", "filter_attrs", "format_metric", "metric_class", "render_filters", "reset_output_dirs", "sort_header", "table_assets",
+    "write_results_html", "write_trade_html",
 ]
 
 
@@ -192,10 +192,10 @@ def metric_class(column: str, value: float) -> str:
     return ""
 
 
-def _detail_table(headers: list[str], rows: list[list[object]], extra_class: str = "") -> str:
+def _detail_table(headers: list[str], rows: list[list[object]]) -> str:
     head = "".join(f"<th>{html_escape(header)}</th>" for header in headers)
     body = "\n".join("<tr>" + "".join(f"<td>{html_escape(str(value))}</td>" for value in row) + "</tr>" for row in rows)
-    return f'<div class="detail-scroll"><table class="detail-table {extra_class}"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
+    return f'<div class="detail-scroll"><table class="detail-table"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
 def _r(value) -> str:
@@ -340,7 +340,7 @@ def _trade_table(trades: list[dict], oos_cutoff: int | None = None, with_costs: 
 def _period_box(row: pd.Series, period: str, stats: dict, with_costs: bool) -> str:
     net = " net" if with_costs else ""
     expectancy = float(stats["Expectancy R"])
-    tone = "good" if expectancy > 0 else "bad" if expectancy < 0 else "neutral"
+    tone = class_attribute(metric_class("Expectancy R", expectancy))
     main, oos = ("", "OOS ") if period == OUT_OF_SAMPLE else (" main", "")
     values = [
         *([("Expectancy gross", _r(stats["Gross Expectancy R"]))] if with_costs else []),
@@ -351,13 +351,13 @@ def _period_box(row: pd.Series, period: str, stats: dict, with_costs: bool) -> s
     details = "".join(f"<div><dt>{label}</dt><dd>{html_escape(str(value))}</dd></div>" for label, value in values)
     return (
         f'<div class="period-box{main}"><h2>{period}</h2><dl>'
-        f'<div class="headline"><dt>Expectancy{net}</dt><dd class="{tone}">{_r(expectancy)}</dd></div>{details}</dl></div>'
+        f'<div class="headline"><dt>Expectancy{net}</dt><dd{tone}>{_r(expectancy)}</dd></div>{details}</dl></div>'
     )
 
 
-def _standing(row: pd.Series) -> str:
+def _selected_and_ranks(row: pd.Series) -> str:
     selected = format_metric("Selected", row["Selected"]) or "no"
-    return f'<p class="standing">Selected {selected} | IS Rank {row["IS Rank"]} | OOS Rank {row["OOS Rank"]}</p>'
+    return f'<p class="selected-and-ranks">Selected {selected} | IS Rank {row["IS Rank"]} | OOS Rank {row["OOS Rank"]}</p>'
 
 
 def _spanning_note(row: pd.Series) -> str:
@@ -370,8 +370,8 @@ def _spanning_note(row: pd.Series) -> str:
 
 def _variant_summary(row: pd.Series, periods: dict[str, dict], oos_cutoff: int | None, with_costs: bool) -> str:
     boxes = "".join(_period_box(row, period, analytics["outcomes"][0], with_costs) for period, analytics in periods.items())
-    standing, spanning_note = ("", "") if oos_cutoff is None else (_standing(row), _spanning_note(row))
-    return f'{standing}<div class="period-boxes">{boxes}</div>{spanning_note}'
+    selected_and_ranks, spanning_note = ("", "") if oos_cutoff is None else (_selected_and_ranks(row), _spanning_note(row))
+    return f'{selected_and_ranks}<div class="period-boxes">{boxes}</div>{spanning_note}'
 
 
 def _variant_sections(row: pd.Series, trades: list[dict], periods: dict[str, dict], oos_cutoff: int | None, with_costs: bool) -> str:
@@ -426,6 +426,7 @@ def _write_variant_pages(
     template: Template,
     generated: str,
     with_costs: bool,
+    assets: dict[str, str],
 ) -> None:
     trades = decode_analytics(row["_analytics"])["trades"]
     oos_cutoff = row.get("_oos_cutoff")
@@ -453,7 +454,7 @@ def _write_variant_pages(
             trade_section=trade_section,
             pagination=pagination,
             generated=generated,
-            **table_assets(),
+            **assets,
         )
         (variants_dir / _variant_filename(variant_id, page)).write_text(html, encoding="utf-8")
 
@@ -550,7 +551,6 @@ def table_assets() -> dict[str, str]:
     return {
         "table_styles": TABLE_STYLES.read_text(encoding="utf-8"),
         "table_script": TABLE_SCRIPT.read_text(encoding="utf-8"),
-        "columns_switch": COLUMNS_SWITCH.read_text(encoding="utf-8"),
     }
 
 
@@ -592,7 +592,7 @@ def _pair_html(gross: str, net: str, gross_class: str = "", net_class: str = "")
 
 
 def _sort_value(column: str, value: float, row: pd.Series) -> str:
-    if any(row.get(count) == 0 for count in TRADE_COUNTS.get(column, ())):
+    if any(row.get(count) == 0 for count in TRADE_COUNTS_BY_DEPENDENT_COLUMN.get(column, ())):
         return ""
     return str(float(value)) if math.isfinite(float(value)) else ""
 
@@ -640,19 +640,20 @@ def write_results_html(
         shutil.rmtree(bundle_dir)
     variants_dir = bundle_dir / "variants"
     variants_dir.mkdir(parents=True)
+    assets = table_assets()
     variant_template = Template(VARIANT_TEMPLATE.read_text(encoding="utf-8"))
-    run_variants = describe_variants(table)
-    table, param_specs = add_param_filters(table, run_variants.variants)
+    described = describe_variants(table)
+    table, param_specs = add_param_filters(table, described.variants)
     filter_specs = (*FILTER_SPECS, SELECTED_FILTER_SPEC, *param_specs)
     rows = []
-    for variant_id, ((_, row), variant) in enumerate(zip(table.iterrows(), run_variants.variants)):
+    for variant_id, ((_, row), variant) in enumerate(zip(table.iterrows(), described.variants)):
         rows.append(
             f'<tr data-variant-id="{variant_id}" {filter_attrs(row, filter_specs)}>'
             + _variant_cell(variant, variant_id)
             + "".join(_render_cell(col, row) for col in columns)
             + "</tr>"
         )
-        _write_variant_pages(row, variant, variant_id, variants_dir, variant_template, generated, config.with_costs)
+        _write_variant_pages(row, variant, variant_id, variants_dir, variant_template, generated, config.with_costs, assets)
     tags = [
         f'<span class="tag">{html_escape(tag)}</span>'
         for tag in (
@@ -704,10 +705,11 @@ def write_results_html(
         bias_link='<a class="details-link" href="bias.html">Bias</a>\n' if config.bias else "",
         filters=render_filters(table, filter_specs),
         **filter_assets(),
-        **table_assets(),
+        **assets,
+        columns_switch=COLUMNS_SWITCH.read_text(encoding="utf-8"),
         costs_switch=COSTS_SWITCH.read_text(encoding="utf-8") if config.with_costs else "",
         costs_attr=' data-costs="net"' if config.with_costs else "",
-        shared_values=run_variants.shared_html(),
+        shared_values=described.shared_html(),
         columns=sort_header("Variant", ' class="pinned" data-sort-type="text"')
         + "".join(_render_header(col, config.with_costs) for col in columns),
         rows="\n".join(rows),

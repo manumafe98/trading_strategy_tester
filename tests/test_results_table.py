@@ -3,14 +3,10 @@ from __future__ import annotations
 import math
 import re
 
-import pandas as pd
 import pytest
 
-import tester_framework.reports as reports
 from tester_framework.backtest import result_columns
-from tester_framework.cli import RunConfig
-
-from .test_results_variants import VARIANT, text_of
+from tests.bundle_pages import attribute, has_class, header_cells, row_cells, sort_values, text_of
 
 
 SPLIT = {
@@ -24,60 +20,25 @@ COUNTS = {
 }
 
 
-@pytest.fixture
-def results_page(monkeypatch, tmp_path):
-    monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
-
-    def write(*variants, with_costs=False, columns=None):
-        config = RunConfig(("ema50",), None, None, None, "2021", "all", "1", "fixed", "1", 10_000, with_costs, None)
-        path = reports.write_results_html(pd.DataFrame([VARIANT | variant for variant in variants]), config, columns)
-        return path.read_text(encoding="utf-8")
-
-    return write
-
-
-def attribute(markup, name):
-    found = re.search(rf'{name}="([^"]*)"', markup.partition(">")[0])
-    return found.group(1) if found else None
-
-
-def header_markup(page):
-    return {text_of(markup): markup for markup in re.findall(r"<th[ >].*?</th>", page, re.S)}
-
-
-def cells(page):
-    names = list(header_markup(page))
-    rows = re.findall(r"<tr data-variant-id[^>]*>(.*?)</tr>", page, re.S)
-    return [dict(zip(names, re.findall(r"<td.*?</td>", row, re.S), strict=True)) for row in rows]
-
-
-def sort_values(page, column):
-    return [attribute(row[column], "data-sort-value") for row in cells(page)]
-
-
 def texts(page, column):
-    return [text_of(row[column]) for row in cells(page)]
+    return [text_of(row[column]) for row in row_cells(page)]
 
 
 def gross_sort_values(page, column):
-    return [attribute(row[column], "data-gross-sort-value") for row in cells(page)]
+    return [attribute(row[column], "data-gross-sort-value") for row in row_cells(page)]
 
 
 def halves(page, column):
-    rows = [dict(re.findall(r'<span class="(gross|net)[^"]*">(.*?)</span>', row[column])) for row in cells(page)]
+    rows = [dict(re.findall(r'<span class="(gross|net)[^"]*">(.*?)</span>', row[column])) for row in row_cells(page)]
     return [(row.get("gross"), row.get("net")) for row in rows]
 
 
 def half_classes(page, column):
-    return [re.findall(r'<span class="((?:gross|net)[^"]*)">', row[column]) for row in cells(page)]
+    return [re.findall(r'<span class="((?:gross|net)[^"]*)">', row[column]) for row in row_cells(page)]
 
 
 def costs_switch(page):
     return re.search(r'<div[^>]*aria-label="Costs".*?</div>', page, re.S)
-
-
-def is_essential(markup):
-    return "extra" not in (attribute(markup, "class") or "").split()
 
 
 @pytest.fixture
@@ -86,7 +47,7 @@ def run_columns(results_page):
         columns = result_columns(
             "all", include_session=True, split=split, include_params=True, with_costs=with_costs, include_estimated_ask=with_costs
         )
-        return list(header_markup(results_page(SPLIT | COUNTS, with_costs=with_costs, columns=columns)))
+        return list(header_cells(results_page(SPLIT | COUNTS, with_costs=with_costs, columns=columns)))
 
     return write
 
@@ -112,8 +73,8 @@ def test_columns_follow_one_order_and_leave_out_the_ones_a_run_lacks(run_columns
 def test_essential_keeps_the_same_columns_in_the_header_and_in_every_row(results_page):
     page = results_page(SPLIT | COUNTS, SPLIT | COUNTS | {"Return": -1.0})
 
-    for row in (header_markup(page), *cells(page)):
-        assert [name for name, markup in row.items() if is_essential(markup)] == [
+    for row in (header_cells(page), *row_cells(page)):
+        assert [name for name, markup in row.items() if not has_class(markup, "extra")] == [
             "Variant", "Selected", "IS Rank", "Trades", "Win Rate", "Expectancy R", "Return", "Max DD", "Return / DD", "OOS Trades",
             "OOS Return", "OOS Return / DD", "OOS Rank",
         ]
@@ -137,7 +98,7 @@ def test_trades_win_rate_and_expectancy_show_their_values(results_page):
 
 
 def test_every_column_sorts_highest_first_except_drawdowns_and_ranks(results_page):
-    headers = header_markup(results_page(SPLIT))
+    headers = header_cells(results_page(SPLIT))
 
     assert all("<button" in markup and attribute(markup, "aria-sort") == "none" for markup in headers.values())
     lowest_first = [name for name, markup in headers.items() if attribute(markup, "data-first-sort") == "ascending"]
@@ -145,7 +106,7 @@ def test_every_column_sorts_highest_first_except_drawdowns_and_ranks(results_pag
 
 
 def test_only_the_variant_column_sorts_as_text(results_page):
-    headers = header_markup(results_page(SPLIT))
+    headers = header_cells(results_page(SPLIT))
 
     assert [name for name, markup in headers.items() if attribute(markup, "data-sort-type") == "text"] == ["Variant"]
 
@@ -235,7 +196,7 @@ def test_each_half_of_a_pair_takes_the_colour_of_its_own_value(results_page):
 
     for column in ("Return Gross / Net", "Expectancy R Gross / Net"):
         assert half_classes(page, column) == [["gross good", "net bad"], ["gross", "net good"]]
-        assert [attribute(row[column], "class") for row in cells(page)] == [None, None]
+        assert [attribute(row[column], "class") for row in row_cells(page)] == [None, None]
     assert half_classes(page, "Max DD Gross / Net") == [["gross", "net"], ["gross", "net"]]
 
 
@@ -280,7 +241,7 @@ def test_the_variant_sorts_by_what_it_shows_with_timeframes_by_duration(results_
     )
 
     one_hour, fifteen_minutes, five_minutes = (value.split() for value in sort_values(page, "Variant"))
-    assert one_hour[:2] == ["MGC", "ema50"] and five_minutes[:2] == ["M&amp;ES", "ema50"]
+    assert one_hour[:2] == ["MGC", "ema50"] and five_minutes[:2] == ["M&ES", "ema50"]
     assert int(five_minutes[2]) < int(fifteen_minutes[2]) < int(one_hour[2])
     assert int(one_hour[3]) < int(fifteen_minutes[3])
     assert (one_hour[4:], five_minutes[4:]) == (["2R"], ["2.5R"])
@@ -289,13 +250,13 @@ def test_the_variant_sorts_by_what_it_shows_with_timeframes_by_duration(results_
 def test_gains_and_losses_are_coloured_text(results_page):
     page = results_page(SPLIT | {"Return": 1.0}, SPLIT | {"Return": 0.0, "OOS Return": math.nan}, SPLIT | {"Return": -1.0})
 
-    assert [attribute(row["Return"], "class") for row in cells(page)] == ["good", None, "bad"]
-    assert [attribute(row["OOS Return"], "class") for row in cells(page)] == ["bad", None, "bad"]
-    assert all(attribute(row["Max DD"], "class") is None for row in cells(page))
+    assert [attribute(row["Return"], "class") for row in row_cells(page)] == ["good", None, "bad"]
+    assert [attribute(row["OOS Return"], "class") for row in row_cells(page)] == ["bad", None, "bad"]
+    assert all(attribute(row["Max DD"], "class") is None for row in row_cells(page))
     assert "pill" not in page
 
 
 def test_expectancy_is_coloured_like_return(results_page):
     page = results_page(*(COUNTS | {"Expectancy R": value} for value in (0.1, 0.0, -0.1)))
 
-    assert [attribute(row["Expectancy R"], "class") for row in cells(page)] == ["good", None, "bad"]
+    assert [attribute(row["Expectancy R"], "class") for row in row_cells(page)] == ["good", None, "bad"]

@@ -8,27 +8,10 @@ import pytest
 
 from tester_framework.bias_page import write_bias_html
 from tester_framework.bias_rows import BASELINE, BiasRelation
-from tests.bias_tables import attribute, has_class, header_cells, row_cells, table_markup, table_rows, text_of, variant_groups
-
-VARIANT = {"Strategy": "ema50", "Asset": "MNQ", "High TF": "5m", "Low TF": "1m", "RR": "1", "Exit Mode": "fixed", "_risk_pct": 1.0}
-
-
-def bias_row(method, bias_timeframe, row, **values) -> dict:
-    defaults = {
-        "Method": method, "Bias TF": bias_timeframe, "Row": str(row), "Signals": 50, "Trades": 40, "Win Rate": 55.0,
-        "Expectancy R": 0.1, "Std Error": 0.16, "Return": 4.0, "Return / DD": 1.5, "Long": 30, "Long Expectancy R": 0.2,
-        "Short": 10, "Short Expectancy R": -0.2, "Unavailable": 3, "_expectancy": 0.1,
-    }
-    return defaults | values
-
-
-def group(bias_timeframe, *methods, **values) -> list[dict]:
-    rows = [bias_row(method, bias_timeframe, relation, **values) for method in methods for relation in BiasRelation]
-    return [bias_row("", bias_timeframe, BASELINE, **values), *rows]
-
-
-def variant(*groups, **identity) -> dict:
-    return VARIANT | identity | {"_bias": [row for rows in groups for row in rows]}
+from tests.bundle_pages import (
+    attribute, bias_row, group, has_class, header_cells, menu_options, row_cells, sort_values, table_markup, table_rows, text_of, variant,
+    variant_groups,
+)
 
 
 @pytest.fixture
@@ -37,11 +20,6 @@ def page(tmp_path):
         return write_bias_html(pd.DataFrame(variants), tmp_path, split=split, with_costs=with_costs).read_text(encoding="utf-8")
 
     return write
-
-
-def menu_options(html, key) -> list[str]:
-    menu = re.search(rf'data-filter-menu="{key}".*?</details>', html, re.S)
-    return re.findall(r'<input[^>]+value="([^"]+)"', menu.group(0)) if menu else []
 
 
 def test_each_row_shows_its_statistics_and_difference_from_its_own_baseline(page):
@@ -87,7 +65,7 @@ def test_each_variants_rows_follow_its_own_heading(page):
     assert [row[:3] for row in second_rows] == [["", "1h", "Baseline"], *(["rsi50", "1h", relation] for relation in BiasRelation)]
 
 
-def test_headings_of_variants_that_differ_only_in_session_params_or_stop_distance_are_told_apart(page):
+def test_headings_of_variants_that_differ_only_in_session_window_params_or_stop_distance_are_told_apart(page):
     identities = [
         {"Session": session, "Stop Distance": limits, "_strategy_params": {"length": length}, "_param_defaults": {"length": 20}}
         for session in ("ny", "london") for length in (20, 10) for limits in ("", "0.1%-0.5%")
@@ -106,7 +84,7 @@ def test_values_identical_across_the_run_are_listed_above_the_table(page):
     html = page(variant(group("15m", "rsi50")), variant(group("15m", "rsi50"), RR="2"))
 
     listed = re.search(r'<p class="shared-values">.*?</p>', html.partition('id="bias-table"')[0], re.S).group(0)
-    assert text_of(listed) == "All variants: High TF 5m | Low TF 1m | Exit Mode fixed"
+    assert text_of(listed) == "Shared values: High TF 5m | Low TF 1m | Exit Mode fixed"
 
 
 def test_method_bias_timeframe_and_row_are_the_first_columns_and_pinned(page):
@@ -149,10 +127,6 @@ def test_every_column_sorts_highest_first(page):
     assert all("<button" in cell and attribute(cell, "aria-sort") == "none" for cell in headers.values())
     assert [name for name, cell in headers.items() if attribute(cell, "data-first-sort")] == []
     assert [name for name, cell in headers.items() if attribute(cell, "data-sort-type") == "text"] == ["Method", "Row", "Selection"]
-
-
-def sort_values(html, column, table_id="bias-table") -> list[str]:
-    return [attribute(cells[column], "data-sort-value") for cells in row_cells(html, table_id)]
 
 
 def test_cells_carry_unrounded_sort_values(page):
@@ -243,7 +217,7 @@ def test_every_expectancy_is_coloured(page):
     ]
 
 
-def test_a_variant_without_a_session_is_filtered_as_none(page):
+def test_a_variant_without_a_session_window_is_filtered_as_none(page):
     variants = [variant(group("15m", "close_ema50"), **identity) for identity in ({"Session": "ny"}, {})]
 
     assert [row["session"] for row in table_rows(page(*variants))[::5]] == ["ny", "None"]

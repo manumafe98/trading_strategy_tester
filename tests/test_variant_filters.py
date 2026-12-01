@@ -6,24 +6,8 @@ from html import unescape
 import pandas as pd
 import pytest
 
-import tester_framework.reports as reports
 from tester_framework.bias_page import write_bias_html
-from tester_framework.cli import RunConfig
-
-from .test_bias_page import group, variant
-from .test_results_variants import VARIANT, text_of
-
-
-@pytest.fixture
-def results_page(monkeypatch, tmp_path):
-    monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
-    config = RunConfig(("ema50",), None, None, None, "2021", "all", "1", "fixed", "1", 10_000, False, None)
-
-    def write(*identities) -> str:
-        path = reports.write_results_html(pd.DataFrame([VARIANT | identity for identity in identities]), config)
-        return path.read_text(encoding="utf-8")
-
-    return write
+from tests.bundle_pages import group, text_of, variant
 
 
 @pytest.fixture

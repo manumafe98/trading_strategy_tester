@@ -33,8 +33,8 @@
 .data-table .group-heading th { position: sticky; top: var(--header-height, 0); z-index: 2; padding: 0; text-align: left; color: var(--text); background: #12201b; border-top: 1px solid var(--border2); font: 12px/1.4 Consolas, 'Cascadia Mono', ui-monospace, monospace; letter-spacing: 0; text-transform: none; }
 .data-table .group-heading.passed th { opacity: 0; }
 .data-table .group-heading div { position: sticky; left: 0; width: var(--box-width); padding: 7px 9px; overflow-wrap: anywhere; }
-.data-table :is(td, span).good { color: #38d888; }
-.data-table :is(td, span).bad { color: #e06878; }
+:is(td, span, dd).good { color: #38d888; }
+:is(td, span, dd).bad { color: #e06878; }
 .sort-button { width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: inherit; text-transform: inherit; cursor: pointer; }
 .sort-button:hover { color: var(--text); }
 .sort-button:focus-visible { outline: 1px solid var(--gold); outline-offset: 3px; }

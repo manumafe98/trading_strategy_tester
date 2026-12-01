@@ -11,7 +11,7 @@ from .strategy_params import format_param_value
 
 ASSET_COLORS = ["#f9c22e", "#ff922b", "#4c8bf5", "#5cc9c8", "#b197fc", "#69db7c"]
 TIMEFRAME_COLUMNS = ("High TF", "Low TF")
-TIMEFRAME_ORDER = {timeframe: str(index) for index, timeframe in enumerate(TIMEFRAMES)}
+TIMEFRAME_ORDER = {timeframe: index for index, timeframe in enumerate(TIMEFRAMES)}
 FIELD_COLUMNS = (*TIMEFRAME_COLUMNS, "Session", "RR", "Exit Mode", "Stop Distance")
 
 
@@ -27,7 +27,7 @@ class VariantField:
 
     @property
     def sort_text(self) -> str:
-        return TIMEFRAME_ORDER.get(self.value, self.value) if self.name in TIMEFRAME_COLUMNS else self.text
+        return str(TIMEFRAME_ORDER.get(self.value, self.value)) if self.name in TIMEFRAME_COLUMNS else self.text
 
 
 @dataclass(frozen=True)
@@ -79,7 +79,7 @@ class RunVariants:
         if not self.shared:
             return ""
         values = " | ".join(f'<span class="shared-value">{html_escape(text)}</span>' for text in self.shared)
-        return f'<p class="shared-values">All variants: {values}</p>'
+        return f'<p class="shared-values">Shared values: {values}</p>'
 
 
 def _field_value(row: pd.Series, column: str) -> str:
@@ -140,4 +140,4 @@ def describe_variants(table: pd.DataFrame) -> RunVariants:
     return RunVariants(tuple(variants), _shared_texts(variants))
 
 
-__all__ = ["RunVariants", "Variant", "VariantField", "VariantParam", "describe_variants"]
+__all__ = ["TIMEFRAME_ORDER", "RunVariants", "Variant", "VariantField", "VariantParam", "describe_variants"]
