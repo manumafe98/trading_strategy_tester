@@ -197,6 +197,7 @@ def _run_variant(
     row["_analytics"] = encode_analytics(analytics)
     row["_strategy_metrics"] = custom_metrics
     row["_strategy_params"] = task["strategy_params"]
+    row["_param_defaults"] = getattr(strategy, "PARAMS", {})
     if bias_groups:
         settings = (risk_reward_ratio, exit_mode, stop_distance_limits)
         row["_bias"] = _bias_rows(task, data, bias_groups, settings, (metrics, trades))

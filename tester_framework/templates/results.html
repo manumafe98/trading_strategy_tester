@@ -37,10 +37,14 @@ th[aria-sort="descending"] .sort-button::after { content: " \2193"; color: var(-
 td { padding: 20px; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: nowrap; }
 tr:last-child td { border-bottom: none; }
 .c { text-align: center; }
-.asset-cell { display: flex; align-items: center; gap: 12px; }
-.asset-mark { width: 3px; height: 36px; flex-shrink: 0; }
-.asset { font-family: Consolas, 'Cascadia Mono', ui-monospace, monospace; font-size: 17px; font-weight: 600; }
-.tf-badge { display: inline-block; font-family: Consolas, 'Cascadia Mono', ui-monospace, monospace; font-size: 12px; font-weight: 500; background: var(--surface2); border: 1px solid var(--border2); border-radius: 4px; padding: 4px 9px; color: var(--sub); }
+.asset { font-weight: 600; }
+td.variant { width: 320px; min-width: 320px; white-space: normal; font-family: Consolas, 'Cascadia Mono', ui-monospace, monospace; font-size: 13px; }
+.variant a { color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.variant a:hover > span { text-decoration-color: currentColor; }
+.variant a:focus-visible { outline: 1px solid var(--gold); outline-offset: 2px; }
+.variant a > span { display: inline-block; max-width: 100%; text-decoration: underline var(--border2); text-underline-offset: 3px; }
+.shared-values { margin-bottom: 14px; color: var(--sub); font-family: Consolas, 'Cascadia Mono', ui-monospace, monospace; font-size: 12px; }
+.shared-value { display: inline-block; max-width: 100%; color: var(--text); overflow-wrap: anywhere; }
 .pill { display: inline-flex; align-items: center; justify-content: center; font-family: Consolas, 'Cascadia Mono', ui-monospace, monospace; font-size: 13px; font-weight: 600; padding: 7px 10px; border-radius: 7px; min-width: 62px; letter-spacing: 0; }
 .good { background: var(--green-bg); color: #38d888; border: 1px solid var(--green-bdr); }
 .bad { background: rgba(196,56,72,.12); color: #e06878; border: 1px solid rgba(196,56,72,.28); }
@@ -64,6 +68,7 @@ $tags
 </div>
 </div>
 $bias_link$filters
+$shared_values
 <div class="tbl-wrap">
 <div class="tbl-bar"><span class="tbl-lbl">Asset breakdown</span></div>
 <div class="tbl-scroll">

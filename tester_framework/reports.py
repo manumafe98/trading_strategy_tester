@@ -23,12 +23,12 @@ from .split import SELECT_BY, Split, entered_in_sample, selection_tags, split_ta
 from .strategy_params import format_param_value
 from .sessions import SESSION_PRESETS
 from .utils import clean_exit_name, net_value, variant_count, variant_parts
+from .variant_text import Variant, describe_variants
 
 
 MetricValue: TypeAlias = float | int | tuple[float | int, ...] | list[float | int] | str
 
 
-ASSET_COLORS = ["#f9c22e", "#ff922b", "#4c8bf5", "#5cc9c8", "#b197fc", "#69db7c"]
 HTML_LABELS = {"Sharpe Ratio": "Sharpe", "Return / DD": "Ret / DD", "OOS Return / DD": "OOS Ret / DD"}
 SORTABLE_COLUMNS = (*FINANCIAL_COLUMNS, *OOS_FINANCIAL_COLUMNS)
 FILTER_SPECS = (
@@ -451,15 +451,14 @@ def _render_header(column: str, with_costs: bool) -> str:
     return f"<th>{label}{suffix}</th>"
 
 
-def _render_cell(col: str, value, color: str) -> str:
-    if col == "Strategy":
-        return f'<td class="c"><span class="strategy-badge">{html_escape(str(value))}</span></td>'
-    if col == "Asset":
-        return f'<td><div class="asset-cell"><span class="asset-mark" style="background:{color}"></span><span class="asset" style="color:{color}">{html_escape(str(value))}</span></div></td>'
-    if col in {"Params", "Stop Distance"} and not value:
-        return '<td class="c"></td>'
-    if col in {"High TF", "Low TF"}:
-        return f'<td class="c"><span class="tf-badge">{html_escape(str(value))}</span></td>'
+def _variant_cell(variant: Variant, variant_id: int) -> str:
+    return (
+        f'<td class="variant"><a href="variants/{_variant_filename(variant_id)}" target="_blank" rel="noopener">'
+        f"{variant.html()}</a></td>"
+    )
+
+
+def _render_cell(col: str, value) -> str:
     sort_attr = ""
     if col in SORTABLE_COLUMNS:
         sort_value = net_value(value)
@@ -481,10 +480,7 @@ def write_results_html(
 ) -> Path:
     RESULTS_DIR.mkdir(exist_ok=True)
     columns = columns or [column for column in table.columns if not column.startswith("_") and column not in {"Gross", "Net"}]
-    shown = (
-        "Strategy", "Asset", "High TF", "Low TF", "Session", "Params", "RR", "Exit Mode", "Stop Distance", *FINANCIAL_COLUMNS,
-        BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, *SPLIT_COLUMNS,
-    )
+    shown = (*FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, *SPLIT_COLUMNS)
     columns = [column for column in shown if column in columns]
     generated = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -495,22 +491,13 @@ def write_results_html(
     variants_dir = bundle_dir / "variants"
     variants_dir.mkdir(parents=True)
     variant_template = Template(VARIANT_TEMPLATE.read_text(encoding="utf-8"))
+    run_variants = describe_variants(table)
     rows = []
-    asset_colors = {}
-    for original_order, (_, row) in enumerate(table.iterrows()):
-        asset = str(row["Asset"])
-        if asset not in asset_colors:
-            asset_colors[asset] = ASSET_COLORS[len(asset_colors) % len(ASSET_COLORS)]
-        color = asset_colors[asset]
-        cells = [_render_cell(col, row[col], color) for col in columns]
-        details = (
-            f'<td class="c"><a class="details-link" href="variants/{_variant_filename(original_order)}" '
-            'target="_blank" rel="noopener">View</a></td>'
-        )
+    for original_order, ((_, row), variant) in enumerate(zip(table.iterrows(), run_variants.variants)):
         rows.append(
             f'<tr data-variant-id="{original_order}" data-original-order="{original_order}" {filter_attrs(row)}>'
-            + "".join(cells)
-            + details
+            + _variant_cell(variant, original_order)
+            + "".join(_render_cell(col, row[col]) for col in columns)
             + "</tr>"
         )
         _write_variant_pages(row, original_order, variants_dir, variant_template, generated)
@@ -565,7 +552,8 @@ def write_results_html(
         bias_link='<a class="details-link" href="bias.html">Bias</a>\n' if config.bias else "",
         filters=render_filters(table),
         **filter_assets(),
-        columns="".join(_render_header(col, config.with_costs) for col in columns) + "<th>Details</th>",
+        shared_values=run_variants.shared_html(),
+        columns="<th>Variant</th>" + "".join(_render_header(col, config.with_costs) for col in columns),
         rows="\n".join(rows),
         generated=generated,
     )
