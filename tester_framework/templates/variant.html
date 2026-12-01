@@ -18,9 +18,15 @@ h1 { font:600 24px Consolas,'Cascadia Mono',ui-monospace,monospace; }
 .page-note { margin-top:4px; color:var(--dim); font-size:12px; }
 section { margin-top:28px; }
 h2 { margin-bottom:9px; color:var(--dim); font-size:11px; letter-spacing:.8px; text-transform:uppercase; }
-.detail-grid { display:grid; grid-template-columns:1fr 1fr; gap:28px; }
+.detail-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 560px), 1fr)); gap:0 28px; align-items:start; }
+.detail-grid > * { min-width:0; }
 .detail-scroll { overflow:auto; border:1px solid var(--border); border-radius:6px; }
 .detail-table { border-collapse:collapse; width:100%; min-width:720px; background:var(--surface); }
+.detail-table.entry-periods { min-width:0; }
+.detail-table.entry-periods th, .detail-table.entry-periods td { padding-left:8px; padding-right:8px; }
+.detail-table.entry-periods th[colspan] { text-align:center; }
+.detail-table.entry-periods thead td { background:var(--surface2); }
+.detail-table .group-start { border-left:1px solid var(--border2); }
 .detail-table.ledger { min-width:1050px; }
 .detail-table th { padding:9px 12px; text-align:right; color:var(--dim); background:var(--surface2); border-bottom:1px solid var(--border); font-size:10px; letter-spacing:.6px; text-transform:uppercase; white-space:nowrap; }
 .detail-table th:first-child { text-align:left; }
@@ -31,7 +37,6 @@ h2 { margin-bottom:9px; color:var(--dim); font-size:11px; letter-spacing:.8px; t
 .pagination span { color:var(--sub); text-align:center; }
 .pagination a:last-child { text-align:right; }
 .footer { margin-top:28px; text-align:right; color:var(--dim); font-size:11px; }
-@media (max-width:900px) { .detail-grid { grid-template-columns:1fr; gap:0; } }
 @media (max-width:720px) { main { padding:28px 16px 44px; } h1 { font-size:19px; } }
 </style>
 </head>

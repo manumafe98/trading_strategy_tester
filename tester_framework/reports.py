@@ -12,14 +12,14 @@ from typing import TypeAlias
 
 import pandas as pd
 
-from .analytics import decode_analytics
+from .analytics import analyze_trades, decode_analytics, period_stats, trade_stats
 from .cli import DAY_NAMES, MONTH_NAMES, RunConfig
 from .models import ExitReason, IntrabarRule, Side, TargetFill
 from .settings import (
     BREAK_EVEN_COLUMN, COST_PAIR_COLUMNS, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, RESULTS_DIR, ROOT, SPLIT_COLUMNS, TIMEFRAMES,
     TRADES_DIR,
 )
-from .split import SELECT_BY, Split, entered_in_sample, selection_tags, split_tags
+from .split import SELECT_BY, WHOLE_PERIOD, Split, entered_in_sample, selection_tags, split_tags, trades_by_period
 from .strategy_params import format_param_value
 from .sessions import SESSION_PRESETS
 from .utils import clean_exit_name, net_value, variant_count, variant_parts
@@ -51,6 +51,8 @@ FILTER_STYLES = Path(__file__).resolve().parent / "templates" / "filters.css"
 FILTER_SCRIPT = Path(__file__).resolve().parent / "templates" / "filters.js"
 RESULTS_TEMPLATE = Path(__file__).resolve().parent / "templates" / "results.html"
 VARIANT_TEMPLATE = Path(__file__).resolve().parent / "templates" / "variant.html"
+ENTRY_PERIOD_HEADERS = ("Trades", "W", "BE", "L", "Win rate")
+NO_TRADES = '<p class="empty">No trades</p>'
 TRADE_ROWS_PER_PAGE = 1_000
 TRADE_CHART_BEFORE_BARS = 20
 TRADE_CHART_AFTER_BARS = 20
@@ -176,8 +178,6 @@ def metric_class(column: str, value: MetricValue) -> str:
 
 
 def _detail_table(headers: list[str], rows: list[list[object]], extra_class: str = "") -> str:
-    if not rows:
-        return '<p class="empty">No trades</p>'
     head = "".join(f"<th>{html_escape(header)}</th>" for header in headers)
     body = "\n".join("<tr>" + "".join(f"<td>{html_escape(str(value))}</td>" for value in row) + "</tr>" for row in rows)
     return f'<div class="detail-scroll"><table class="detail-table {extra_class}"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
@@ -187,34 +187,68 @@ def _r(value) -> str:
     return f"{float(value):+.2f}R"
 
 
-def _outcome_table(analytics: dict) -> str:
-    rows = []
-    for stats in analytics["outcomes"]:
-        rows.append(
-            [
-                stats["Group"],
-                stats["Trades"],
-                stats["Wins"],
-                stats["BE"],
-                stats["Losses"],
-                f'{stats["Win Rate"]:.2f}%',
-                _r(stats["Avg Win R"]),
-                _r(stats["Avg Loss R"]),
-                _r(stats["Expectancy R"]),
-                stats["Max Losing Streak"],
-                stats["Avg Duration"],
-                stats["Median Duration"],
-            ]
-        )
-    headers = ["Group", "Trades", "W", "BE", "L", "Win rate", "Avg win", "Avg loss", "Expectancy", "Max losing streak", "Avg duration", "Median duration"]
+def _outcome_table(periods: dict[str, dict], with_costs: bool) -> str:
+    rows = [
+        [
+            period,
+            stats["Group"],
+            stats["Trades"],
+            stats["Wins"],
+            stats["BE"],
+            stats["Losses"],
+            f'{stats["Win Rate"]:.2f}%',
+            _r(stats["Avg Win R"]),
+            _r(stats["Avg Loss R"]),
+            _r(stats["Expectancy R"]),
+            *([_r(stats["Gross Expectancy R"])] if with_costs else []),
+            stats["Max Losing Streak"],
+            stats["Avg Duration"],
+            stats["Median Duration"],
+        ]
+        for period, analytics in periods.items()
+        for stats in analytics["outcomes"]
+    ]
+    net = " net" if with_costs else ""
+    headers = [
+        "Period", "Group", "Trades", "W", "BE", "L", "Win rate", f"Avg win{net}", f"Avg loss{net}", f"Expectancy{net}",
+        *(["Expectancy gross"] if with_costs else []), "Max losing streak", "Avg duration", "Median duration",
+    ]
     return _detail_table(headers, rows)
 
 
-def _period_table(rows: list[dict]) -> str:
-    return _detail_table(
-        ["Period", "Trades", "W", "BE", "L", "Win rate"],
-        [[row["Period"], row["Trades"], row["Wins"], row["BE"], row["Losses"], f'{row["Win Rate"]:.2f}%'] for row in rows],
+def _entry_period_cells(stats: dict | None) -> str:
+    values = [""] * len(ENTRY_PERIOD_HEADERS)
+    if stats is not None:
+        values = [stats["Trades"], stats["Wins"], stats["BE"], stats["Losses"], f'{stats["Win Rate"]:.2f}%']
+    first, *others = values
+    return f'<td class="group-start">{first}</td>' + "".join(f"<td>{value}</td>" for value in others)
+
+
+def _entry_period_table(name: str, trades: list[dict], periods: dict[str, dict]) -> str:
+    entry_periods = [stats["Period"] for stats in period_stats(trades, name)]
+    if not entry_periods:
+        return NO_TRADES
+    groups = [{stats["Period"]: stats for stats in analytics[name]} for analytics in periods.values()]
+    first, *others = ENTRY_PERIOD_HEADERS
+    group_headers = f'<th class="group-start">{first}</th>' + "".join(f"<th>{header}</th>" for header in others)
+    group_titles = "".join(
+        f'<th class="group-start" colspan="{len(ENTRY_PERIOD_HEADERS)}" scope="colgroup">{html_escape(period)}</th>' for period in periods
     )
+    body = "\n".join(
+        f"<tr><td>{html_escape(entry_period)}</td>"
+        + "".join(_entry_period_cells(group.get(entry_period)) for group in groups)
+        + "</tr>"
+        for entry_period in entry_periods
+    )
+    return (
+        '<div class="detail-scroll"><table class="detail-table entry-periods"><thead>'
+        f"<tr><td></td>{group_titles}</tr><tr><th>{name.title()}</th>{group_headers * len(groups)}</tr>"
+        f"</thead><tbody>{body}</tbody></table></div>"
+    )
+
+
+def _entry_period_section(name: str, trades: list[dict], periods: dict[str, dict]) -> str:
+    return f"<section><h2>Entry {name} (UTC)</h2>{_entry_period_table(name, trades, periods)}</section>"
 
 
 def _exit_path(trade: dict) -> str:
@@ -226,17 +260,20 @@ def _exit_path(trade: dict) -> str:
     return ", ".join(parts)
 
 
-def _managed_summary(analytics: dict) -> str:
-    managed = analytics["managed"]
-    mode = str(managed["Mode"]).title()
-    summary = _detail_table(
-        [*(f"{reason.title()} completions" for reason in ExitReason), "Avg realized", "Avg MFE", "Avg giveback"],
-        [[
-            *(managed[f"{reason.title()} Completions"] for reason in ExitReason),
-            _r(managed["Avg Realized R"]), _r(managed["Avg MFE R"]), _r(managed["Avg Giveback R"]),
-        ]],
-    )
-    return f'<section><h2>{mode} summary</h2>{summary}</section>'
+def _managed_summary(periods: dict[str, dict], exit_mode: str, with_costs: bool) -> str:
+    net, gross = (" net", " gross") if with_costs else ("", "")
+    rows = [
+        [
+            period,
+            *(analytics["managed"][f"{reason.title()} Completions"] for reason in ExitReason),
+            *(_r(analytics["managed"][f"Avg {name} R"]) for name in ("Realized", "MFE", "Giveback")),
+        ]
+        for period, analytics in periods.items()
+    ]
+    headers = [
+        "Period", *(f"{reason.title()} completions" for reason in ExitReason), f"Avg realized{net}", f"Avg MFE{gross}", f"Avg giveback{gross}",
+    ]
+    return f"<section><h2>{html_escape(exit_mode.title())} summary</h2>{_detail_table(headers, rows)}</section>"
 
 
 def _trade_row(trade: dict, oos_cutoff: int | None = None) -> str:
@@ -267,7 +304,7 @@ def _trade_row(trade: dict, oos_cutoff: int | None = None) -> str:
 
 def _trade_table(trades: list[dict], oos_cutoff: int | None = None) -> str:
     if not trades:
-        return '<p class="empty">No trades</p>'
+        return NO_TRADES
     headers = [
         "Trade",
         "Entry UTC",
@@ -291,18 +328,27 @@ def _trade_table(trades: list[dict], oos_cutoff: int | None = None) -> str:
     )
 
 
-def _variant_sections(row: pd.Series, analytics: dict) -> str:
+def _variant_sections(row: pd.Series, trades: list[dict], oos_cutoff: int | None, with_costs: bool) -> str:
+    exit_mode = str(row["Exit Mode"])
+    value_key = "net_realized_r" if with_costs else "realized_r"
+    periods = {
+        period: analyze_trades(period_trades, exit_mode, value_key)
+        for period, period_trades in trades_by_period(trades, oos_cutoff).items()
+    }
+    gap_exits = _detail_table(["Period", "Gap exits"], [[period, analytics["Gap Exits"]] for period, analytics in periods.items()])
+    weekday, month, year = (_entry_period_section(name, trades, periods) for name in ("weekday", "month", "year"))
     sections = [
-        f"<section><h2>Outcomes</h2>{_outcome_table(analytics)}</section>",
-        f'<section><h2>Exits</h2>{_detail_table(["Gap exits"], [[analytics["Gap Exits"]]])}</section>',
-        f'<div class="detail-grid"><section><h2>Entry weekday (UTC)</h2>{_period_table(analytics["weekday"])}</section><section><h2>Entry month (UTC)</h2>{_period_table(analytics["month"])}</section></div>',
-        f'<section><h2>Entry year (UTC)</h2>{_period_table(analytics["year"])}</section>',
+        f"<section><h2>Outcomes</h2>{_outcome_table(periods, with_costs)}</section>",
+        f"<section><h2>Exits</h2>{gap_exits}</section>",
+        f'<div class="detail-grid">{weekday}{month}</div>',
+        year,
     ]
-    if row["Exit Mode"] != "fixed":
-        sections.append(_managed_summary(analytics))
+    if exit_mode != "fixed":
+        sections.append(_managed_summary(periods, exit_mode, with_costs))
     custom_metrics = row.get("_strategy_metrics", {})
     if custom_metrics:
-        sections.append(f'<section><h2>Strategy metrics</h2>{_detail_table(["Metric", "Value"], [[name, value] for name, value in custom_metrics.items()])}</section>')
+        whole_period = "" if oos_cutoff is None else f" ({WHOLE_PERIOD})"
+        sections.append(f'<section><h2>Strategy metrics{whole_period}</h2>{_detail_table(["Metric", "Value"], [[name, value] for name, value in custom_metrics.items()])}</section>')
     strategy_params = row.get("_strategy_params", {})
     if strategy_params:
         param_rows = [[name, format_param_value(value)] for name, value in strategy_params.items()]
@@ -337,9 +383,10 @@ def _write_variant_pages(
     variants_dir: Path,
     template: Template,
     generated: str,
+    with_costs: bool,
 ) -> None:
-    analytics = decode_analytics(row["_analytics"])
-    overall = analytics["outcomes"][0]
+    trades = decode_analytics(row["_analytics"])["trades"]
+    overall = trade_stats(trades)
     session = row.get("Session")
     session_text = f' {session}' if pd.notna(session) else ""
     stop_distance = row.get("Stop Distance")
@@ -349,7 +396,6 @@ def _write_variant_pages(
         f"{stop_distance_text}"
     )
     result = f'{overall["Wins"]}W / {overall["BE"]}BE / {overall["Losses"]}L | {_r(overall["Expectancy R"])}'
-    trades = analytics["trades"]
     oos_cutoff = row.get("_oos_cutoff")
     oos_cutoff = int(oos_cutoff) if oos_cutoff is not None and pd.notna(oos_cutoff) else None
     mode = html_escape(str(row["Exit Mode"]).title())
@@ -363,7 +409,7 @@ def _write_variant_pages(
             title=html_escape(title),
             result=html_escape(result),
             page_note=f"Trade page {page} of {page_count}" if page_count > 1 else "Variant details",
-            sections=_variant_sections(row, analytics) if page == 1 else "",
+            sections=_variant_sections(row, trades, oos_cutoff, with_costs) if page == 1 else "",
             trade_section=trade_section,
             pagination=pagination,
             generated=generated,
@@ -513,7 +559,7 @@ def write_results_html(
             + details
             + "</tr>"
         )
-        _write_variant_pages(row, original_order, variants_dir, variant_template, generated)
+        _write_variant_pages(row, original_order, variants_dir, variant_template, generated, config.with_costs)
     tags = [
         f'<span class="tag">{html_escape(tag)}</span>'
         for tag in (
