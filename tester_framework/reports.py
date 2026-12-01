@@ -187,7 +187,7 @@ def format_metric(column: str, value: MetricValue) -> str:
 
 def metric_class(column: str, value: float) -> str:
     column = OOS_FINANCIAL_COLUMNS.get(column, column)
-    if column in {"Return", "Expectancy R"}:
+    if column == "Return" or column.endswith("Expectancy R"):
         return "good" if float(value) > 0 else "bad" if float(value) < 0 else ""
     return ""
 
@@ -389,7 +389,7 @@ def _variant_sections(row: pd.Series, trades: list[dict], periods: dict[str, dic
     custom_metrics = row.get("_strategy_metrics", {})
     if custom_metrics:
         whole_period = "" if oos_cutoff is None else f" ({WHOLE_PERIOD})"
-        sections.append(f'<section><h2>Strategy metrics{whole_period}</h2>{_detail_table(["Metric", "Value"], [[name, value] for name, value in custom_metrics.items()])}</section>')
+        sections.append(f'<section><h2>Strategy metrics{whole_period}</h2>{_detail_table(["Metric", "Value"], [[name, "" if pd.isna(value) else value] for name, value in custom_metrics.items()])}</section>')
     strategy_params = row.get("_strategy_params", {})
     if strategy_params:
         param_rows = [[name, format_param_value(value)] for name, value in strategy_params.items()]
