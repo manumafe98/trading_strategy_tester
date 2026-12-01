@@ -214,6 +214,14 @@ def test_strategy_metrics_are_labelled_whole_period_only_in_split_mode(variant_p
     assert _section(variant_page(_trades(), split=False, _strategy_metrics=metrics), "Strategy metrics")[1] == ["Touches", "3"]
 
 
+def test_a_strategy_metric_without_a_value_is_blank(variant_page):
+    metrics = {"Trades 0-5m": 0, "Avg R 0-5m": float("nan"), "Last touch": None}
+
+    page = variant_page(_trades(), _strategy_metrics=metrics)
+
+    assert _section(page, "Strategy metrics (Whole period)")[1:] == [["Trades 0-5m", "0"], ["Avg R 0-5m", ""], ["Last touch", ""]]
+
+
 def test_statistics_count_trades_of_every_page(variant_page, monkeypatch):
     monkeypatch.setattr(reports, "TRADE_ROWS_PER_PAGE", 2)
 

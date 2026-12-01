@@ -231,6 +231,18 @@ def test_gains_and_losses_are_coloured_text(page):
     assert classes == ["good", "bad", None, "good", "good"]
 
 
+def test_every_expectancy_is_coloured(page):
+    html = page(variant(selecting(oos(-0.5), oos(0.25))), split=True)
+
+    columns = ("Expectancy R", "Long Expectancy R", "Short Expectancy R", "OOS Expectancy R")
+    coloured = [[column for column in columns if has_class(cells[column], tone)] for cells in row_cells(html)[:2] for tone in ("good", "bad")]
+
+    assert coloured == [
+        ["Expectancy R", "Long Expectancy R", "OOS Expectancy R"], ["Short Expectancy R"],
+        ["Expectancy R", "Long Expectancy R"], ["Short Expectancy R", "OOS Expectancy R"],
+    ]
+
+
 def test_a_variant_without_a_session_is_filtered_as_none(page):
     variants = [variant(group("15m", "close_ema50"), **identity) for identity in ({"Session": "ny"}, {})]
 
