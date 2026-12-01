@@ -83,16 +83,11 @@ def test_results_index_shows_quick_view_headers_sort_buttons_and_run_notes(monke
     assert header_row is not None
     headers = [re.sub(r"<[^>]+>", "", value) for value in re.findall(r"<th[^>]*>(.*?)</th>", header_row.group(1))]
     assert headers == [
-        "Asset",
-        "High TF",
-        "Low TF",
-        "RR",
-        "Exit Mode",
+        "Variant",
         "Return",
         "Max DD",
         "Sharpe",
         "Ret / DD",
-        "Details",
     ]
     assert header_row.group(1).count('aria-sort="none"') == 4
     assert header_row.group(1).count('class="sort-button"') == 4
@@ -228,7 +223,6 @@ def test_write_results_html_creates_filterable_static_bundle(monkeypatch, tmp_pa
         assert f'data-filter-menu="{key}"' in html
     assert 'data-variant-id="0" data-original-order="0"' in html
     assert 'data-risk="0.5%"' in html
-    assert html.count('class="details-link"') == 2
     assert 'href="variants/000000.html" target="_blank" rel="noopener"' in html
     assert 'href="variants/000001.html" target="_blank" rel="noopener"' in html
     assert "variant-payload" not in html
@@ -241,7 +235,6 @@ def test_write_results_html_creates_filterable_static_bundle(monkeypatch, tmp_pa
     assert "Trailing summary" not in fixed
     assert "Fixed trades" in fixed
     assert "<title>ema50 MES 5m 1m london | 1R | fixed" in fixed
-    assert '<span class="tf-badge">1m</span>' in html
     assert "Trailing summary" in trailing
     summary_headers = [f"{name} completions" for name in ("Target", "Stop", "Session", "Roll", "End")] + ["Avg realized"]
     assert sorted(summary_headers, key=trailing.index) == summary_headers
@@ -396,7 +389,7 @@ def test_filter_options_use_domain_order():
     assert options("risk") == ["0.5%", "1%", "2%"]
 
 
-def test_results_index_shows_session_column_and_gross_net_pairs(monkeypatch, tmp_path):
+def test_results_index_shows_session_and_gross_net_pairs(monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
     table = pd.DataFrame(
         [
@@ -425,8 +418,7 @@ def test_results_index_shows_session_column_and_gross_net_pairs(monkeypatch, tmp
     html = path.read_text(encoding="utf-8")
     details = (path.parent / "variants" / "000000.html").read_text(encoding="utf-8")
 
-    assert "Session" in html
-    assert "ny=09:30-12:00" in html
+    assert '<span class="shared-value">Session ny=09:30-12:00</span>' in html
     assert "Entry year (UTC)" not in html
     assert "Entry year (UTC)" in details
     assert '<td class="c" data-sort-value="1.25">' in html
@@ -466,7 +458,7 @@ def test_results_page_shows_split_columns_and_period_ranges_only_in_split_mode(m
 
     header_row = re.search(r"<thead><tr>(.*?)</tr></thead>", html, re.S).group(1)
     headers = [re.sub(r"<[^>]+>", "", value) for value in re.findall(r"<th[^>]*>(.*?)</th>", header_row)]
-    assert headers[-11:] == [
+    assert headers[-10:] == [
         "OOS Trades",
         "OOS ReturnGross / Net",
         "OOS Max DDGross / Net",
@@ -477,7 +469,6 @@ def test_results_page_shows_split_columns_and_period_ranges_only_in_split_mode(m
         "WFEGross / Net",
         "Spanning",
         "Selected",
-        "Details",
     ]
     assert header_row.count('class="sort-button"') == 8
     assert "-3.00% / -4.50%" in html
@@ -543,7 +534,7 @@ def test_results_page_header_names_the_chosen_ranking_metric_and_top_n(monkeypat
     assert "2 variants" in text
 
 
-def test_results_page_shows_the_stop_distance_column_and_each_variant_page_names_its_limits(monkeypatch, tmp_path):
+def test_results_page_shows_stop_distance_limits_in_the_variant_and_each_variant_page_names_its_limits(monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
     table = pd.concat([_split_table(), _split_table()], ignore_index=True)
     table["Stop Distance"] = ["0.1-0.5%", ""]
@@ -554,11 +545,8 @@ def test_results_page_shows_the_stop_distance_column_and_each_variant_page_names
     path = reports.write_results_html(table, config, result_columns("all", include_stop_distance=True))
 
     html = path.read_text(encoding="utf-8")
-    header_row = re.search(r"<thead><tr>(.*?)</tr></thead>", html, re.S).group(1)
-    headers = [re.sub(r"<[^>]+>", "", value) for value in re.findall(r"<th[^>]*>(.*?)</th>", header_row)]
-    assert headers[headers.index("Exit Mode") + 1] == "Stop Distance"
-    assert '<span class="pill plain">0.1-0.5%</span>' in html
-    assert html.count('<td class="c"></td>') == 1
+    variants = [re.sub(r"<[^>]+>", "", cell) for cell in re.findall(r'<td class="variant">(.*?)</td>', html)]
+    assert variants == ["MGC ema50 0.1-0.5%", "MGC ema50"]
     assert '<span class="tag">stop distance 0.1-0.5%</span>' in html
     limited, unlimited = ((path.parent / "variants" / f"00000{i}.html").read_text(encoding="utf-8") for i in (0, 1))
     assert "<title>ema50 MGC 1h 1h | 1R | fixed | stop distance 0.1-0.5%</title>" in limited

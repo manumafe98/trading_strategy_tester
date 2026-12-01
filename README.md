@@ -178,7 +178,7 @@ Multiple values are comma-separated, without spaces:
 "$PY" -m tester_framework --strategies orb_candle,orb_fvg,orb_combined --asset MNQ --high_timeframe 5m --sessions ny=09:30-12:00 --risk_reward_ratio 2 --with_costs
 ```
 
-`--strategies` accepts a comma-separated list of strategy modules. Each strategy runs independently with its own signal generation; results include a `Strategy` column for side-by-side comparison. Each asset/timeframe/RR/exit/strategy variant runs in parallel up to the machine's logical CPU count. Use `--workers 1` for a sequential comparison or a smaller positive value to limit CPU usage. The command prints total elapsed time after writing the result report.
+`--strategies` accepts a comma-separated list of strategy modules. Each strategy runs independently with its own signal generation; the console table has a `Strategy` column for side-by-side comparison, and the results page names each variant in one Variant column that links to its variant page. Each asset/timeframe/RR/exit/strategy variant runs in parallel up to the machine's logical CPU count. Use `--workers 1` for a sequential comparison or a smaller positive value to limit CPU usage. The command prints total elapsed time after writing the result report.
 
 For quick diagnostic samples, `--max_trades N` stops each variant after its first N closed trades and records the cap in the result report. These truncated metrics are not a substitute for a full strategy study. `--trade_html N` keeps the full backtest but writes only the first N trade charts per variant; `--trade_html 0` keeps the result report and trade ledger without chart files.
 
@@ -393,7 +393,7 @@ The input `df` is shared across timeframes; strategies **must not mutate** it. C
 LOW_TIMEFRAME = "5m"  # data loaded at 5m, signals generated per --high_timeframe
 ```
 
-`LOW_TIMEFRAME` is the default; `--low_timeframe 1m,5m` runs a declaring strategy on each listed low timeframe as its own variants. Each listed value, and the `LOW_TIMEFRAME` default, must be a configured timeframe with `bars_per_year` for every asset, no larger than each high timeframe, and divide it evenly. A low timeframe equal to the high timeframe is a single-timeframe run. A strategy without `LOW_TIMEFRAME` rejects the flag. The results table shows `High TF` and `Low TF`, and variant labels, page titles and trade chart file names name both.
+`LOW_TIMEFRAME` is the default; `--low_timeframe 1m,5m` runs a declaring strategy on each listed low timeframe as its own variants. Each listed value, and the `LOW_TIMEFRAME` default, must be a configured timeframe with `bars_per_year` for every asset, no larger than each high timeframe, and divide it evenly. A low timeframe equal to the high timeframe is a single-timeframe run. A strategy without `LOW_TIMEFRAME` rejects the flag. The console table shows `High TF` and `Low TF`, and variant labels, page titles and trade chart file names name both.
 
 Strategies can add indicators to trade charts with an optional hook:
 
@@ -445,7 +445,7 @@ Values are parsed to the default's type: whole numbers for int, finite numbers f
 
 The run prints its variant count, RR and exit modes included, to stderr before data loads, and refuses more than 2,000 variants unless `--max_variants N` raises the cap. The cap is checked on the product of the value counts, before any combination is built or passed to `validate_params`.
 
-`params` in `generate_signals`, `plot_indicators` and `calculate_metrics` holds every declared parameter with defaults filled in. Each variant page lists every parameter value. The results table's Params column and the progress display's variant labels show the values that differ from their defaults; the column is hidden when no variant has one. In split mode, parameter combinations are ranked with the other variants of their strategy and asset. A strategy without `PARAMS` behaves as before.
+`params` in `generate_signals`, `plot_indicators` and `calculate_metrics` holds every declared parameter with defaults filled in. Each variant page lists every parameter value. The console table's Params column and the progress display's variant labels show the values that differ from their defaults; the column is hidden when no variant has one. On the results page, a parameter with more than one value among the variants whose strategy declares it shows on each of those variants, defaults included; a parameter with one value is listed above the table only when it is not its default. High and low timeframe, session, RR, exit mode and stop distance limits work the same way: one value over the whole run moves above the table. In split mode, parameter combinations are ranked with the other variants of their strategy and asset. A strategy without `PARAMS` behaves as before.
 
 ## ORB Strategies
 

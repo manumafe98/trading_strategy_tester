@@ -361,32 +361,22 @@ def test_the_params_column_is_hidden_when_no_variant_has_non_default_values(monk
     assert "Params" not in _console_header(capsys)
 
 
-def test_the_results_page_shows_the_params_column(monkeypatch, tmp_path, base_data, test_asset_cfg):
+def test_the_results_page_lists_the_run_parameter_that_is_not_its_declared_default(monkeypatch, tmp_path, base_data, test_asset_cfg):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path / "results")
-    monkeypatch.setattr(runner, "load_strategy", lambda _name: SimpleNamespace(generate_signals=lambda *_args, **_kwargs: pd.DataFrame()))
+    declared = {"swing_length": 20, "mode": "close"}
+    monkeypatch.setattr(
+        runner, "load_strategy", lambda _name: SimpleNamespace(PARAMS=declared, generate_signals=lambda *_args, **_kwargs: pd.DataFrame())
+    )
     rows = runner.run_variants(
-        _task(base_data, tmp_path, test_asset_cfg, strategy_params={"swing_length": 10}, params_label="swing_length=10")
+        _task(base_data, tmp_path, test_asset_cfg, strategy_params={"swing_length": 10, "mode": "close"}, params_label="swing_length=10")
     )
     columns = result_columns("all", include_params=True)
 
     html = reports.write_results_html(pd.DataFrame(rows), _config(strategies=("ema50",)), columns).read_text(encoding="utf-8")
 
-    assert "<th>Low TF</th><th>Params</th><th>RR</th>" in html
-    assert '<span class="pill plain">swing_length=10</span>' in html
-
-
-def test_the_all_defaults_row_has_an_empty_params_cell(monkeypatch, tmp_path, base_data, test_asset_cfg):
-    monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path / "results")
-    monkeypatch.setattr(runner, "load_strategy", lambda _name: SimpleNamespace(generate_signals=lambda *_args, **_kwargs: pd.DataFrame()))
-    rows = [
-        *runner.run_variants(_task(base_data, tmp_path, test_asset_cfg, strategy_params={"swing_length": 10}, params_label="swing_length=10")),
-        *runner.run_variants(_task(base_data, tmp_path, test_asset_cfg)),
-    ]
-    columns = result_columns("all", include_params=True)
-
-    html = reports.write_results_html(pd.DataFrame(rows), _config(strategies=("ema50",)), columns).read_text(encoding="utf-8")
-
-    assert '<span class="pill plain"></span>' not in html
+    assert '<span class="shared-value">swing_length 10</span>' in html
+    assert '<span class="shared-value">mode close</span>' not in html
+    assert "<th>Params</th>" not in html
 
 
 def test_split_mode_ranks_parameter_combinations_together_within_a_strategy_and_asset(monkeypatch, tmp_path, test_asset_cfg):
