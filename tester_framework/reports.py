@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 import shutil
 import types
 from collections.abc import Mapping
@@ -49,8 +50,11 @@ FILTER_SPECS = (
     ("session", "Session", "Session"),
     ("rr", "RR", "RR"),
     ("exit-mode", "Exit Mode", "Exit Mode"),
+    ("stop-distance", "Stop Distance", "Stop Distance"),
     ("risk", "Risk", "_risk_pct"),
 )
+SELECTED_FILTER_SPEC = ("selected", "Selected", "Selected")
+NUMBER_IN_TEXT = re.compile(r"((?:(?<!\w)-)?\d+(?:\.\d+)?(?:e[+-]?\d+)?)")
 FILTER_ORDERS = {
     "high-timeframe": {value: index for index, value in enumerate(TIMEFRAMES)},
     "low-timeframe": {value: index for index, value in enumerate(TIMEFRAMES)},
@@ -62,6 +66,7 @@ FILTER_SCRIPT = Path(__file__).resolve().parent / "templates" / "filters.js"
 TABLE_STYLES = Path(__file__).resolve().parent / "templates" / "table.css"
 TABLE_SCRIPT = Path(__file__).resolve().parent / "templates" / "table.js"
 COLUMNS_SWITCH = Path(__file__).resolve().parent / "templates" / "columns_switch.html"
+COSTS_SWITCH = Path(__file__).resolve().parent / "templates" / "costs_switch.html"
 RESULTS_TEMPLATE = Path(__file__).resolve().parent / "templates" / "results.html"
 VARIANT_TEMPLATE = Path(__file__).resolve().parent / "templates" / "variant.html"
 HEADER_RETURN_COLUMNS = ("Return", "Max DD", "Return / DD")
@@ -71,8 +76,9 @@ TRADE_ROWS_PER_PAGE = 1_000
 TRADE_CHART_BEFORE_BARS = 20
 TRADE_CHART_AFTER_BARS = 20
 __all__ = [
-    "FILTER_ORDERS", "FILTER_SPECS", "class_attribute", "fill_rule_tags", "filter_assets", "filter_attrs", "format_metric", "metric_class",
-    "render_filters", "reset_output_dirs", "sort_header", "table_assets", "write_results_html", "write_trade_html",
+    "FILTER_ORDERS", "FILTER_SPECS", "add_param_filters", "class_attribute", "fill_rule_tags", "filter_assets", "filter_attrs",
+    "format_metric", "metric_class", "render_filters", "reset_output_dirs", "sort_header", "table_assets", "write_results_html",
+    "write_trade_html",
 ]
 
 
@@ -179,10 +185,9 @@ def format_metric(column: str, value: MetricValue) -> str:
     return str(value)
 
 
-def metric_class(column: str, value: MetricValue) -> str:
-    value = net_value(value)
+def metric_class(column: str, value: float) -> str:
     column = OOS_FINANCIAL_COLUMNS.get(column, column)
-    if column == "Return":
+    if column in {"Return", "Expectancy R"}:
         return "good" if float(value) > 0 else "bad" if float(value) < 0 else ""
     return ""
 
@@ -286,55 +291,49 @@ def _managed_summary(periods: dict[str, dict], exit_mode: str, with_costs: bool)
     return f"<section><h2>{html_escape(exit_mode.title())} summary</h2>{_detail_table(headers, rows)}</section>"
 
 
-def _trade_row(trade: dict, oos_cutoff: int | None = None) -> str:
+def _trade_row(trade: dict, oos_cutoff: int | None, with_costs: bool) -> str:
     chart_path = trade.get("chart_path")
     chart = "-"
     if chart_path:
         name = html_escape(Path(chart_path).name, quote=True)
         chart = f'<a href="../../../trades/{name}" target="_blank" rel="noopener">chart</a>'
+    outcome, realized_keys = ("net_outcome", ("net_realized_r", "realized_r")) if with_costs else ("outcome", ("realized_r",))
+    realized = "".join(f"<td>{_r(trade[key])}</td>" for key in realized_keys)
     sample = ""
     if oos_cutoff is not None:
         sample = f'<td>{"in-sample" if entered_in_sample(trade, oos_cutoff) else "out-of-sample"}</td>'
     return (
         '<tr class="trade-row">'
         f"<td>{chart}</td>"
-        f'<td>{html_escape(pd.Timestamp(trade["entry_time"]).strftime("%Y-%m-%d %H:%M"))}</td>'
+        f'<td class="pinned">{html_escape(pd.Timestamp(trade["entry_time"]).strftime("%Y-%m-%d %H:%M"))}</td>'
         f'<td>{html_escape(pd.Timestamp(trade["exit_time"]).strftime("%Y-%m-%d %H:%M"))}</td>'
         f'<td>{html_escape(str(trade["holding_duration"]))}</td>'
         f'<td>{html_escape(str(trade["side"]))}</td>'
-        f'<td>{html_escape(str(trade["outcome"]).replace("_", " ").title())}</td>'
+        f'<td>{html_escape(str(trade[outcome]).replace("_", " ").title())}</td>'
         f'<td>{html_escape(_exit_path(trade))}</td>'
         f'<td>{float(trade["risk_reward_ratio"]):g}R</td>'
-        f'<td>{_r(trade["realized_r"])}</td>'
+        f"{realized}"
         f'<td>{_r(trade["mfe_r"])}</td>'
         f'<td>{_r(trade["giveback_r"])}</td>'
         f"{sample}</tr>"
     )
 
 
-def _trade_table(trades: list[dict], oos_cutoff: int | None = None) -> str:
+def _trade_table(trades: list[dict], oos_cutoff: int | None = None, with_costs: bool = False) -> str:
     if not trades:
         return NO_TRADES
+    net, gross = (" net", " gross") if with_costs else ("", "")
     headers = [
-        "Trade",
-        "Entry UTC",
-        "Exit UTC",
-        "Duration",
-        "Side",
-        "Outcome",
-        "Exit path",
-        "Target",
-        "Realized",
-        "MFE",
-        "Giveback",
+        "Exit UTC", "Duration", "Side", f"Outcome{net}", f"Exit path{gross}", "Target", f"Realized{net}",
+        *(["Realized gross"] if with_costs else []), f"MFE{gross}", f"Giveback{gross}", *([] if oos_cutoff is None else ["Sample"]),
     ]
-    if oos_cutoff is not None:
-        headers.append("Sample")
-    head = "".join(f"<th>{html_escape(header)}</th>" for header in headers)
-    rows = "".join(_trade_row(trade, oos_cutoff) for trade in trades)
+    head = '<th scope="col">Trade</th><th scope="col" class="pinned">Entry UTC</th>' + "".join(
+        f'<th scope="col">{header}</th>' for header in headers
+    )
+    rows = "".join(_trade_row(trade, oos_cutoff, with_costs) for trade in trades)
     return (
-        '<div class="detail-scroll"><table class="detail-table ledger">'
-        f"<thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div>"
+        '<div class="table-frame"><div class="table-box" role="region" aria-label="Trades" tabindex="0"><table class="data-table">'
+        f"<thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div></div>"
     )
 
 
@@ -444,7 +443,7 @@ def _write_variant_pages(
         start = (page - 1) * TRADE_ROWS_PER_PAGE
         stop = min(start + TRADE_ROWS_PER_PAGE, len(trades))
         pagination = _pagination(variant_id, page, page_count, start, stop, len(trades))
-        trade_section = f'<section><h2>{mode} trades</h2>{_trade_table(trades[start:stop], oos_cutoff)}</section>'
+        trade_section = f'<section><h2>{mode} trades</h2>{_trade_table(trades[start:stop], oos_cutoff, with_costs)}</section>'
         html = template.substitute(
             title=html_escape(variant.full_text()),
             heading=variant.full_html(),
@@ -454,16 +453,30 @@ def _write_variant_pages(
             trade_section=trade_section,
             pagination=pagination,
             generated=generated,
+            **table_assets(),
         )
         (variants_dir / _variant_filename(variant_id, page)).write_text(html, encoding="utf-8")
 
 
 def _filter_text(column: str, value) -> str:
-    if value is None or (not isinstance(value, (tuple, list)) and pd.isna(value)):
+    if pd.isna(value) or (column == "Stop Distance" and not value):
         return "None"
     if column == "_risk_pct":
         return f"{float(value):g}%"
+    if column == "Selected":
+        return "yes" if value else "no"
     return str(value)
+
+
+def _filter_values(column: str, value) -> list[str]:
+    return [_filter_text(column, item) for item in (value if isinstance(value, tuple) else (value,))]
+
+
+def add_param_filters(table: pd.DataFrame, variants: tuple[Variant, ...]) -> tuple[pd.DataFrame, tuple[tuple[str, str, str], ...]]:
+    names = dict.fromkeys(param.name for variant in variants for param in variant.params if param.differs)
+    specs = tuple((f"param-{index}", name, f"_param_filter_{index}") for index, name in enumerate(names))
+    values = [{param.name: param.value for param in variant.params} for variant in variants]
+    return table.assign(**{column: [params.get(name) for params in values] for _, name, column in specs}), specs
 
 
 def filter_assets() -> dict[str, str]:
@@ -473,20 +486,22 @@ def filter_assets() -> dict[str, str]:
     }
 
 
-def filter_attrs(row: Mapping[str, object] | pd.Series, specs: tuple[tuple[str, str, str], ...] = FILTER_SPECS) -> str:
+def filter_attrs(row: Mapping[str, object] | pd.Series, specs: tuple[tuple[str, str, str], ...]) -> str:
     attrs = []
     for key, _, column in specs:
-        value = _filter_text(column, row.get(column))
+        value = ",".join(_filter_values(column, row.get(column)))
         attrs.append(f'data-{key}="{html_escape(value, quote=True)}"')
     return " ".join(attrs)
 
 
+def _natural_parts(text: str) -> list[str | float]:
+    return [float(part) if index % 2 else part for index, part in enumerate(NUMBER_IN_TEXT.split(text.casefold()))]
+
+
 def _filter_sort_key(key: str, value: str, orders: dict[str, dict[str, int]]) -> tuple:
-    if key in {"rr", "risk"}:
-        return 0, float(value.removesuffix("%"))
     order = orders.get(key, {})
     base = value.partition("=")[0]
-    return order.get(base, len(order)), value.casefold()
+    return order.get(base, len(order)), _natural_parts(value)
 
 
 def render_filters(
@@ -500,7 +515,7 @@ def render_filters(
         if column not in table:
             continue
         values = sorted(
-            dict.fromkeys(option for value in table[column] for option in _filter_text(column, value).split(",")),
+            dict.fromkeys(option for value in table[column] for option in _filter_values(column, value)),
             key=lambda value: _filter_sort_key(key, value, orders),
         )
         if len(values) < 2:
@@ -511,11 +526,12 @@ def render_filters(
             option_id = f"filter-{key}-{index}"
             options.append(
                 f'<label class="filter-option" for="{option_id}"><input id="{option_id}" type="checkbox" '
-                f'data-filter-key="{key}" value="{safe_value}" checked><span>{html_escape(value)}</span></label>'
+                f'data-filter-key="{key}" value="{safe_value}" checked><span>{html_escape(value) or "(empty)"}</span></label>'
             )
         count = len(values)
+        list_attr = " data-filter-list" if any(isinstance(value, tuple) for value in table[column]) else ""
         menus.append(
-            f'<details class="filter-menu" data-filter-menu="{key}"><summary><span>{html_escape(label)}</span>'
+            f'<details class="filter-menu" data-filter-menu="{key}"{list_attr}><summary><span>{html_escape(label)}</span>'
             f'<span class="filter-selection">{count}/{count}</span></summary><div class="filter-options">'
             f'{"".join(options)}</div></details>'
         )
@@ -553,7 +569,8 @@ def _extra_class(column: str) -> str:
 
 def _render_header(column: str, with_costs: bool) -> str:
     label = html_escape(HTML_LABELS.get(column, column))
-    suffix = ' <span class="pair-label">Gross / Net</span>' if with_costs and column in COST_PAIR_COLUMNS else ""
+    paired = with_costs and column in COST_PAIR_COLUMNS
+    suffix = f' <span class="pair-label">{_pair_html("Gross", "Net")}</span>' if paired else ""
     first_sort = ' data-first-sort="ascending"' if column in LOWEST_FIRST_COLUMNS else ""
     return sort_header(label + suffix, class_attribute(_extra_class(column)) + first_sort)
 
@@ -566,24 +583,38 @@ def _variant_cell(variant: Variant, variant_id: int) -> str:
     )
 
 
-def _sort_value(column: str, row: pd.Series) -> str:
+def _pair_html(gross: str, net: str, gross_class: str = "", net_class: str = "") -> str:
+    separator = '<span class="separator"> / </span>' if gross or net else ""
+    return (
+        f'<span{class_attribute("gross", gross_class)}>{html_escape(gross)}</span>{separator}'
+        f'<span{class_attribute("net", net_class)}>{html_escape(net)}</span>'
+    )
+
+
+def _sort_value(column: str, value: float, row: pd.Series) -> str:
     if any(row.get(count) == 0 for count in TRADE_COUNTS.get(column, ())):
         return ""
-    value = float(net_value(row[column]))
-    return str(value) if math.isfinite(value) else ""
+    return str(float(value)) if math.isfinite(float(value)) else ""
 
 
-def _cell_text(column: str, value: MetricValue) -> str:
-    values = value if isinstance(value, (tuple, list)) else (value,)
-    if column not in UNDEFINED_RATIO_COLUMNS and not any(math.isfinite(float(item)) for item in values):
+def _cell_text(column: str, value: float) -> str:
+    if column not in UNDEFINED_RATIO_COLUMNS and not math.isfinite(float(value)):
         return ""
     return format_metric(column, value)
 
 
 def _render_cell(column: str, row: pd.Series) -> str:
     value = row[column]
-    class_attr = class_attribute(metric_class(column, value), _extra_class(column))
-    return f'<td{class_attr} data-sort-value="{_sort_value(column, row)}">{html_escape(_cell_text(column, value))}</td>'
+    extra = _extra_class(column)
+    if isinstance(value, (tuple, list)):
+        gross, net = value
+        content = _pair_html(*(_cell_text(column, half) for half in value), *(metric_class(column, half) for half in value))
+        return (
+            f'<td{class_attribute(extra)} data-sort-value="{_sort_value(column, net, row)}" '
+            f'data-gross-sort-value="{_sort_value(column, gross, row)}">{content}</td>'
+        )
+    class_attr = class_attribute(metric_class(column, value), extra)
+    return f'<td{class_attr} data-sort-value="{_sort_value(column, value, row)}">{html_escape(_cell_text(column, value))}</td>'
 
 
 def fill_rule_tags(config: RunConfig) -> list[str]:
@@ -611,10 +642,12 @@ def write_results_html(
     variants_dir.mkdir(parents=True)
     variant_template = Template(VARIANT_TEMPLATE.read_text(encoding="utf-8"))
     run_variants = describe_variants(table)
+    table, param_specs = add_param_filters(table, run_variants.variants)
+    filter_specs = (*FILTER_SPECS, SELECTED_FILTER_SPEC, *param_specs)
     rows = []
     for variant_id, ((_, row), variant) in enumerate(zip(table.iterrows(), run_variants.variants)):
         rows.append(
-            f'<tr data-variant-id="{variant_id}" {filter_attrs(row)}>'
+            f'<tr data-variant-id="{variant_id}" {filter_attrs(row, filter_specs)}>'
             + _variant_cell(variant, variant_id)
             + "".join(_render_cell(col, row) for col in columns)
             + "</tr>"
@@ -669,9 +702,11 @@ def write_results_html(
         strategy=html_escape(strategy_label),
         tags="\n".join(tags),
         bias_link='<a class="details-link" href="bias.html">Bias</a>\n' if config.bias else "",
-        filters=render_filters(table),
+        filters=render_filters(table, filter_specs),
         **filter_assets(),
         **table_assets(),
+        costs_switch=COSTS_SWITCH.read_text(encoding="utf-8") if config.with_costs else "",
+        costs_attr=' data-costs="net"' if config.with_costs else "",
         shared_values=run_variants.shared_html(),
         columns=sort_header("Variant", ' class="pinned" data-sort-type="text"')
         + "".join(_render_header(col, config.with_costs) for col in columns),

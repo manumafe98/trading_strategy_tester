@@ -13,7 +13,8 @@ from .bias_rows import BASELINE, BiasRelation, compare_with_baseline
 from .bias_selection import TOO_FEW_TRADES, BiasSelection, beat_baseline_out_of_sample, has_too_few_trades, select_bias
 from .bias_values import BIAS_TIMEFRAMES
 from .reports import (
-    FILTER_ORDERS, FILTER_SPECS, class_attribute, filter_assets, filter_attrs, format_metric, metric_class, render_filters, sort_header, table_assets,
+    FILTER_ORDERS, FILTER_SPECS, add_param_filters, class_attribute, filter_assets, filter_attrs, format_metric, metric_class,
+    render_filters, sort_header, table_assets,
 )
 from .variant_text import Variant, describe_variants
 
@@ -39,7 +40,7 @@ STATISTIC_COUNTS = {
 SELECTED = "selected"
 SELECTED_ROW_CLASS = ' class="selected-bias"'
 EXPLORATORY_NOTE = "Exploratory: these are full-period results without a split, so no bias is selected."
-PAGE_FILTER_SPECS = (*FILTER_SPECS, ("method", "Method", "_methods"), ("bias-timeframe", "Bias TF", "Bias TF"), ("row", "Row", "Row"))
+ROW_FILTER_SPECS = (("method", "Method", "_methods"), ("bias-timeframe", "Bias TF", "Bias TF"), ("row", "Row", "Row"))
 
 
 def _positions(values) -> dict[str, int]:
@@ -83,11 +84,11 @@ def _cell(column: str, row: dict[str, object]) -> str:
     return f'<td{class_attribute(*_column_classes(column), tone)} data-sort-value="{sort_value}">{text}</td>'
 
 
-def _methods(row: dict[str, object], variant_rows: list[dict[str, object]]) -> str:
+def _methods(row: dict[str, object], variant_rows: list[dict[str, object]]) -> tuple[str, ...]:
     if row["Row"] != BASELINE:
-        return row["Method"]
+        return (row["Method"],)
     group_methods = (other["Method"] for other in variant_rows if other["Bias TF"] == row["Bias TF"] and other["Row"] != BASELINE)
-    return ",".join(dict.fromkeys(group_methods))
+    return tuple(dict.fromkeys(group_methods))
 
 
 def _selection_mark(row: dict[str, object], selection: BiasSelection) -> str:
@@ -102,8 +103,8 @@ def _with_selection_marks(rows: list[dict[str, object]]) -> list[dict[str, objec
     return [{**unset, **row, "Selection": _selection_mark(row, selection)} for row in rows]
 
 
-def _page_rows(table: pd.DataFrame, split: bool) -> list[dict[str, object]]:
-    variant_columns = [column for _, _, column in FILTER_SPECS if column in table]
+def _page_rows(table: pd.DataFrame, split: bool, filter_columns: list[str]) -> list[dict[str, object]]:
+    variant_columns = [column for column in table if column in filter_columns]
     page_rows = []
     for _, variant in table.iterrows():
         identity = variant[variant_columns].to_dict()
@@ -162,9 +163,11 @@ def _verdict(selection: BiasSelection) -> str:
     return '<span class="verdict">' + " | ".join(f"{label} <b>{html_escape(value)}</b>" for label, value in parts) + "</span>"
 
 
-def _variant_body(heading: str, rows: list[dict[str, object]], columns: tuple[str, ...]) -> str:
+def _variant_body(
+    heading: str, rows: list[dict[str, object]], columns: tuple[str, ...], filter_specs: tuple[tuple[str, str, str], ...]
+) -> str:
     bias_rows = "\n".join(
-        f"<tr{SELECTED_ROW_CLASS if row.get('Selection') == SELECTED else ''} {filter_attrs(row, PAGE_FILTER_SPECS)}>"
+        f"<tr{SELECTED_ROW_CLASS if row.get('Selection') == SELECTED else ''} {filter_attrs(row, filter_specs)}>"
         + "".join(_cell(column, row) for column in columns)
         + "</tr>"
         for row in rows
@@ -175,13 +178,13 @@ def _variant_body(heading: str, rows: list[dict[str, object]], columns: tuple[st
     )
 
 
-def _filters(rows: list[dict[str, object]]) -> str:
+def _filters(rows: list[dict[str, object]], specs: tuple[tuple[str, str, str], ...]) -> str:
     orders = FILTER_ORDERS | {
         "method": _positions(row["Method"] for row in rows if row["Row"] != BASELINE),
         "bias-timeframe": BIAS_TIMEFRAME_ORDER,
         "row": _positions((BASELINE, *BiasRelation)),
     }
-    return render_filters(pd.DataFrame(rows), PAGE_FILTER_SPECS, orders, "rows")
+    return render_filters(pd.DataFrame(rows), specs, orders, "rows")
 
 
 def write_bias_html(table: pd.DataFrame, bundle_dir: Path, split: bool = False, with_costs: bool = False) -> Path:
@@ -190,16 +193,19 @@ def write_bias_html(table: pd.DataFrame, bundle_dir: Path, split: bool = False, 
     run_variants = describe_variants(table)
     selections = [select_bias(variant["_bias"]) for _, variant in table.iterrows()] if split else []
     verdicts = [f" {_verdict(selection)}" for selection in selections] if split else [""] * len(table)
-    rows = _page_rows(table, split)
+    table, param_specs = add_param_filters(table, run_variants.variants)
+    variant_specs = (*FILTER_SPECS, *param_specs)
+    filter_specs = (*variant_specs, *ROW_FILTER_SPECS)
+    rows = _page_rows(table, split, [column for _, _, column in variant_specs])
     remaining = iter(rows)
     bodies = [
-        _variant_body(variant.html() + verdict, list(islice(remaining, len(row["_bias"]))), columns)
+        _variant_body(variant.html() + verdict, list(islice(remaining, len(row["_bias"]))), columns, filter_specs)
         for variant, verdict, (_, row) in zip(run_variants.variants, verdicts, table.iterrows())
     ]
     html = Template(BIAS_TEMPLATE.read_text(encoding="utf-8")).substitute(
         pairs=_pairs_compared(table),
         selection=_selection_section(run_variants.variants, selections) if split else f'<p class="pairs">{EXPLORATORY_NOTE}</p>',
-        filters=_filters(rows),
+        filters=_filters(rows, filter_specs),
         **filter_assets(),
         **table_assets(),
         shared_values=run_variants.shared_html(),
