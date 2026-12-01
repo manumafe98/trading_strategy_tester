@@ -14,7 +14,10 @@ from .utils import net_value
 
 
 __all__ = [
+    "IN_SAMPLE",
+    "OUT_OF_SAMPLE",
     "SELECT_BY",
+    "WHOLE_PERIOD",
     "Split",
     "entered_in_sample",
     "oos_cutoff",
@@ -22,11 +25,15 @@ __all__ = [
     "selection_summary",
     "selection_tags",
     "split_tags",
+    "trades_by_period",
     "validate_selection_args",
     "validate_split_args",
     "walk_forward_efficiency",
 ]
 
+IN_SAMPLE = "In-sample"
+OUT_OF_SAMPLE = "Out-of-sample"
+WHOLE_PERIOD = "Whole period"
 SELECT_BY = {"return_dd": "Return / DD", "sharpe": "Sharpe Ratio", "return": "Return"}
 
 
@@ -84,6 +91,15 @@ def oos_cutoff(
 
 def entered_in_sample(trade: dict, cutoff: int) -> bool:
     return trade["entry_i"] < cutoff
+
+
+def trades_by_period(trades: list[dict], cutoff: int | None) -> dict[str, list[dict]]:
+    if cutoff is None:
+        return {WHOLE_PERIOD: trades}
+    return {
+        IN_SAMPLE: [trade for trade in trades if entered_in_sample(trade, cutoff)],
+        OUT_OF_SAMPLE: [trade for trade in trades if not entered_in_sample(trade, cutoff)],
+    }
 
 
 def split_tags(split: Split) -> tuple[str, str]:

@@ -153,8 +153,8 @@ def test_gap_exits_are_marked_in_exit_cell_and_counted_per_variant(monkeypatch, 
         (path.parent / "variants" / name).read_text(encoding="utf-8") for name in ("000000.html", "000001.html")
     )
 
-    assert "<th>Gap exits</th></tr></thead><tbody><tr><td>1</td>" in fixed_page
-    assert "<th>Gap exits</th></tr></thead><tbody><tr><td>1</td>" in trailing_page
+    assert "<th>Gap exits</th></tr></thead><tbody><tr><td>Whole period</td><td>1</td>" in fixed_page
+    assert "<th>Gap exits</th></tr></thead><tbody><tr><td>Whole period</td><td>1</td>" in trailing_page
     assert "<td>100 @ -3.00R stop (gap)</td>" in trailing_page
 
 
@@ -258,6 +258,7 @@ def test_variant_trade_history_is_paginated_without_data_loss(monkeypatch, tmp_p
                 "side": "<long>" if index == 0 else "long",
                 "outcome": "target_hit",
                 "exits": [{"target_r": 2.0, "realized_r": 2.0, "qty": 1.0, "gap_exit": False}],
+                "exit_reason": "target",
                 "risk_reward_ratio": 2.0,
                 "realized_r": 2.0,
                 "mfe_r": 2.5,

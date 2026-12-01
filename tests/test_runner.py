@@ -11,7 +11,7 @@ import pytest
 
 import tester_framework.reports as reports
 import tester_framework.runner as runner
-from tester_framework.analytics import decode_analytics
+from tester_framework.analytics import analyze_trades, decode_analytics
 from tester_framework.cli import RunConfig
 from tester_framework.costs import DataSpread, Points
 from tester_framework.models import StopDistanceLimits
@@ -336,10 +336,9 @@ def test_run_variants_session_exit_closes_trades_at_the_variant_session_window_e
     held, exited = (runner.run_variants({**task, "session_exit": flag})[0] for flag in (False, True))
 
     assert decode_analytics(held["_analytics"])["trades"][0]["exit_reason"] == "target"
-    analytics = decode_analytics(exited["_analytics"])
-    (trade,) = analytics["trades"]
+    (trade,) = decode_analytics(exited["_analytics"])["trades"]
     assert (trade["exit_reason"], trade["exit_time"]) == ("session", pd.Timestamp("2025-01-02 09:00"))
-    assert analytics["managed"]["Session Completions"] == 1
+    assert analyze_trades([trade], "trailing")["managed"]["Session Completions"] == 1
     assert "100 @ +0.00R session" in reports._trade_table([trade])
 
 
@@ -459,7 +458,7 @@ def test_split_row_counts_in_sample_trades_by_entry_and_pairs_oos_metrics(monkey
     for column, source in (("OOS Return", "Return"), ("OOS Sharpe", "Sharpe Ratio")):
         assert row[column] == (row["OOS Gross"][source], row["OOS Net"][source])
     assert row["Return"] == (row["Gross"]["Return"], row["Net"]["Return"])
-    assert decode_analytics(row["_analytics"])["outcomes"][0]["Trades"] == 3
+    assert len(decode_analytics(row["_analytics"])["trades"]) == 3
 
 
 def _trade_gaining_half_r(monkeypatch, cache_dir, asset_cfg, *, signals=1, estimated=None, **overrides):
