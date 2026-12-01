@@ -8,6 +8,7 @@ import pytest
 
 import tester_framework.reports as reports
 from tester_framework.cli import RunConfig
+from tests.bundle_pages import text_of
 
 CUTOFF = 100
 
@@ -78,16 +79,12 @@ def variant_page(write_bundle):
     return write
 
 
-def _text(markup):
-    return " ".join(unescape(re.sub(r"<[^>]+>", "", markup)).split())
-
-
 def _header(page):
     return re.search(r"<header.*?</header>", page, re.S).group(0)
 
 
 def _title(page):
-    return _text(re.search(r"<h1>(.*?)</h1>", page, re.S).group(1))
+    return text_of(re.search(r"<h1>(.*?)</h1>", page, re.S).group(1))
 
 
 def _boxes(page):
@@ -259,7 +256,7 @@ def test_the_title_is_the_full_variant_even_when_the_run_has_only_that_one(varia
     assert "<a>" not in _header(page)
 
 
-def test_the_title_leaves_out_a_session_and_stop_distance_limits_the_variant_lacks(variant_page):
+def test_the_title_leaves_out_a_session_window_and_stop_distance_limits_the_variant_lacks(variant_page):
     page = variant_page(_trades(), **{"Session": None, "Stop Distance": ""})
 
     assert _title(page) == "MGC ema50 1h 1h 2R fixed"
@@ -316,7 +313,7 @@ def test_an_undefined_return_over_drawdown_is_na_as_on_the_results_page(variant_
 
 @pytest.mark.parametrize(("selected", "shown"), [(True, "yes"), (False, "no")])
 def test_split_mode_shows_selected_and_both_ranks(variant_page, selected, shown):
-    header = _text(_header(variant_page(_trades(), Selected=selected)))
+    header = text_of(_header(variant_page(_trades(), Selected=selected)))
 
     assert f"Selected {shown} | IS Rank 3 | OOS Rank 7" in header
 
@@ -325,7 +322,7 @@ def test_split_mode_shows_selected_and_both_ranks(variant_page, selected, shown)
     ("spanning", "counted", "owner"), [(1, "1 spanning trade counts", "its"), (2, "2 spanning trades count", "their")]
 )
 def test_spanning_trades_are_noted(variant_page, spanning, counted, owner):
-    header = _text(_header(variant_page(_trades(), Spanning=spanning)))
+    header = text_of(_header(variant_page(_trades(), Spanning=spanning)))
 
     assert f"{counted} as in-sample while {owner} P&L is in the out-of-sample return." in header
 

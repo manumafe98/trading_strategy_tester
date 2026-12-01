@@ -18,7 +18,7 @@ from tester_framework.bias_selection import select_bias
 from tester_framework.cli import RunConfig
 from tester_framework.costs import DataSpread
 from tests.asset_costs import fixed_costs
-from tests.bias_tables import header_cells, table_rows
+from tests.bundle_pages import header_cells, table_rows
 
 PERIOD_START = pd.Timestamp("2021-01-01")
 HISTORY_START = PERIOD_START - pd.Timedelta(hours=60)
