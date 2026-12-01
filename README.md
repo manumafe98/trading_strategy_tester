@@ -305,7 +305,7 @@ A variant page is titled with its full variant, every strategy parameter include
 
 The statistics tables of a variant page show the in-sample and out-of-sample periods in split mode, and the whole period otherwise. A trade counts in the period of its entry bar. With `--with_costs` their R values, outcomes and win rates are net; Outcomes adds gross expectancy, and MFE and giveback stay gross and are labelled so. Strategy metrics cover the whole period.
 
-Undefined Sharpe and Return/DD values display as `N/A`. With `--with_costs`, outcome and financial columns show Gross / Net pairs.
+Undefined Sharpe and Return/DD values display as `N/A`. With `--with_costs`, the outcome and financial columns of the console table show Gross / Net pairs. The results page shows their Net values, and the Costs switch above its table changes them to Gross or to Both, as Gross / Net. Sorting and colours follow the value shown, and sorting uses Net under Both. A missing half of a pair is empty. Without costs there is no switch.
 
 ### Out-of-sample split
 

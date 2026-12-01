@@ -43,10 +43,6 @@ def test_metric_class_return():
     assert metric_class("Return", 0.0) == ""
 
 
-def test_metric_class_pair_uses_last():
-    assert metric_class("Return", (1.0, -1.0)) == "bad"
-
-
 def test_results_index_shows_quick_view_headers_sort_buttons_and_run_notes(monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
     table = pd.DataFrame(
@@ -424,8 +420,9 @@ def test_results_index_shows_session_and_gross_net_pairs(monkeypatch, tmp_path):
     assert '<span class="shared-value">Session ny=09:30-12:00</span>' in html
     assert "Entry year (UTC)" not in html
     assert "Entry year (UTC)" in details
-    assert '<td class="good" data-sort-value="1.25">+9.00% / +1.25%</td>' in html
-    assert '<td class="extra" data-sort-value="">7.00 / N/A</td>' in html
+    text = re.sub(r"<[^>]+>", "", html)
+    assert "+9.00% / +1.25%" in text
+    assert "7.00 / N/A" in text
     assert 'id="filter-bar"' not in html
 
 
@@ -472,11 +469,12 @@ def test_results_page_shows_split_columns_and_period_ranges_only_in_split_mode(m
         "Spanning",
     ]
     assert header_row.count('class="sort-button"') == len(headers)
-    assert "N/A / -1.00" in html
-    assert '<td class="bad" data-sort-value="-4.5">-3.00% / -4.50%</td>' in html
+    text = re.sub(r"<[^>]+>", "", html)
+    assert "N/A / -1.00" in text
+    assert "-3.00% / -4.50%" in text
     assert "MGC 1h in-sample 2021-01-03 23:00 to 2021-06-30 20:00 UTC" in html
     assert "MGC 1h out-of-sample 2021-07-01 22:00 to 2021-12-30 21:00 UTC" in html
-    assert '<td class="extra" data-sort-value="">120.50% / </td>' in html
+    assert "120.50% / " in text
     assert '<td data-sort-value="1.0">yes</td>' in html
     assert "ranked by in-sample Return / DD" in html
     assert "top 5 selected per strategy and asset" in html
