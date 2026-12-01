@@ -17,8 +17,7 @@ from .analytics import analyze_trades, decode_analytics, period_stats
 from .cli import DAY_NAMES, MONTH_NAMES, RunConfig
 from .models import ExitReason, IntrabarRule, Side, TargetFill
 from .settings import (
-    BREAK_EVEN_COLUMN, COST_PAIR_COLUMNS, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, RESULTS_DIR, ROOT, SPLIT_COLUMNS, TIMEFRAMES,
-    TRADES_DIR,
+    BREAK_EVEN_COLUMN, COST_PAIR_COLUMNS, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, RESULTS_DIR, ROOT, TIMEFRAMES, TRADES_DIR,
 )
 from .split import OUT_OF_SAMPLE, SELECT_BY, WHOLE_PERIOD, Split, entered_in_sample, selection_tags, split_tags, trades_by_period
 from .strategy_params import format_param_value
@@ -30,11 +29,16 @@ from .variant_text import Variant, describe_variants
 MetricValue: TypeAlias = float | int | tuple[float | int, ...] | list[float | int] | str
 
 
-HTML_LABELS = {"Sharpe Ratio": "Sharpe", "Return / DD": "Ret / DD", "OOS Return / DD": "OOS Ret / DD"}
+RESULTS_COLUMNS = (
+    "Selected", "IS Rank", "Trades", "Win Rate", "Expectancy R", *FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN,
+    "OOS Trades", *OOS_FINANCIAL_COLUMNS, "OOS Rank", "WFE", "Spanning",
+)
+RESULTS_EXTRA_COLUMNS = ("Sharpe Ratio", BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, "OOS Max DD", "OOS Sharpe", "WFE", "Spanning")
+HTML_LABELS = {"Sharpe Ratio": "Sharpe", ESTIMATED_ASK_COLUMN: "Estimated Ask"}
 LOWEST_FIRST_COLUMNS = ("Max DD", "OOS Max DD", "IS Rank", "OOS Rank")
 UNDEFINED_RATIO_COLUMNS = ("Sharpe Ratio", "Return / DD", "OOS Sharpe", "OOS Return / DD")
 TRADE_COUNTS = {
-    **dict.fromkeys((*FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN), ("Trades",)),
+    **dict.fromkeys(("Win Rate", "Expectancy R", *FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN), ("Trades",)),
     **dict.fromkeys(OOS_FINANCIAL_COLUMNS, ("OOS Trades",)),
     "WFE": ("Trades", "OOS Trades"),
 }
@@ -61,6 +65,7 @@ FILTER_STYLES = Path(__file__).resolve().parent / "templates" / "filters.css"
 FILTER_SCRIPT = Path(__file__).resolve().parent / "templates" / "filters.js"
 TABLE_STYLES = Path(__file__).resolve().parent / "templates" / "table.css"
 TABLE_SCRIPT = Path(__file__).resolve().parent / "templates" / "table.js"
+COLUMNS_SWITCH = Path(__file__).resolve().parent / "templates" / "columns_switch.html"
 RESULTS_TEMPLATE = Path(__file__).resolve().parent / "templates" / "results.html"
 VARIANT_TEMPLATE = Path(__file__).resolve().parent / "templates" / "variant.html"
 HEADER_RETURN_COLUMNS = ("Return", "Max DD", "Return / DD")
@@ -549,6 +554,7 @@ def table_assets() -> dict[str, str]:
     return {
         "table_styles": TABLE_STYLES.read_text(encoding="utf-8"),
         "table_script": TABLE_SCRIPT.read_text(encoding="utf-8"),
+        "columns_switch": COLUMNS_SWITCH.read_text(encoding="utf-8"),
     }
 
 
@@ -556,10 +562,20 @@ def _sort_header(label: str, attributes: str = "") -> str:
     return f'<th scope="col" aria-sort="none"{attributes}><button type="button" class="sort-button">{label}</button></th>'
 
 
+def _class_attr(*names: str) -> str:
+    present = " ".join(filter(None, names))
+    return f' class="{present}"' if present else ""
+
+
+def _extra_class(column: str) -> str:
+    return "extra" if column in RESULTS_EXTRA_COLUMNS else ""
+
+
 def _render_header(column: str, with_costs: bool) -> str:
     label = html_escape(HTML_LABELS.get(column, column))
     suffix = ' <span class="pair-label">Gross / Net</span>' if with_costs and column in COST_PAIR_COLUMNS else ""
-    return _sort_header(label + suffix, ' data-first-sort="ascending"' if column in LOWEST_FIRST_COLUMNS else "")
+    first_sort = ' data-first-sort="ascending"' if column in LOWEST_FIRST_COLUMNS else ""
+    return _sort_header(label + suffix, _class_attr(_extra_class(column)) + first_sort)
 
 
 def _variant_cell(variant: Variant, variant_id: int) -> str:
@@ -586,8 +602,7 @@ def _cell_text(column: str, value: MetricValue) -> str:
 
 def _render_cell(column: str, row: pd.Series) -> str:
     value = row[column]
-    tone = metric_class(column, value)
-    class_attr = f' class="{tone}"' if tone else ""
+    class_attr = _class_attr(metric_class(column, value), _extra_class(column))
     return f'<td{class_attr} data-sort-value="{_sort_value(column, row)}">{html_escape(_cell_text(column, value))}</td>'
 
 
@@ -605,8 +620,7 @@ def write_results_html(
 ) -> Path:
     RESULTS_DIR.mkdir(exist_ok=True)
     columns = columns or [column for column in table.columns if not column.startswith("_") and column not in {"Gross", "Net"}]
-    shown = (*FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, *SPLIT_COLUMNS)
-    columns = [column for column in shown if column in columns]
+    columns = [column for column in RESULTS_COLUMNS if column in columns]
     generated = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     safe_name = "_".join(config.strategies)
