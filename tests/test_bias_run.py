@@ -18,6 +18,7 @@ from tester_framework.bias_selection import select_bias
 from tester_framework.cli import RunConfig
 from tester_framework.costs import DataSpread
 from tests.asset_costs import fixed_costs
+from tests.bias_tables import header_cells, table_rows
 
 PERIOD_START = pd.Timestamp("2021-01-01")
 HISTORY_START = PERIOD_START - pd.Timedelta(hours=60)
@@ -113,10 +114,7 @@ def run(monkeypatch, tmp_path, minute_cfg):
 
 
 def page_rows(bundle) -> list[dict[str, str]]:
-    html = (bundle / "bias.html").read_text(encoding="utf-8")
-    table = re.search(r'id="bias-table".*?</table>', html, re.S).group(0)
-    headers = re.findall(r"<th>(.*?)</th>", table)
-    return [dict(zip(headers, re.findall(r"<td>(.*?)</td>", row))) for row in re.findall(r"<tr[^>]*>(<td>.*?)</tr>", table)]
+    return table_rows((bundle / "bias.html").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize(
@@ -132,7 +130,7 @@ def test_bias_page_shows_every_row_of_the_near_and_far_bias_timeframes(run, high
     rows = page_rows(result.bundle)
     assert [(row["Bias TF"], row["Row"]) for row in rows] == [(bias_timeframe, name) for bias_timeframe in (near, far) for name in ROW_NAMES]
     assert [row["Method"] for row in rows] == ["", *["close_ema50"] * 4] * 2
-    assert {(row["Strategy"], row["Asset"], row["High TF"], row["RR"], row["Exit Mode"]) for row in rows} == {
+    assert {(row["strategy"], row["asset"], row["high-timeframe"], row["rr"], row["exit-mode"]) for row in rows} == {
         ("test", "TEST", high_timeframe, "1", "fixed")
     }
 
@@ -179,14 +177,15 @@ def test_previous_range_alone_has_no_far_baseline_for_an_intraday_high_timeframe
 def test_previous_range_is_near_for_one_high_timeframe_and_has_no_rows_where_the_same_bias_timeframe_is_far(run):
     rows = page_rows(run(rising_with_a_fall(), high_timeframe="5m,10m", bias="previous_range").bundle)
 
-    assert {(row["High TF"], row["Bias TF"]) for row in rows} == {("5m", "15m"), ("10m", "1h")}
+    assert {(row["high-timeframe"], row["Bias TF"]) for row in rows} == {("5m", "15m"), ("10m", "1h")}
 
 
 def test_listing_previous_range_changes_no_baseline(run):
     bars = rising_with_a_fall(PERIOD_START - pd.Timedelta(hours=23))
 
     def baselines(bias):
-        return [row for row in page_rows(run(bars, bias=bias).bundle) if row["Row"] == "Baseline"]
+        rows = page_rows(run(bars, bias=bias).bundle)
+        return [{name: value for name, value in row.items() if name != "method"} for row in rows if row["Row"] == "Baseline"]
 
     without = baselines("close_ema50")
 
@@ -429,18 +428,26 @@ def test_the_page_of_a_split_run_names_the_selected_bias_and_a_run_without_a_spl
     assert int(split_rows[0]["Trades"]) < int(full_rows[0]["Trades"])
 
 
+@pytest.mark.parametrize("with_costs", [False, True])
+def test_the_bias_page_labels_its_statistics_net_only_in_a_run_with_costs(run, with_costs):
+    result = run(rising_with_a_fall(), bias="close_ema50", with_costs=with_costs)
+
+    names = header_cells((result.bundle / "bias.html").read_text(encoding="utf-8"))
+    assert ("Expectancy R Net" in names) is with_costs
+
+
 def test_bias_page_lists_the_variants_in_the_order_of_the_results_page(run):
     result = run(rising_with_a_fall(), risk_reward_ratio="3,1,2", bias="close_ema50")
 
     html = (result.bundle / "index.html").read_text(encoding="utf-8")
     ratios = re.findall(r'data-rr="(.*?)"', html)
-    assert [row["RR"] for row in page_rows(result.bundle)] == [ratio for ratio in ratios for _ in range(10)]
+    assert [row["rr"] for row in page_rows(result.bundle)] == [ratio for ratio in ratios for _ in range(10)]
 
 
 def test_each_high_timeframe_reads_its_own_bias_timeframes_from_shared_data(run):
     result = run(rising_with_a_fall(), high_timeframe="1m,5m", bias="close_ema50")
 
-    assert [(row["High TF"], row["Bias TF"]) for row in page_rows(result.bundle)[::5]] in (
+    assert [(row["high-timeframe"], row["Bias TF"]) for row in page_rows(result.bundle)[::5]] in (
         [("1m", "5m"), ("1m", "15m"), ("5m", "15m"), ("5m", "1h")],
         [("5m", "15m"), ("5m", "1h"), ("1m", "5m"), ("1m", "15m")],
     )

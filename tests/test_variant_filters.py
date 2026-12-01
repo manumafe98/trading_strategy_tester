@@ -13,8 +13,6 @@ from tester_framework.cli import RunConfig
 from .test_bias_page import group, variant
 from .test_results_variants import VARIANT, text_of
 
-COLUMNS = ["Strategy", "Asset", "High TF", "Low TF", "RR", "Exit Mode", "Stop Distance"]
-
 
 @pytest.fixture
 def results_page(monkeypatch, tmp_path):
@@ -32,7 +30,7 @@ def results_page(monkeypatch, tmp_path):
 def bias_page(tmp_path):
     def write(*identities) -> str:
         table = pd.DataFrame([variant(group("15m", "rsi50", "close_ema50"), **{"Stop Distance": ""} | identity) for identity in identities])
-        return write_bias_html(table, COLUMNS, tmp_path).read_text(encoding="utf-8")
+        return write_bias_html(table, tmp_path).read_text(encoding="utf-8")
 
     return write
 
@@ -57,7 +55,7 @@ def option_labels(html, label) -> list[str]:
 
 def row_values(html, label) -> list[str]:
     key = re.search(r'data-filter-menu="([^"]+)"', menus(html)[label]).group(1)
-    body = html.partition("<tbody>")[2]
+    body = html.partition("<tbody")[2]
     return list(dict.fromkeys(unescape(value) for value in re.findall(rf'<tr[^>]* data-{key}="([^"]*)"', body)))
 
 

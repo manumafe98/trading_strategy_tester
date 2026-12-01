@@ -34,7 +34,8 @@ function sortRows(table, originalOrder) {
   const descending = header.getAttribute("aria-sort") === "descending";
   const isText = header.dataset.sortType === "text";
   for (const body of table.tBodies) {
-    const sorted = Array.from(body.rows, row => ({ row, key: sortKey(row.cells[header.cellIndex], isText) }));
+    const sorted = Array.from(body.rows).filter(row => !row.classList.contains("group-heading"))
+      .map(row => ({ row, key: sortKey(row.cells[header.cellIndex], isText) }));
     sorted.sort((left, right) =>
       compareKeys(left.key, right.key, descending) || originalOrder.get(left.row) - originalOrder.get(right.row));
     body.append(...sorted.map(item => item.row));
@@ -114,10 +115,48 @@ function enableTopScrollbar(frame, box, table) {
   observer.observe(table);
 }
 
+function shareLayout(box, table) {
+  const header = table.tHead.rows[0];
+  const pinned = Array.from(header.querySelectorAll(".pinned"));
+  const measure = () => {
+    const sizes = { "--header-height": header.getBoundingClientRect().height, "--box-width": box.clientWidth };
+    let left = 0;
+    for (const cell of pinned) {
+      sizes[`--pinned-left-${cell.cellIndex + 1}`] = left;
+      left += cell.getBoundingClientRect().width;
+    }
+    for (const [name, size] of Object.entries(sizes)) {
+      const value = `${size}px`;
+      if (table.style.getPropertyValue(name) !== value) table.style.setProperty(name, value);
+    }
+  };
+  const observer = new ResizeObserver(() => requestAnimationFrame(measure));
+  for (const item of [box, header, ...pinned]) observer.observe(item);
+}
+
+function hidePassedHeadings(box, table) {
+  const groups = table.querySelectorAll(".row-group");
+  const header = table.tHead.rows[0];
+  let observer;
+  const observeGroups = () => {
+    observer?.disconnect();
+    observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const isAbove = !entry.isIntersecting && entry.boundingClientRect.top < entry.rootBounds.top;
+        entry.target.rows[0].classList.toggle("passed", isAbove);
+      }
+    }, { root: box, rootMargin: `${-header.offsetHeight}px 0px 0px` });
+    for (const group of groups) observer.observe(group);
+  };
+  if (groups.length) new ResizeObserver(observeGroups).observe(header);
+}
+
 for (const frame of document.querySelectorAll(".table-frame")) {
   const box = frame.querySelector(".table-box");
   const table = box.querySelector("table");
   enableTopScrollbar(frame, box, table);
+  shareLayout(box, table);
+  hidePassedHeadings(box, table);
   enableSwitch(frame, table, "columns");
   enableSwitch(frame, table, "costs");
   enableSorting(frame, table);

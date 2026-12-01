@@ -8,29 +8,28 @@
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 :root { --bg:#090c0b; --surface:#0f1312; --surface2:#161c1a; --border:#1e2422; --border2:#283230; --text:#ddd8c2; --sub:#7c8c88; --dim:#4a5552; --gold:#f0bb34; --neutral-bg:rgba(255,255,255,.05); }
 body { font-family:Inter,Segoe UI,Arial,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; min-height:100vh; }
-main { max-width:1540px; margin:0 auto; padding:42px 52px 64px; }
+main { padding:24px 28px 28px; }
 a { color:var(--gold); text-decoration:none; }
 a:hover { text-decoration:underline; }
-.back { display:inline-block; margin-bottom:24px; font:12px Consolas,'Cascadia Mono',ui-monospace,monospace; }
-.hdr { padding-bottom:28px; border-bottom:1px solid var(--border); }
+.back { display:inline-block; margin-bottom:14px; font:12px Consolas,'Cascadia Mono',ui-monospace,monospace; }
+.hdr { margin-bottom:18px; padding-bottom:18px; border-bottom:1px solid var(--border); }
 h1 { font:600 24px Consolas,'Cascadia Mono',ui-monospace,monospace; }
-.detail-scroll { margin-top:28px; overflow:auto; border:1px solid var(--border); border-radius:6px; }
-.detail-table { border-collapse:collapse; width:100%; min-width:720px; background:var(--surface); }
-.detail-table th { padding:9px 12px; text-align:right; color:var(--dim); background:var(--surface2); border-bottom:1px solid var(--border); font-size:10px; letter-spacing:.6px; text-transform:uppercase; white-space:nowrap; }
-.detail-table th:first-child { text-align:left; }
-.detail-table td { padding:10px 12px; text-align:right; color:var(--sub); border-bottom:1px solid var(--border); font:12px Consolas,'Cascadia Mono',ui-monospace,monospace; white-space:nowrap; }
-.detail-table td:first-child { text-align:left; color:var(--text); }
-tr[data-row="Baseline"] td { border-top:1px solid var(--border2); background:var(--neutral-bg); color:var(--text); }
 .pairs { margin-top:6px; color:var(--sub); font-size:14px; }
-tr.selected-bias td { border-bottom-color:var(--gold); background:rgba(240,187,52,.12); color:var(--text); }
-tr.selected-bias td:first-child { box-shadow:inset 3px 0 0 var(--gold); }
-.beat { margin-top:18px; color:var(--gold); font-size:15px; }
-.selections { max-height:320px; }
-.selections .detail-table { width:auto; }
-.filter-bar { margin-top:28px; }
+.beat { color:var(--gold); font-size:15px; }
+.selection { margin-top:12px; }
+.selection summary { width:fit-content; cursor:pointer; }
+.selection summary:focus-visible { outline:1px solid var(--gold); outline-offset:3px; }
+.selection .table-frame { margin-top:10px; }
 $filter_styles
-.footer { margin-top:28px; text-align:right; color:var(--dim); font-size:11px; }
-@media (max-width:720px) { main { padding:28px 16px 44px; } h1 { font-size:19px; } }
+$table_styles
+.net-label { font-size:8px; letter-spacing:0; text-transform:none; }
+.data-table tr[data-row="Baseline"] td { background:#1a201e; }
+.data-table tr.selected-bias td { background:#2a2517; border-bottom-color:var(--gold); }
+.data-table tr.selected-bias td:first-child { box-shadow:inset 3px 0 0 var(--gold); }
+.verdict { margin-left:16px; color:var(--sub); }
+.verdict b { color:var(--text); font-weight:600; }
+.footer { margin-top:14px; text-align:right; color:var(--dim); font-size:11px; }
+@media (max-width:720px) { main { padding:24px 16px 28px; } h1 { font-size:19px; } }
 </style>
 </head>
 <body>
@@ -42,20 +41,24 @@ $filter_styles
 $selection
 </header>
 $filters
-<div class="detail-scroll">
-<table class="detail-table" id="bias-table">
-<thead>$columns</thead>
-<tbody>
+$shared_values
+<div class="table-frame">
+$columns_switch
+<div class="table-box" role="region" aria-label="Bias rows" tabindex="0">
+<table class="data-table" id="bias-table">
+<thead><tr>$columns</tr></thead>
 $rows
-</tbody>
 </table>
+</div>
 </div>
 <p class="footer">generated $generated</p>
 </main>
 <script>
-const rows = Array.from(document.getElementById("bias-table").tBodies[0].rows);
+const rows = Array.from(document.querySelectorAll("#bias-table tr[data-row]"));
 
 $filter_script
+
+$table_script
 </script>
 </body>
 </html>
