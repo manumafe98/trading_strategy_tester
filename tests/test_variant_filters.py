@@ -11,7 +11,6 @@ from tester_framework.bias_page import write_bias_html
 from tester_framework.cli import RunConfig
 
 from .test_bias_page import group, variant
-from .test_results_table import SPLIT
 from .test_results_variants import VARIANT, text_of
 
 COLUMNS = ["Strategy", "Asset", "High TF", "Low TF", "RR", "Exit Mode", "Stop Distance"]
@@ -140,7 +139,7 @@ def test_parameter_names_and_values_are_escaped_and_an_empty_value_is_named(page
 
 
 def test_the_results_page_filters_by_selected(results_page):
-    html = results_page(SPLIT, SPLIT | {"Selected": False})
+    html = results_page({"Selected": True}, {"Selected": False})
 
     assert list(menus(html)) == ["Selected"]
     assert options(html, "Selected") == ["no", "yes"]
@@ -148,13 +147,13 @@ def test_the_results_page_filters_by_selected(results_page):
 
 
 def test_filters_with_one_value_have_no_menu(results_page):
-    html = results_page(SPLIT | {"RR": "1", "Stop Distance": "0.2%+"}, SPLIT | {"RR": "2", "Stop Distance": "0.2%+"})
+    html = results_page(*({"RR": rr, "Stop Distance": "0.2%+", "Selected": True} for rr in ("1", "2")))
 
     assert list(menus(html)) == ["RR"]
 
 
 def test_the_bias_page_has_no_selected_menu(bias_page):
-    html = bias_page(SPLIT | {"RR": "1"}, SPLIT | {"RR": "2", "Selected": False})
+    html = bias_page({"RR": "1", "Selected": True}, {"RR": "2", "Selected": False})
 
     assert list(menus(html)) == ["RR", "Method", "Row"]
 
