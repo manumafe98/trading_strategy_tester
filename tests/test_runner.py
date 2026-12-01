@@ -17,6 +17,7 @@ from tester_framework.costs import DataSpread, Points
 from tester_framework.models import StopDistanceLimits
 from tester_framework.runner import cache_data
 from tester_framework.sessions import parse_sessions
+from tester_framework.split import rank_variants
 from tests.asset_costs import fixed_costs
 
 
@@ -555,6 +556,8 @@ def test_variant_page_trade_rows_show_period_by_entry_bar_only_in_split_mode(
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path / "results")
     task = _task(data, tmp_path, test_asset_cfg, variants=((1, exit_mode, None),), oos_cutoff=oos_cutoff)
     table = pd.DataFrame(runner.run_variants(task))
+    if oos_cutoff is not None:
+        table = rank_variants(table, "return_dd", 1)
     config = RunConfig(("ema50",), "TEST", "1h", None, "1d", "all", "1", exit_mode, "1", 10_000, False, None)
 
     page = (reports.write_results_html(table, config).parent / "variants" / "000000.html").read_text(encoding="utf-8")

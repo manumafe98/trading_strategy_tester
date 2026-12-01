@@ -42,9 +42,21 @@ class Variant:
     params: tuple[VariantParam, ...]
 
     def html(self) -> str:
+        return self._html([item.text for item in self._items if item.differs])
+
+    def full_html(self) -> str:
+        return self._html([item.text for item in self._items])
+
+    def full_text(self) -> str:
+        return " ".join([self.asset, self.strategy, *(item.text for item in self._items)])
+
+    @property
+    def _items(self) -> list[VariantField]:
+        return [item for item in (*self.fields, *self.params) if item.text]
+
+    def _html(self, texts: list[str]) -> str:
         asset = f'<span class="asset" style="color:{self.asset_color}">{html_escape(self.asset)}</span>'
-        differing = (item.text for item in (*self.fields, *self.params) if item.differs and item.text)
-        return " ".join([asset, *(f"<span>{html_escape(part)}</span>" for part in (self.strategy, *differing))])
+        return " ".join([asset, *(f"<span>{html_escape(part)}</span>" for part in (self.strategy, *texts))])
 
 
 @dataclass(frozen=True)

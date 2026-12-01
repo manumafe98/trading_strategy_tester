@@ -12,14 +12,14 @@ from typing import TypeAlias
 
 import pandas as pd
 
-from .analytics import analyze_trades, decode_analytics, period_stats, trade_stats
+from .analytics import analyze_trades, decode_analytics, period_stats
 from .cli import DAY_NAMES, MONTH_NAMES, RunConfig
 from .models import ExitReason, IntrabarRule, Side, TargetFill
 from .settings import (
     BREAK_EVEN_COLUMN, COST_PAIR_COLUMNS, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, RESULTS_DIR, ROOT, SPLIT_COLUMNS, TIMEFRAMES,
     TRADES_DIR,
 )
-from .split import SELECT_BY, WHOLE_PERIOD, Split, entered_in_sample, selection_tags, split_tags, trades_by_period
+from .split import OUT_OF_SAMPLE, SELECT_BY, WHOLE_PERIOD, Split, entered_in_sample, selection_tags, split_tags, trades_by_period
 from .strategy_params import format_param_value
 from .sessions import SESSION_PRESETS
 from .utils import clean_exit_name, net_value, variant_count, variant_parts
@@ -51,6 +51,7 @@ FILTER_STYLES = Path(__file__).resolve().parent / "templates" / "filters.css"
 FILTER_SCRIPT = Path(__file__).resolve().parent / "templates" / "filters.js"
 RESULTS_TEMPLATE = Path(__file__).resolve().parent / "templates" / "results.html"
 VARIANT_TEMPLATE = Path(__file__).resolve().parent / "templates" / "variant.html"
+HEADER_RETURN_COLUMNS = ("Return", "Max DD", "Return / DD")
 ENTRY_PERIOD_HEADERS = ("Trades", "W", "BE", "L", "Win rate")
 NO_TRADES = '<p class="empty">No trades</p>'
 TRADE_ROWS_PER_PAGE = 1_000
@@ -328,13 +329,45 @@ def _trade_table(trades: list[dict], oos_cutoff: int | None = None) -> str:
     )
 
 
-def _variant_sections(row: pd.Series, trades: list[dict], oos_cutoff: int | None, with_costs: bool) -> str:
+def _period_box(row: pd.Series, period: str, stats: dict, with_costs: bool) -> str:
+    net = " net" if with_costs else ""
+    expectancy = float(stats["Expectancy R"])
+    tone = "good" if expectancy > 0 else "bad" if expectancy < 0 else "neutral"
+    main, oos = ("", "OOS ") if period == OUT_OF_SAMPLE else (" main", "")
+    values = [
+        *([("Expectancy gross", _r(stats["Gross Expectancy R"]))] if with_costs else []),
+        ("Trades", stats["Trades"]),
+        ("W / BE / L", f'{stats["Wins"]} / {stats["BE"]} / {stats["Losses"]}'),
+        *((f"{column}{net}", format_metric(column, net_value(row[f"{oos}{column}"]))) for column in HEADER_RETURN_COLUMNS),
+    ]
+    details = "".join(f"<div><dt>{label}</dt><dd>{html_escape(str(value))}</dd></div>" for label, value in values)
+    return (
+        f'<div class="period-box{main}"><h2>{period}</h2><dl>'
+        f'<div class="headline"><dt>Expectancy{net}</dt><dd class="{tone}">{_r(expectancy)}</dd></div>{details}</dl></div>'
+    )
+
+
+def _standing(row: pd.Series) -> str:
+    selected = format_metric("Selected", row["Selected"]) or "no"
+    return f'<p class="standing">Selected {selected} | IS Rank {row["IS Rank"]} | OOS Rank {row["OOS Rank"]}</p>'
+
+
+def _spanning_note(row: pd.Series) -> str:
+    spanning = int(row["Spanning"])
+    if not spanning:
+        return ""
+    counted, owner = ("1 spanning trade counts", "its") if spanning == 1 else (f"{spanning} spanning trades count", "their")
+    return f'<p class="spanning-note">{counted} as in-sample while {owner} P&amp;L is in the out-of-sample return.</p>'
+
+
+def _variant_summary(row: pd.Series, periods: dict[str, dict], oos_cutoff: int | None, with_costs: bool) -> str:
+    boxes = "".join(_period_box(row, period, analytics["outcomes"][0], with_costs) for period, analytics in periods.items())
+    standing, spanning_note = ("", "") if oos_cutoff is None else (_standing(row), _spanning_note(row))
+    return f'{standing}<div class="period-boxes">{boxes}</div>{spanning_note}'
+
+
+def _variant_sections(row: pd.Series, trades: list[dict], periods: dict[str, dict], oos_cutoff: int | None, with_costs: bool) -> str:
     exit_mode = str(row["Exit Mode"])
-    value_key = "net_realized_r" if with_costs else "realized_r"
-    periods = {
-        period: analyze_trades(period_trades, exit_mode, value_key)
-        for period, period_trades in trades_by_period(trades, oos_cutoff).items()
-    }
     gap_exits = _detail_table(["Period", "Gap exits"], [[period, analytics["Gap Exits"]] for period, analytics in periods.items()])
     weekday, month, year = (_entry_period_section(name, trades, periods) for name in ("weekday", "month", "year"))
     sections = [
@@ -379,6 +412,7 @@ def _pagination(variant_id: int, page: int, page_count: int, start: int, stop: i
 
 def _write_variant_pages(
     row: pd.Series,
+    variant: Variant,
     variant_id: int,
     variants_dir: Path,
     template: Template,
@@ -386,19 +420,16 @@ def _write_variant_pages(
     with_costs: bool,
 ) -> None:
     trades = decode_analytics(row["_analytics"])["trades"]
-    overall = trade_stats(trades)
-    session = row.get("Session")
-    session_text = f' {session}' if pd.notna(session) else ""
-    stop_distance = row.get("Stop Distance")
-    stop_distance_text = f" | stop distance {stop_distance}" if isinstance(stop_distance, str) and stop_distance else ""
-    title = (
-        f'{row["Strategy"]} {row["Asset"]} {row["High TF"]} {row["Low TF"]}{session_text} | {row["RR"]}R | {row["Exit Mode"]}'
-        f"{stop_distance_text}"
-    )
-    result = f'{overall["Wins"]}W / {overall["BE"]}BE / {overall["Losses"]}L | {_r(overall["Expectancy R"])}'
     oos_cutoff = row.get("_oos_cutoff")
     oos_cutoff = int(oos_cutoff) if oos_cutoff is not None and pd.notna(oos_cutoff) else None
-    mode = html_escape(str(row["Exit Mode"]).title())
+    exit_mode = str(row["Exit Mode"])
+    value_key = "net_realized_r" if with_costs else "realized_r"
+    periods = {
+        period: analyze_trades(period_trades, exit_mode, value_key)
+        for period, period_trades in trades_by_period(trades, oos_cutoff).items()
+    }
+    summary = _variant_summary(row, periods, oos_cutoff, with_costs)
+    mode = html_escape(exit_mode.title())
     page_count = max(1, (len(trades) + TRADE_ROWS_PER_PAGE - 1) // TRADE_ROWS_PER_PAGE)
     for page in range(1, page_count + 1):
         start = (page - 1) * TRADE_ROWS_PER_PAGE
@@ -406,10 +437,11 @@ def _write_variant_pages(
         pagination = _pagination(variant_id, page, page_count, start, stop, len(trades))
         trade_section = f'<section><h2>{mode} trades</h2>{_trade_table(trades[start:stop], oos_cutoff)}</section>'
         html = template.substitute(
-            title=html_escape(title),
-            result=html_escape(result),
+            title=html_escape(variant.full_text()),
+            heading=variant.full_html(),
+            summary=summary,
             page_note=f"Trade page {page} of {page_count}" if page_count > 1 else "Variant details",
-            sections=_variant_sections(row, trades, oos_cutoff, with_costs) if page == 1 else "",
+            sections=_variant_sections(row, trades, periods, oos_cutoff, with_costs) if page == 1 else "",
             trade_section=trade_section,
             pagination=pagination,
             generated=generated,
@@ -546,7 +578,7 @@ def write_results_html(
             + "".join(_render_cell(col, row[col]) for col in columns)
             + "</tr>"
         )
-        _write_variant_pages(row, original_order, variants_dir, variant_template, generated, config.with_costs)
+        _write_variant_pages(row, variant, original_order, variants_dir, variant_template, generated, config.with_costs)
     tags = [
         f'<span class="tag">{html_escape(tag)}</span>'
         for tag in (
