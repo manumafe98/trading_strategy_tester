@@ -489,7 +489,7 @@ def run(config: RunConfig) -> None:
             console[column] = console[column].map(lambda value, column=column: format_metric(column, value))
         result_path = write_results_html(table, config, columns, splits)
         if bias_methods:
-            write_bias_html(table, columns, result_path.parent, split=split_mode)
+            write_bias_html(table, result_path.parent, split=split_mode, with_costs=config.with_costs)
     finally:
         status.close()
 

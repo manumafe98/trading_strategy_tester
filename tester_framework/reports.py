@@ -71,8 +71,8 @@ TRADE_ROWS_PER_PAGE = 1_000
 TRADE_CHART_BEFORE_BARS = 20
 TRADE_CHART_AFTER_BARS = 20
 __all__ = [
-    "FILTER_ORDERS", "FILTER_SPECS", "fill_rule_tags", "filter_assets", "filter_attrs", "format_metric", "metric_class", "render_filters",
-    "reset_output_dirs", "write_results_html", "write_trade_html",
+    "FILTER_ORDERS", "FILTER_SPECS", "class_attribute", "fill_rule_tags", "filter_assets", "filter_attrs", "format_metric", "metric_class",
+    "render_filters", "reset_output_dirs", "sort_header", "table_assets", "write_results_html", "write_trade_html",
 ]
 
 
@@ -538,11 +538,11 @@ def table_assets() -> dict[str, str]:
     }
 
 
-def _sort_header(label: str, attributes: str = "") -> str:
+def sort_header(label: str, attributes: str = "") -> str:
     return f'<th scope="col" aria-sort="none"{attributes}><button type="button" class="sort-button">{label}</button></th>'
 
 
-def _class_attr(*names: str) -> str:
+def class_attribute(*names: str) -> str:
     present = " ".join(filter(None, names))
     return f' class="{present}"' if present else ""
 
@@ -555,7 +555,7 @@ def _render_header(column: str, with_costs: bool) -> str:
     label = html_escape(HTML_LABELS.get(column, column))
     suffix = ' <span class="pair-label">Gross / Net</span>' if with_costs and column in COST_PAIR_COLUMNS else ""
     first_sort = ' data-first-sort="ascending"' if column in LOWEST_FIRST_COLUMNS else ""
-    return _sort_header(label + suffix, _class_attr(_extra_class(column)) + first_sort)
+    return sort_header(label + suffix, class_attribute(_extra_class(column)) + first_sort)
 
 
 def _variant_cell(variant: Variant, variant_id: int) -> str:
@@ -582,7 +582,7 @@ def _cell_text(column: str, value: MetricValue) -> str:
 
 def _render_cell(column: str, row: pd.Series) -> str:
     value = row[column]
-    class_attr = _class_attr(metric_class(column, value), _extra_class(column))
+    class_attr = class_attribute(metric_class(column, value), _extra_class(column))
     return f'<td{class_attr} data-sort-value="{_sort_value(column, row)}">{html_escape(_cell_text(column, value))}</td>'
 
 
@@ -673,7 +673,7 @@ def write_results_html(
         **filter_assets(),
         **table_assets(),
         shared_values=run_variants.shared_html(),
-        columns=_sort_header("Variant", ' class="pinned" data-sort-type="text"')
+        columns=sort_header("Variant", ' class="pinned" data-sort-type="text"')
         + "".join(_render_header(col, config.with_costs) for col in columns),
         rows="\n".join(rows),
         generated=generated,
