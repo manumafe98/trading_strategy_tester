@@ -122,7 +122,7 @@ def _bias_rows(
             out_of_sample.append(out_of_sample_statistics)
     if oos_cutoff is None:
         return rows
-    selection = select_bias(rows)
+    selection = select_bias(rows, task["min_trades"])
     return [row | values if row is selection.row or row is selection.baseline else row for row, values in zip(rows, out_of_sample)]
 
 

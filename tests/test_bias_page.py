@@ -16,8 +16,9 @@ from tests.bundle_pages import (
 
 @pytest.fixture
 def page(tmp_path):
-    def write(*variants, split=False, with_costs=False) -> str:
-        return write_bias_html(pd.DataFrame(variants), tmp_path, split=split, with_costs=with_costs).read_text(encoding="utf-8")
+    def write(*variants, split=False, with_costs=False, min_trades=None) -> str:
+        floor = 30 if split and min_trades is None else min_trades
+        return write_bias_html(pd.DataFrame(variants), tmp_path, split, with_costs, floor).read_text(encoding="utf-8")
 
     return write
 
@@ -319,14 +320,35 @@ def test_the_selected_row_and_its_baseline_show_their_out_of_sample_values_and_n
     assert "exploratory" not in html.lower()
 
 
-def test_rows_under_thirty_trades_are_marked(page):
+@pytest.mark.parametrize(("floor", "trades"), [({}, (29, 30)), ({"min_trades": 12}, (11, 12))])
+def test_rows_under_the_trade_floor_are_marked(page, floor, trades):
     rows = gaining_nothing()
-    rows[1] |= {"Trades": 29}
-    rows[2] |= {"Trades": 30}
+    rows[1] |= {"Trades": trades[0]}
+    rows[2] |= {"Trades": trades[1]}
 
-    marks = [row["Selection"] for row in table_rows(page(variant(rows), split=True))]
+    marks = [row["Selection"] for row in table_rows(page(variant(rows), split=True, **floor))]
 
     assert marks == ["", "too few trades", "", "", ""]
+
+
+def test_a_run_without_a_split_marks_rows_under_the_trade_floor_and_selects_nothing(page):
+    rows = selecting({}, {})
+    rows[2] |= {"Trades": 11}
+
+    html = page(variant(rows), min_trades=12)
+
+    assert [row["Selection"] for row in table_rows(html)] == ["", "", "too few trades", "", ""]
+    assert not any(column in row for row in table_rows(html) for column in OOS_COLUMNS)
+    assert "Exploratory" in html
+    assert '<tr class="selected-bias"' not in html and "selection-table" not in html
+
+
+@pytest.mark.parametrize(("floor", "reason"), [(3, "no gain over baseline"), (4, "too few trades")])
+def test_the_reason_for_no_selected_bias_follows_the_trade_floor(page, floor, reason):
+    html = page(variant(group("15m", "close_ema50", Trades=3)), split=True, min_trades=floor)
+
+    ((heading, _),) = variant_groups(html)
+    assert heading.endswith(f"Selected bias none: {reason}")
 
 
 def test_each_variant_shows_its_selected_bias_or_the_reason_it_has_none(page):

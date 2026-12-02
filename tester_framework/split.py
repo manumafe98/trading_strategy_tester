@@ -27,6 +27,7 @@ __all__ = [
     "selection_tags",
     "split_tags",
     "trades_by_period",
+    "validate_min_trades",
     "validate_selection_args",
     "validate_split_args",
     "walk_forward_efficiency",
@@ -120,6 +121,10 @@ def validate_selection_args(select_by: str, select_top: int, min_trades: int = D
         raise ValueError(f"--select_by must be one of {', '.join(SELECT_BY)}, got: {select_by}")
     if not _is_positive_integer(select_top):
         raise ValueError("--select_top must be a positive integer")
+    validate_min_trades(min_trades)
+
+
+def validate_min_trades(min_trades: int) -> None:
     if not _is_positive_integer(min_trades):
         raise ValueError("--min_trades must be a positive integer")
 

@@ -21,8 +21,8 @@ def group(bias_timeframe, baseline, methods) -> list[dict]:
     return rows
 
 
-def selected(*groups):
-    selection = select_bias([row for rows in groups for row in rows])
+def selected(*groups, min_trades=30):
+    selection = select_bias([row for rows in groups for row in rows], min_trades)
     row = selection.row
     return row and (row["Method"], row["Bias TF"], row["Row"]), selection.reason
 
@@ -44,9 +44,20 @@ def test_near_and_far_rows_are_compared_with_their_own_baselines():
     assert selected(near, far) == (("rsi50", FAR, "With"), "")
 
 
-@pytest.mark.parametrize(("trades", "outcome"), [(29, TOO_FEW), (30, (("rsi50", NEAR, "With"), ""))])
-def test_a_candidate_needs_thirty_trades(trades, outcome):
-    assert selected(group(NEAR, 0.1, {"rsi50": {WITH: (0.9, trades), WITH_OR_FLAT: (0.0, trades)}})) == outcome
+@pytest.mark.parametrize(
+    ("min_trades", "trades", "outcome"),
+    [(30, 29, TOO_FEW), (30, 30, (("rsi50", NEAR, "With"), "")), (12, 11, TOO_FEW), (12, 12, (("rsi50", NEAR, "With"), ""))],
+)
+def test_a_candidate_needs_the_trade_floor(min_trades, trades, outcome):
+    rows = group(NEAR, 0.1, {"rsi50": {WITH: (0.9, trades), WITH_OR_FLAT: (0.0, trades)}})
+
+    assert selected(rows, min_trades=min_trades) == outcome
+
+
+def test_a_lower_trade_floor_lets_a_larger_gain_on_fewer_trades_win():
+    rows = group(NEAR, 0.1, {"rsi50": {WITH: (0.9, 20), WITH_OR_FLAT: (0.2, 30)}})
+
+    assert selected(rows, min_trades=20) == (("rsi50", NEAR, "With"), "")
 
 
 def test_a_larger_gain_on_too_few_trades_does_not_win():
@@ -73,7 +84,7 @@ def test_a_row_over_a_baseline_without_trades_has_no_gain():
     assert selected(group(NEAR, math.nan, {"rsi50": {WITH: (0.5, 30)}})) == NO_GAIN
 
 
-def test_one_row_reaching_thirty_trades_makes_the_reason_no_gain():
+def test_one_row_reaching_the_trade_floor_makes_the_reason_no_gain():
     assert selected(group(NEAR, 0.1, {"rsi50": {WITH: (0.9, 29)}}), group(FAR, 0.1, {"rsi50": {WITH: (0.0, 30)}})) == NO_GAIN
 
 

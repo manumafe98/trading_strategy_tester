@@ -25,8 +25,8 @@ from .reports import fill_rule_tags, format_metric, reset_output_dirs, write_res
 from .runner import batch_label, cache_data, run_variants
 from .sessions import SessionSpec, parse_sessions
 from .split import (
-    SELECT_BY, Split, oos_cutoff, rank_variants, ranking_tags, selection_tags, split_tags, validate_selection_args,
-    validate_split_args,
+    SELECT_BY, Split, oos_cutoff, rank_variants, ranking_tags, selection_tags, split_tags, validate_min_trades,
+    validate_selection_args, validate_split_args,
 )
 from .settings import (
     DEFAULT_MAX_VARIANTS, DEFAULT_MIN_TRADES, DEFAULT_SELECT_BY, DEFAULT_SELECT_TOP, DEFAULT_TIMEFRAMES, ESTIMATED_ASK_COLUMN, TIMEFRAMES, load_assets,
@@ -303,8 +303,6 @@ def run(config: RunConfig) -> None:
         raise ValueError("--max_trades cannot be combined with a split")
     if not split_mode and (config.select_by is not None or config.select_top is not None):
         raise ValueError("--select_by and --select_top need --oos_start or --oos_fraction")
-    if not split_mode and config.min_trades is not None:
-        raise ValueError("--min_trades needs --oos_start or --oos_fraction")
     if split_mode:
         config = replace(
             config,
@@ -314,6 +312,10 @@ def run(config: RunConfig) -> None:
         )
         validate_selection_args(config.select_by, config.select_top, config.min_trades)
     bias_methods = parse_bias_methods(config.bias)
+    if not split_mode and config.min_trades is not None:
+        if not bias_methods:
+            raise ValueError("--min_trades needs --oos_start, --oos_fraction or --bias")
+        validate_min_trades(config.min_trades)
     if config.trade_html is not None and (
         isinstance(config.trade_html, bool) or not isinstance(config.trade_html, int) or config.trade_html < 0
     ):
@@ -429,6 +431,7 @@ def run(config: RunConfig) -> None:
                                     strategy_params=params,
                                     params_label=params_label(defaults, params),
                                     bias=bias.get(timeframe, {}),
+                                    min_trades=config.min_trades,
                                 )
                             )
                     del data
@@ -497,7 +500,7 @@ def run(config: RunConfig) -> None:
             console[column] = console[column].map(lambda value, column=column: format_metric(column, value))
         result_path = write_results_html(table, config, columns, splits)
         if bias_methods:
-            write_bias_html(table, result_path.parent, split=split_mode, with_costs=config.with_costs)
+            write_bias_html(table, result_path.parent, split=split_mode, with_costs=config.with_costs, min_trades=config.min_trades)
     finally:
         status.close()
 
@@ -611,7 +614,7 @@ def parser() -> argparse.ArgumentParser:
         "--min_trades",
         type=int,
         metavar="N",
-        help=f"split mode: in-sample trades a variant needs to rank with the others and be selected (default {DEFAULT_MIN_TRADES})",
+        help=f"split mode or --bias: in-sample trades a variant needs to rank with the others and be selected, and a bias row needs to be selected (default {DEFAULT_MIN_TRADES})",
     )
     p.add_argument(
         "--trade_html",
