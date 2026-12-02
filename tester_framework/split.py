@@ -21,6 +21,7 @@ __all__ = [
     "Split",
     "entered_in_sample",
     "oos_cutoff",
+    "out_of_sample_quarters",
     "rank_variants",
     "ranking_tags",
     "selection_summary",
@@ -93,6 +94,36 @@ def oos_cutoff(
 
 def entered_in_sample(trade: dict, cutoff: int) -> bool:
     return trade["entry_i"] < cutoff
+
+
+def _ends_before_quarter_end(market_sessions: pd.DatetimeIndex) -> bool:
+    last = market_sessions[-1]
+    quarter_end = last + pd.offsets.QuarterEnd(0)
+    market_session_weekdays = set(market_sessions.dayofweek)
+    return any(day.dayofweek in market_session_weekdays for day in pd.date_range(last + pd.Timedelta(days=1), quarter_end))
+
+
+def out_of_sample_quarters(
+    equity_curve: np.ndarray, trades: list[dict], labels: pd.DatetimeIndex, cutoff: int, realized_key: str
+) -> list[dict[str, object]]:
+    session_starts = np.flatnonzero(np.r_[True, labels[1:] != labels[:-1]])
+    starts = np.r_[cutoff, session_starts[session_starts > cutoff]]
+    quarters = labels[starts].to_period("Q")
+    starts, quarters = starts[np.r_[True, quarters[1:] != quarters[:-1]]], quarters.unique()
+    ends = np.r_[starts[1:], len(labels)]
+    rows = []
+    for quarter, start, end in zip(quarters, starts, ends):
+        results = [trade[realized_key] for trade in trades if start <= trade["entry_i"] < end]
+        rows.append({
+            "Quarter": f"{quarter.year} Q{quarter.quarter}",
+            "Partial": False,
+            "Return": float((equity_curve[end] / equity_curve[start] - 1) * 100),
+            "Trades": len(results),
+            "Expectancy R": float(np.mean(results)) if results else float("nan"),
+        })
+    rows[0]["Partial"] = labels[cutoff - 1].to_period("Q") == quarters[0]
+    rows[-1]["Partial"] = rows[-1]["Partial"] or _ends_before_quarter_end(labels[session_starts])
+    return rows
 
 
 def trades_by_period(trades: list[dict], cutoff: int | None) -> dict[str, list[dict]]:
