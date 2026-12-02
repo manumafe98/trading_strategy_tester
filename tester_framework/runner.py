@@ -206,6 +206,7 @@ def _run_variant(
     row["_sort_return"] = row["_scores"]["Return"]
     if task["oos_cutoff"] is not None:
         row["_oos_cutoff"] = task["oos_cutoff"]
+        row["_oos_quarters"] = row.pop("OOS Quarters")
         oos_scores = row.pop("OOS Scores")[basis]
         row["_scores"].update({column: oos_scores[source] for column, source in OOS_FINANCIAL_COLUMNS.items()})
     row["_analytics"] = encode_analytics({"trades": trades})
