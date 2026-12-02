@@ -61,11 +61,11 @@ A bar size above a variant's high timeframe that a bias is read on; each high ti
 _Avoid_: level, higher timeframe
 
 **Cutoff**:
-The first bar of the out-of-sample period, always the first bar of a market session; it is set per asset and low timeframe by `--oos_start` or `--oos_fraction`.
+The first bar of the out-of-sample period, always the first bar of a market session; it is set by `--oos_start` or `--oos_fraction` per asset and low timeframe, and once per asset in a run with a permutation test or a walk-forward.
 _Avoid_: split date, holdout start
 
 **In-sample period**:
-The bars of the loaded time period before the cutoff; variants are judged on it.
+The bars of the loaded time period before the cutoff, or all of them when an in-sample permutation test runs without a cutoff; variants are judged on it.
 _Avoid_: training period, training set, IS data
 
 **Out-of-sample period**:
@@ -175,6 +175,46 @@ _Avoid_: best bias, optimized bias
 **Walk-forward efficiency (WFE)**:
 A variant's out-of-sample annualized return as a percentage of its in-sample annualized return; blank when the in-sample annualized return is zero or negative.
 _Avoid_: efficiency ratio, robustness score
+
+**Walk-forward**:
+A procedure that chooses a variant on a training window, trades it in the next walk-forward window, moves forward and repeats. The out-of-sample period is the bars it trades on; a split without walk-forward chooses once.
+_Avoid_: rolling optimization, out-of-sample test
+
+**Training window**:
+The fixed-length stretch of bars just before a walk-forward window, on which that window's variant is chosen; a later one can include out-of-sample bars already traded.
+_Avoid_: in-sample window, lookback
+
+**Walk-forward window**:
+A stretch of the out-of-sample period traded with the variant chosen on its training window; the first starts at the cutoff.
+_Avoid_: test window, fold, step
+
+**Walk-forward curve**:
+The equity curve joined from the chosen variant's returns in each walk-forward window.
+_Avoid_: stitched curve
+
+**Permutation**:
+A price history made by shuffling the moves of real bars and joining them again, so the bars keep their sizes and lose their order.
+_Avoid_: simulation, synthetic data, shuffle
+
+**Permutation scheme**:
+The rule for which bars a permutation may swap: any bars (`free`), or only bars at the same local time of the market session (`time_of_day`).
+_Avoid_: shuffle type
+
+**Permutation p-value**:
+The share of price histories, the real one included, whose score reaches the real score.
+_Avoid_: significance, confidence, probability of luck
+
+**In-sample permutation test**:
+A permutation test of the search: each permutation of the in-sample period repeats the whole sweep, and its best score is compared with the real best score.
+_Avoid_: Monte Carlo test
+
+**Out-of-sample permutation test**:
+A permutation test of the rank 1 variant: each permutation of the out-of-sample period keeps the in-sample period real, so the choice never changes, and the variant's out-of-sample score is compared with the real one.
+_Avoid_: Monte Carlo test
+
+**Walk-forward permutation test**:
+A permutation test of the walk-forward: each permutation of the out-of-sample period repeats every choice, and the score of its walk-forward curve is compared with the real one.
+_Avoid_: Monte Carlo test
 
 **Daily Sharpe**:
 The annualized mean over standard deviation of per-market-session equity returns, counting market sessions without trades.

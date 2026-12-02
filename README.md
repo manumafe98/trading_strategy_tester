@@ -15,7 +15,7 @@ python -m venv .venv
 
 ```bash
 PY="$(git rev-parse --path-format=absolute --git-common-dir)/../.venv/Scripts/python.exe"
-"$PY" -m pytest -q
+"$PY" -m pytest -q -n auto
 ```
 
 `"$PY" -m pytest -q -m smoke` runs reference backtests on local `data/` and asserts their known results; it skips without the data.

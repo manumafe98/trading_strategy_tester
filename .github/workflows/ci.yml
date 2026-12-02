@@ -30,7 +30,7 @@ jobs:
         run: python -m ruff check --select F .
 
       - name: Run offline test suite
-        run: python -m pytest -q
+        run: python -m pytest -q -n auto
 
       - name: Check whitespace against the change base
         env:

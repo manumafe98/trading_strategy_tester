@@ -207,7 +207,7 @@ def test_each_low_timeframe_is_built_from_one_permutation_with_its_cutoff_at_the
         assert data.iloc[: task["oos_cutoff"]][prices].equals(real[real.index < "2025-01-08"][prices])
 
 
-def test_the_out_of_sample_test_adds_only_its_page_and_link_and_both_tests_can_run_together(
+def test_the_out_of_sample_permutation_test_adds_only_its_page_and_link_and_both_tests_can_run_together(
     monkeypatch, tmp_path, test_asset_cfg, capsys
 ):
     strategy = SimpleNamespace(generate_signals=longs_every_six_hours)

@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CHECKED_DIRS = ("tester_framework", "strategy", "tests", "tools")
 TOOL_DIRECTIVES = ("# noqa", "# type:", "# pragma:")
-DISTINCTIVE_AVOID_WORDS = {"zone", "imbalance", "holdout", "winner", "deal", "straddling"}
+DISTINCTIVE_AVOID_WORDS = {"zone", "imbalance", "holdout", "winner", "deal", "straddling", "shuffle", "shuffled", "fold"}
 MAX_AVOID_PHRASE_WORDS = 3
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 

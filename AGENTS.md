@@ -24,7 +24,7 @@ Run the smallest useful checks after changes:
 
 ```bash
 PY="$(git rev-parse --path-format=absolute --git-common-dir)/../.venv/Scripts/python.exe"
-"$PY" -m pytest -q
+"$PY" -m pytest -q -n auto
 "$PY" -m pytest -q -m smoke
 ```
 
