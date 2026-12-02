@@ -16,6 +16,7 @@ from .sessions import SessionSpec, session_exit_bars
 from .split import entered_in_sample, out_of_sample_quarters, walk_forward_efficiency
 from .settings import BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, SPLIT_COLUMNS
 from .utils import csv_items, decimal_places
+from .walk_forward import WindowBars, WindowSlice
 
 
 DEFAULT_RISK = 1.0
@@ -491,6 +492,7 @@ def run_backtest(
     stop_distance_limits: StopDistanceLimits | None = None,
     financing: FinancingSchedule | None = None,
     with_quarters: bool = False,
+    walk_forward: tuple[WindowBars, ...] = (),
 ) -> tuple[dict, list[dict]]:
     if not math.isfinite(risk_reward_ratio) or risk_reward_ratio <= 0:
         raise ValueError("--risk_reward_ratio must be positive")
@@ -767,6 +769,11 @@ def run_backtest(
         metrics["OOS Quarters"] = out_of_sample_quarters(
             net_curve, trades, labels, oos_cutoff, "net_realized_r" if with_costs else "realized_r"
         )
+    if walk_forward:
+        pnl = "net_pnl" if with_costs else "gross_pnl"
+        metrics["Walk-forward"] = tuple(
+            _window_slice(net_curve, trades, pnl, market_session_closes, market_sessions_per_year, window) for window in walk_forward
+        )
     return metrics, trades
 
 
@@ -798,6 +805,29 @@ def _curve_scores(equity_curve: np.ndarray, market_session_closes: np.ndarray, m
         "Sharpe Ratio": sharpe,
         "Return / DD": float(total_return) / max_dd if max_dd else float("nan"),
     }
+
+
+def _window_slice(
+    curve: np.ndarray, trades: list[dict], pnl: str, market_session_closes: np.ndarray, market_sessions_per_year: int,
+    window: WindowBars,
+) -> WindowSlice:
+    def scores(start: int, end: int) -> dict:
+        closes = market_session_closes[(market_session_closes > start) & (market_session_closes <= end)] - start
+        return _curve_scores(curve[start : end + 1], closes, market_sessions_per_year)
+
+    def entered(start: int, end: int) -> list[dict]:
+        return [trade for trade in trades if start <= trade["entry_i"] < end]
+
+    training = entered(window.training_start, window.start)
+    closed_in_training = [trade for trade in training if trade["exit_i"] < window.start]
+    traded = scores(window.start, window.end)
+    return WindowSlice(
+        training_scores={**scores(window.training_start, window.start), "Profit Factor": _profit_factor(closed_in_training, pnl)},
+        training_trades=len(training),
+        traded_return=traded["Return"],
+        traded_max_dd=traded["Max DD"],
+        traded_trades=len(entered(window.start, window.end)),
+    )
 
 
 def _profit_factor(trades: list[dict], pnl: str) -> float:

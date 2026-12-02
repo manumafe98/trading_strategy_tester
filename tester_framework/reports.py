@@ -648,10 +648,11 @@ def fill_rule_tags(config: RunConfig) -> list[str]:
     return tags
 
 
-def _permutation_links(config: RunConfig) -> str:
+def _detail_links(config: RunConfig) -> str:
     pages = (
         (config.permutations, "in_sample_permutation.html", "In-sample permutation test"),
         (config.oos_permutations, "out_of_sample_permutation.html", "Out-of-sample permutation test"),
+        (config.walk_forward, "walk_forward.html", "Walk-forward"),
     )
     return "".join(f'<a class="details-link" href="{page}">{label}</a>\n' for written, page, label in pages if written)
 
@@ -729,7 +730,7 @@ def write_results_html(
         strategy=html_escape(strategy_label),
         tags="\n".join(tags),
         bias_link='<a class="details-link" href="bias.html">Bias</a>\n' if config.bias else "",
-        permutation_link=_permutation_links(config),
+        detail_links=_detail_links(config),
         filters=render_filters(table, filter_specs),
         **filter_assets(),
         **assets,
