@@ -13,7 +13,10 @@ from .search import BestScore, BestScores, best_scores
 from .settings import TIMEFRAMES, load_assets
 
 
-__all__ = ["COARSE_PERMUTATIONS", "InSampleBars", "PermutationJob", "permutation_jobs", "permutation_p_value", "permutation_scores"]
+__all__ = [
+    "COARSE_PERMUTATIONS", "InSampleBars", "PermutationJob", "low_timeframe_bars", "permutation_jobs", "permutation_p_value",
+    "permutation_scores",
+]
 
 COARSE_PERMUTATIONS = 100
 
@@ -35,8 +38,8 @@ class PermutationJob:
     number: int | None
 
 
-def _low_timeframe_bars(bars: pd.DataFrame, item: InSampleBars, low_timeframe: str, asset_cfg: AssetConfig) -> pd.DataFrame:
-    if low_timeframe == item.permuted_timeframe:
+def low_timeframe_bars(bars: pd.DataFrame, permuted_timeframe: str, low_timeframe: str, asset_cfg: AssetConfig) -> pd.DataFrame:
+    if low_timeframe == permuted_timeframe:
         return bars
     return resample_data(bars, TIMEFRAMES[low_timeframe], asset_cfg)
 
@@ -57,7 +60,8 @@ def permutation_scores(job: PermutationJob) -> BestScores:
                 seed=job.config.permutation_seed, asset=item.asset, number=job.number,
             )
         bars[item.asset] = {
-            low_timeframe: _low_timeframe_bars(history, item, low_timeframe, asset_cfg) for low_timeframe in item.low_timeframes
+            low_timeframe: low_timeframe_bars(history, item.permuted_timeframe, low_timeframe, asset_cfg)
+            for low_timeframe in item.low_timeframes
         }
     return best_scores(job.config, bars)
 

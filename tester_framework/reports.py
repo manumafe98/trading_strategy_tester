@@ -706,6 +706,11 @@ def write_results_html(
         bias_link='<a class="details-link" href="bias.html">Bias</a>\n' if config.bias else "",
         permutation_link=(
             '<a class="details-link" href="in_sample_permutation.html">In-sample permutation test</a>\n' if config.permutations else ""
+        )
+        + (
+            '<a class="details-link" href="out_of_sample_permutation.html">Out-of-sample permutation test</a>\n'
+            if config.oos_permutations
+            else ""
         ),
         filters=render_filters(table, filter_specs),
         **filter_assets(),

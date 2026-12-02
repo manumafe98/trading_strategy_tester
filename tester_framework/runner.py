@@ -17,7 +17,7 @@ from .sessions import filter_signals, session_label
 from .settings import BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS
 from .split import entered_in_sample
 from .strategy_loader import load_strategy
-from .types import VariantBatchTask
+from .types import OutOfSampleScore, VariantBatchTask
 from .utils import variant_parts
 
 CHARTS_PER_PLOTLY_GC = 100
@@ -239,6 +239,16 @@ def search_variants(task: VariantBatchTask, strategy, data: pd.DataFrame, score:
     return results
 
 
+def out_of_sample_results(task: VariantBatchTask, strategy, data: pd.DataFrame, score: str) -> OutOfSampleScore:
+    strategy_data = data.iloc[:, : len(strategy_columns(data.columns))]
+    signals = _signals(task, strategy, strategy_data, strategy_hook_params(task))
+    (variant,) = task["variants"]
+    metrics, trades = _backtest(task, data, signals, *variant)
+    scores = metrics["OOS Scores"][_basis(task)]
+    trade_count = sum(not entered_in_sample(trade, task["oos_cutoff"]) for trade in trades)
+    return OutOfSampleScore(trade_count, scores[score], scores["Return"])
+
+
 def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
     values = index_values = data = strategy_data = signals = bias_groups = None
     label = batch_label(task)
@@ -284,4 +294,4 @@ def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
         values = index_values = data = strategy_data = signals = bias_groups = None
 
 
-__all__ = ["batch_label", "cache_data", "engine_frame", "run_variants", "search_variants"]
+__all__ = ["batch_label", "cache_data", "engine_frame", "out_of_sample_results", "run_variants", "search_variants"]

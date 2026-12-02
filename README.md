@@ -389,7 +389,7 @@ The best of many variants scores well even when nothing works. `--permutations N
 
 - `--permutations N` sets the number of permutations; fewer than 100 print a warning, since the p-value is then coarse.
 - `--permutation_scheme time_of_day|free` (default `time_of_day`) sets which bars a permutation may swap: only bars at the same local time of the market session, or any bars. The gap into a market session's first bar swaps only with gaps after a break of similar length in market sessions.
-- `--permutation_seed S` (default 0) makes the test repeatable. A permutation depends only on the seed, the asset and its number, so any `--workers` gives the same p-values. Both flags need `--permutations`.
+- `--permutation_seed S` (default 0) makes the test repeatable. A permutation depends only on the seed, the asset and its number, so any `--workers` gives the same p-values. Both flags need `--permutations` or `--oos_permutations`.
 - With a split only the bars before the cutoff are shuffled and scored; without one the whole loaded period is the in-sample period. `--select_by` and `--min_trades` choose the score with or without a split; without a split `--select_by` leaves the results table as it is.
 - `--max_variants` caps the sweep, not the permutations. `--bias` is allowed, but permutations score every variant without a bias.
 
@@ -407,6 +407,24 @@ A permutation works on log prices: each bar keeps its own high, low and close re
 - The selected bias is not covered.
 
 **Cost.** The run prints the backtests the test adds before it starts: the sweep's variants times N. Measured on 2020-2023 with one variant and ideal scaling over 6 workers, 1,000 permutations take about 2 minutes for `ema50` at 1h, 7 for `orb_candle` and 2.3 hours for `choch_sr`. A sweep multiplies that by its variants.
+
+### Out-of-sample permutation test
+
+A good out-of-sample result can also be luck. `--oos_permutations N` runs an out-of-sample permutation test of the IS Rank 1 variant of each strategy and asset: each of N permutations of the out-of-sample period keeps the in-sample period real, so the choice never changes, and the variant's out-of-sample score is compared with the real one. It needs `--oos_start` or `--oos_fraction`, is off by default, changes no normal result and can be combined with `--permutations`.
+
+```bash
+"$PY" -m tester_framework --strategies orb_candle --asset MNQ --high_timeframe 15m --sessions ny --time_period 2020-2023 --oos_start 2023-01-01 --oos_permutations 1000 --with_costs
+```
+
+- The variant is IS Rank 1 of the in-sample ranking, only when it reaches `--min_trades` in-sample trades; it stays the in-sample choice even when another variant does better out of sample.
+- `--permutation_scheme` and `--permutation_seed` work as in the in-sample test. The permutation covers the bars from the cutoff to the last bar and is joined to the last real in-sample close, with one cutoff per asset.
+- The score is the variant's out-of-sample `--select_by` metric (Net with `--with_costs`, Gross without), unrounded, from one backtest over the whole loaded period cut at the cutoff; spanning trades count as in-sample as usual. The real score comes from the same call on the real bars.
+- The p-value is `(k + 1) / (N + 1)`. A permutation without out-of-sample trades stays in N and is not in k; one whose undefined score comes with an out-of-sample profit is in k. There is no p-value, and the scorecard says why, when no variant reaches the floor, the variant has no out-of-sample trades, or its real score is undefined.
+- The run prints the backtests the test adds, one per permutation, strategy and asset plus the real run, and warns below 100 permutations.
+
+`out_of_sample_permutation.html`, linked from the results page, has a scorecard row per strategy and asset: the variant tested, its out-of-sample trade count with no floor, the real score, the p-value or the reason there is none, N, scheme, seed and the out-of-sample period. It gives no verdict and marks no winner.
+
+**Reuse.** The out-of-sample period is worn out by every change made after seeing it: a strategy, sweep or setting changed because of its result is no longer tested out of sample, and its p-value is too good. Finish in-sample work first, then look at the out-of-sample period. The normal split tables still show out-of-sample results, so the same applies to them.
 
 ## Strategy API
 
