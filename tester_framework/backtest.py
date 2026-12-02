@@ -16,7 +16,7 @@ from .sessions import SessionSpec, session_exit_bars
 from .split import entered_in_sample, out_of_sample_quarters, walk_forward_efficiency
 from .settings import BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, SPLIT_COLUMNS
 from .utils import csv_items, decimal_places
-from .walk_forward import WindowBars, WindowSlice
+from .walk_forward import WindowBars, WindowSlice, market_session_curve
 
 
 DEFAULT_RISK = 1.0
@@ -818,15 +818,25 @@ def _window_slice(
     def entered(start: int, end: int) -> list[dict]:
         return [trade for trade in trades if start <= trade["entry_i"] < end]
 
+    def open_at(bar: int) -> bool:
+        return any(trade["entry_i"] < bar <= trade["exit_i"] for trade in trades)
+
     training = entered(window.training_start, window.start)
     closed_in_training = [trade for trade in training if trade["exit_i"] < window.start]
     traded = scores(window.start, window.end)
+    traded_pnl = [trade[pnl] for trade in entered(window.start, window.end)]
     return WindowSlice(
         training_scores={**scores(window.training_start, window.start), "Profit Factor": _profit_factor(closed_in_training, pnl)},
         training_trades=len(training),
         traded_return=traded["Return"],
         traded_max_dd=traded["Max DD"],
-        traded_trades=len(entered(window.start, window.end)),
+        traded_trades=len(traded_pnl),
+        traded_curve=market_session_curve(curve, market_session_closes, window.start, window.end),
+        traded_won=sum(value for value in traded_pnl if value > 0),
+        traded_lost=-sum(value for value in traded_pnl if value < 0),
+        open_at_start=open_at(window.start),
+        open_at_end=open_at(window.end),
+        market_sessions_per_year=market_sessions_per_year,
     )
 
 

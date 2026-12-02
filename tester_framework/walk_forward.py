@@ -4,6 +4,7 @@ import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 
 from .cli import RunConfig
@@ -13,7 +14,8 @@ from .split import ends_before
 
 
 __all__ = [
-    "WalkForwardWindow", "WindowBars", "WindowSlice", "chosen_variants", "walk_forward_months", "walk_forward_windows", "window_bars",
+    "MarketSessionCurve", "WalkForwardCurve", "WalkForwardWindow", "WindowBars", "WindowSlice", "chosen_variants",
+    "market_session_curve", "walk_forward_curve", "walk_forward_months", "walk_forward_windows", "window_bars",
 ]
 
 MALFORMED = "--walk_forward must be TRAIN,STEP: two positive whole numbers of months"
@@ -36,6 +38,15 @@ class WindowBars:
     end: int
 
 
+@dataclass(frozen=True, eq=False)
+class MarketSessionCurve:
+    start: np.ndarray
+    end: np.ndarray
+    high: np.ndarray
+    low: np.ndarray
+    drawdown: np.ndarray
+
+
 @dataclass(frozen=True)
 class WindowSlice:
     training_scores: dict[str, float]
@@ -43,6 +54,21 @@ class WindowSlice:
     traded_return: float
     traded_max_dd: float
     traded_trades: int
+    traded_curve: MarketSessionCurve
+    traded_won: float
+    traded_lost: float
+    open_at_start: bool
+    open_at_end: bool
+    market_sessions_per_year: int
+
+
+@dataclass(frozen=True, eq=False)
+class WalkForwardCurve:
+    choices: list[int | None]
+    market_session_closes: np.ndarray
+    scores: dict[str, float]
+    trades: int
+    open_at_boundaries: int
 
 
 def walk_forward_months(config: RunConfig) -> tuple[int, int] | None:
@@ -120,3 +146,63 @@ def chosen_variants(slices: Sequence[Sequence[WindowSlice]], score: str, min_tra
                 best = position
         chosen.append(best)
     return chosen
+
+
+def market_session_curve(curve: np.ndarray, market_session_closes: np.ndarray, start: int, end: int) -> MarketSessionCurve:
+    bounds = np.r_[start, market_session_closes[(market_session_closes > start) & (market_session_closes <= end)]]
+    rows = []
+    for first, last in zip(bounds[:-1], bounds[1:]):
+        points = curve[first : last + 1]
+        rows.append((points[0], points[-1], points.max(), points.min(), float((1 - points / np.maximum.accumulate(points)).max())))
+    return MarketSessionCurve(*np.array(rows, dtype=float).reshape(-1, 5).T)
+
+
+def _daily_sharpe(closes: np.ndarray, market_sessions_per_year: int) -> float:
+    if len(closes) <= 2:
+        return float("nan")
+    returns = closes[1:] / closes[:-1] - 1
+    std = float(returns.std(ddof=1))
+    return math.sqrt(market_sessions_per_year) * float(returns.mean() / std) if math.isfinite(std) and std > 0 else float("nan")
+
+
+def walk_forward_curve(slices: Sequence[Sequence[WindowSlice]], score: str, min_trades: int) -> WalkForwardCurve:
+    choices = chosen_variants(slices, score, min_trades)
+    equity = peak = lowest = 1.0
+    max_dd = won = lost = 0.0
+    closes = [equity]
+    trades = open_at_boundaries = 0
+    outgoing: tuple[int | None, bool] = (None, False)
+    for number, choice in enumerate(choices):
+        if choice is None:
+            closes += [equity] * len(slices[0][number].traded_curve.end)
+            open_at_boundaries += outgoing[1]
+            outgoing = (None, False)
+            continue
+        item = slices[choice][number]
+        open_at_boundaries += outgoing[1] + item.open_at_start - (outgoing == (choice, True) and item.open_at_start)
+        outgoing = (choice, item.open_at_end)
+        session = item.traded_curve
+        if len(session.end):
+            scale = equity / session.start[0]
+            peaks = np.maximum.accumulate(np.r_[peak, session.high * scale])
+            max_dd = max(max_dd, float(session.drawdown.max()), float((1 - session.low * scale / peaks[:-1]).max()))
+            peak, lowest = float(peaks[-1]), min(lowest, float(session.low.min() * scale))
+            closes += list(session.end * scale)
+            equity = closes[-1]
+        won, lost, trades = won + item.traded_won, lost + item.traded_lost, trades + item.traded_trades
+    total_return = (equity - 1) * 100
+    max_dd *= 100
+    market_session_closes = np.array(closes)
+    return WalkForwardCurve(
+        choices=choices,
+        market_session_closes=market_session_closes,
+        scores={
+            "Return": total_return,
+            "Max DD": max_dd,
+            "Sharpe Ratio": _daily_sharpe(market_session_closes, slices[0][0].market_sessions_per_year) if lowest > 0 else float("nan"),
+            "Return / DD": total_return / max_dd if max_dd else float("nan"),
+            "Profit Factor": won / lost if lost else float("nan"),
+        },
+        trades=trades,
+        open_at_boundaries=open_at_boundaries,
+    )

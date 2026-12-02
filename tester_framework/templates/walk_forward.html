@@ -18,6 +18,14 @@ h1 { font:600 24px Consolas,'Cascadia Mono',ui-monospace,monospace; }
 $table_styles
 .data-table th:nth-child(-n+5), .data-table td:nth-child(-n+5) { text-align:left; }
 .rule { margin-bottom:14px; color:var(--sub); font-size:13px; }
+#scores th:nth-child(-n+5), #scores td:nth-child(-n+5) { text-align:right; }
+#scores th:nth-child(-n+2), #scores td:nth-child(-n+2) { text-align:left; }
+.curves { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr)); gap:16px; margin:16px 0 24px; }
+.curve { padding:12px; border:1px solid var(--border); background:var(--surface); }
+.curve svg { display:block; width:100%; height:auto; overflow:visible; }
+.curve .line { fill:none; stroke:var(--gold); stroke-width:1.5; }
+.curve text { fill:var(--sub); font:11px Consolas,'Cascadia Mono',ui-monospace,monospace; }
+.curve figcaption { margin-top:8px; color:var(--sub); font-size:13px; }
 @media (max-width:720px) { main { padding:24px 16px 28px; } h1 { font-size:19px; } }
 </style>
 </head>
@@ -28,6 +36,20 @@ $table_styles
 <h1>Walk-forward</h1>
 <p class="strategy">$strategy</p>
 </header>
+<p class="rule">$score_rule</p>
+<div class="table-frame">
+<div class="table-box" role="region" aria-label="Walk-forward scores" tabindex="0">
+<table class="data-table" id="scores">
+<thead><tr>$score_columns</tr></thead>
+<tbody>
+$score_rows
+</tbody>
+</table>
+</div>
+</div>
+<div class="curves">
+$curves
+</div>
 <p class="rule">$rule</p>
 <div class="table-frame">
 <div class="table-box" role="region" aria-label="Walk-forward windows" tabindex="0">
