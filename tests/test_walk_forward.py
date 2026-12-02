@@ -296,3 +296,19 @@ def test_a_bias_leaves_the_walk_forward_choices_alone(monkeypatch, patched, caps
 
     assert "bias.html" in files_with_bias
     assert files_with_bias[PAGE] == files[PAGE]
+
+
+def test_an_equal_finite_training_score_goes_to_the_variant_the_ranking_puts_first(monkeypatch, patched):
+    tables = []
+
+    def results_page(table, *_args):
+        tables.append(table)
+        return patched / "index.html"
+
+    monkeypatch.setattr(cli, "write_results_html", results_page)
+
+    rows = run_walk_forward(monkeypatch, patched, trending_bars(), _walk_forward_config(min_trades=1, select_by="return"))
+
+    (table,) = tables
+    assert table.loc[table["IS Rank"] == 1, "Params"].item() == ""
+    assert "side=long" in rows[3]["Chosen variant"]

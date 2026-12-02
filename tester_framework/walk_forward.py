@@ -65,6 +65,8 @@ def walk_forward_windows(
     index: pd.DatetimeIndex, asset_cfg: AssetConfig, cutoff: int, months: tuple[int, int]
 ) -> tuple[WalkForwardWindow, ...]:
     training, step = months
+    if training < 1 or step < 1:
+        raise ValueError(MALFORMED)
     labels = session_labels(index, asset_cfg.session_timezone, asset_cfg.session_start)
     market_sessions = labels.unique()
     first = labels[cutoff]
