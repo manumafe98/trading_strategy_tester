@@ -17,9 +17,12 @@ from .bias_methods import BIAS_METHODS
 from .bias_page import write_bias_html
 from .bias_values import BIAS_TIMEFRAMES, bias_values, methods_with_rows
 from .cli import RunConfig, days_arg, months_arg
-from .data import bar_closes, load_data, load_financing, load_history, read_local_csv, require_ask_columns, time_period_args
+from .data import (
+    bar_closes, load_data, load_financing, load_history, read_local_csv, require_ask_columns, session_labels, time_period_args,
+)
 from .in_sample_permutation import (
-    COARSE_PERMUTATIONS, InSampleBars, PermutationJob, permutation_jobs, permutation_scores, write_permutation_html,
+    COARSE_PERMUTATIONS, InSampleBars, PermutationJob, permutation_jobs, permutation_scores, shuffled_timeframe,
+    write_permutation_html,
 )
 from .models import OPERATIONS, AssetConfig, IntrabarRule, TargetFill
 from .permutation import PERMUTATION_SCHEMES
@@ -212,11 +215,25 @@ def load_bias(
     }
 
 
-def keep_in_sample(data: pd.DataFrame, cutoff: int | None, asset: str, low_timeframe: str, cache_dir: str) -> InSampleBars:
+def split_cutoff(index: pd.DatetimeIndex, asset: str, asset_cfg: AssetConfig, timeframe: str, split_point: dict[str, object]) -> int:
+    try:
+        return oos_cutoff(index, asset_cfg, **split_point)
+    except ValueError as exc:
+        raise ValueError(f"{asset} {timeframe}: {exc}") from None
+
+
+def cutoff_session(index: pd.DatetimeIndex, cutoff: int, asset_cfg: AssetConfig) -> dict[str, object]:
+    label = session_labels(index[cutoff : cutoff + 1], asset_cfg.session_timezone, asset_cfg.session_start)[0]
+    return {"oos_start": f"{label:%Y-%m-%d}", "oos_fraction": None}
+
+
+def keep_in_sample(
+    data: pd.DataFrame, cutoff: int | None, asset: str, timeframe: str, low_timeframes: tuple[str, ...], cache_dir: str
+) -> InSampleBars:
     bars = data if cutoff is None else data.iloc[:cutoff]
-    path = os.path.join(cache_dir, f"{asset}_{low_timeframe}_in_sample.pkl")
+    path = os.path.join(cache_dir, f"{asset}_{timeframe}_in_sample.pkl")
     bars.to_pickle(path)
-    return InSampleBars(asset, low_timeframe, path, bars.index[0], bars.index[-1])
+    return InSampleBars(asset, timeframe, low_timeframes, path, bars.index[0], bars.index[-1])
 
 
 def run_permutation_jobs(executor, jobs: list[PermutationJob], status: StatusDisplay) -> list[BestScores]:
@@ -267,6 +284,17 @@ def run(config: RunConfig) -> None:
             for asset in assets:
                 tasks: list[VariantBatchTask] = []
                 asset_cfg = asset_configs[asset]
+                split_point: dict[str, object] = {"oos_start": config.oos_start, "oos_fraction": config.oos_fraction}
+                if permutations:
+                    low_timeframes = tuple(sweep.low_timeframes())
+                    shuffled = shuffled_timeframe(low_timeframes)
+                    status.update(phase="Loading data", detail=f"{asset} {shuffled}", total=task_count)
+                    shuffled_data = load_data(asset, asset_cfg, shuffled, config.time_period)
+                    shuffled_cutoff = split_cutoff(shuffled_data.index, asset, asset_cfg, shuffled, split_point) if split_mode else None
+                    in_sample.append(keep_in_sample(shuffled_data, shuffled_cutoff, asset, shuffled, low_timeframes, cache_dir))
+                    if shuffled_cutoff is not None:
+                        split_point = cutoff_session(shuffled_data.index, shuffled_cutoff, asset_cfg)
+                    del shuffled_data
                 for data_timeframe in sweep.low_timeframes():
                     status.update(phase="Loading data", detail=f"{asset} {data_timeframe}", total=task_count)
                     data = load_data(asset, asset_cfg, data_timeframe, config.time_period)
@@ -275,16 +303,9 @@ def run(config: RunConfig) -> None:
                     financing = load_financing(asset, asset_cfg, data_timeframe, data) if config.with_costs else None
                     cutoff = None
                     if split_mode:
-                        try:
-                            cutoff = oos_cutoff(
-                                data.index, asset_cfg, oos_start=config.oos_start, oos_fraction=config.oos_fraction
-                            )
-                        except ValueError as exc:
-                            raise ValueError(f"{asset} {data_timeframe}: {exc}") from None
+                        cutoff = split_cutoff(data.index, asset, asset_cfg, data_timeframe, split_point)
                         splits.append(Split.from_index(asset, data_timeframe, data.index, cutoff))
                     bias = load_bias(asset, asset_cfg, bias_methods, timeframes, data_timeframe, data) if bias_methods else {}
-                    if permutations:
-                        in_sample.append(keep_in_sample(data, cutoff, asset, data_timeframe, cache_dir))
                     if not outputs_reset:
                         reset_output_dirs()
                         outputs_reset = True
