@@ -10,7 +10,8 @@ import pytest
 import tester_framework.backtest as backtest
 from tester_framework.backtest import (
     add_trade_counts,
-    _curve_metrics,
+    _curve_scores,
+    _displayed,
     normalize_signals,
     partial_targets,
     result_columns,
@@ -354,6 +355,22 @@ def test_each_exit_books_its_share_of_the_entry_costs_and_its_own_exit_costs(cos
     assert _recorded_costs(trade) == pytest.approx({"commission": 20.0, "spread": 16.7, "slippage": 16.7, "financing": 0.0})
     assert (target["net_pnl"], stop["net_pnl"], trade["net_pnl"]) == pytest.approx((19.8, -107.2, -87.4))
     assert (metrics["Gross"]["Return"], metrics["Net"]["Return"]) == (-0.34, -0.87)
+    assert (metrics["Scores"]["Gross"]["Return"], metrics["Scores"]["Net"]["Return"]) == pytest.approx((-0.34, -0.874))
+
+
+def test_scores_are_unrounded_for_each_period_and_round_to_the_displayed_values(cost_asset_cfg):
+    data = _bars([100.0] * 4, [100.0, 101.1, 99.5, 100.6], [100.6] * 4, [100.6] * 4)
+    signals = [{"time": data.index[0], "side": "long", "entry": 100.0, "stop": 99.0}]
+
+    metrics, _trades = _run(
+        data, signals, cost_asset_cfg, with_costs=True, exit_mode="partial", risk_reward_ratio=3, oos_cutoff=2,
+    )
+
+    for displayed, scores in (("Gross", "Scores"), ("Net", "Scores"), ("OOS Gross", "OOS Scores"), ("OOS Net", "OOS Scores")):
+        basis = displayed.removeprefix("OOS ")
+        for column, value in metrics[displayed].items():
+            assert round(metrics[scores][basis][column], 2) == pytest.approx(value, nan_ok=True)
+    assert metrics["Scores"]["Net"]["Return"] != metrics["Net"]["Return"]
 
 
 def test_open_trade_is_valued_with_exit_spread_and_slippage_and_both_commissions(cost_asset_cfg):
@@ -843,11 +860,11 @@ def test_first_bar_return_includes_starting_capital(test_asset_cfg):
 
 
 def test_nonpositive_equity_has_no_sharpe():
-    assert math.isnan(_curve_metrics(np.array([100.0, 0.0, 100.0, 100.0]), np.array([1, 2, 3]), 252)["Sharpe Ratio"])
+    assert math.isnan(_curve_scores(np.array([100.0, 0.0, 100.0, 100.0]), np.array([1, 2, 3]), 252)["Sharpe Ratio"])
 
 
 def test_curve_metrics_worked_example():
-    assert _curve_metrics(np.array([100.0, 105.0, 110.0, 99.0, 121.0]), np.array([2, 3, 4]), 4) == {
+    assert _displayed(_curve_scores(np.array([100.0, 105.0, 110.0, 99.0, 121.0]), np.array([2, 3, 4]), 4)) == {
         "Return": 21.0,
         "Max DD": 10.0,
         "Sharpe Ratio": 0.91,
@@ -1334,7 +1351,7 @@ def test_split_metrics_are_the_curve_metrics_of_each_slice_gross_and_net(cost_as
     net = [10000, 10000, 10060, 10060, 9950, 10120, 10120, 9958.4, 9958.4]
     assert len(trades) == 3
     def curve_metrics(curve):
-        return {**_curve_metrics(np.array(curve, dtype=float), np.array([], dtype=int), 252), "Sharpe Ratio": None}
+        return {**_displayed(_curve_scores(np.array(curve, dtype=float), np.array([], dtype=int), 252)), "Sharpe Ratio": None}
 
     for name in ("Gross", "Net", "OOS Gross", "OOS Net"):
         assert math.isnan(metrics[name]["Sharpe Ratio"])

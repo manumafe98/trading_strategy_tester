@@ -142,7 +142,7 @@ def rank_variants(table: pd.DataFrame, select_by: str, select_top: int) -> pd.Da
     groups = ["Strategy", "Asset"]
 
     def rank(source: str) -> pd.Series:
-        values = table[source].map(lambda value: float(net_value(value)))
+        values = table["_scores"].map(lambda scores: float(scores[source]))
         ordered = values.sort_values(ascending=False, na_position="last", kind="stable")
         return table.loc[ordered.index].groupby(groups, sort=False).cumcount().add(1).reindex(table.index)
 

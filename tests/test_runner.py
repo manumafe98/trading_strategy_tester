@@ -462,6 +462,25 @@ def test_split_row_counts_in_sample_trades_by_entry_and_pairs_oos_metrics(monkey
     assert len(decode_analytics(row["_analytics"])["trades"]) == 3
 
 
+@pytest.mark.parametrize(("with_costs", "basis"), [(True, "Net"), (False, "Gross")])
+def test_split_row_scores_are_the_unrounded_in_and_out_of_sample_metrics_net_with_costs_and_gross_without(
+    monkeypatch, tmp_path, cost_asset_cfg, with_costs, basis
+):
+    data = _target_bars([100.0, 102.0, 100.0, 102.0, 100.0, 102.0])
+    signals = pd.DataFrame([{"time": data.index[i], "side": "long", "stop": 99.0} for i in (0, 2, 4)])
+    monkeypatch.setattr(runner, "load_strategy", _strategy(signals))
+
+    row = runner.run_variants(_task(data, tmp_path, cost_asset_cfg, with_costs=with_costs, oos_cutoff=3))[0]
+
+    scores = row["_scores"]
+    for column in ("Return", "Max DD", "Sharpe Ratio", "Return / DD"):
+        oos_column = "OOS Sharpe" if column == "Sharpe Ratio" else f"OOS {column}"
+        assert round(scores[column], 2) == pytest.approx(row[basis][column], nan_ok=True)
+        assert round(scores[oos_column], 2) == pytest.approx(row[f"OOS {basis}"][column], nan_ok=True)
+    assert row["_sort_return"] == scores["Return"] != round(scores["Return"], 2)
+    assert "Scores" not in row and "OOS Scores" not in row
+
+
 def _trade_gaining_half_r(monkeypatch, cache_dir, asset_cfg, *, signals=1, estimated=None, **overrides):
     data = _target_bars([100.0, 100.0, 100.5]).astype(float)
     data.iloc[-1, data.columns.get_loc("close")] = 100.5

@@ -431,18 +431,20 @@ def run(config: RunConfig) -> None:
 
                 read_local_csv.cache_clear()
                 status.update(phase="Backtesting", detail=f"{workers} workers | {asset}", total=task_count)
-                pending_tasks = iter(tasks)
-                active: dict[object, int] = {}
+                pending_tasks = enumerate(tasks)
+                active: dict[object, tuple[int, int]] = {}
+                batches: list[list[dict[str, object]]] = [[] for _ in tasks]
+                finished = len(rows)
 
                 def submit(slot: int) -> None:
                     try:
-                        task = next(pending_tasks)
+                        task_number, task = next(pending_tasks)
                     except StopIteration:
                         status.set_worker(slot, None)
                         return
                     started_at = perf_counter()
                     future = executor.submit(run_variants, task)
-                    active[future] = slot
+                    active[future] = slot, task_number
                     status.set_worker(slot, variant_label(task), started_at)
 
                 for slot in range(workers):
@@ -451,14 +453,16 @@ def run(config: RunConfig) -> None:
                     while active:
                         done, _ = wait(tuple(active), return_when=FIRST_COMPLETED)
                         for future in done:
-                            slot = active.pop(future)
-                            rows.extend(future.result())
-                            status.update(completed=len(rows))
+                            slot, task_number = active.pop(future)
+                            batches[task_number] = future.result()
+                            finished += len(batches[task_number])
+                            status.update(completed=finished)
                             submit(slot)
                 except BaseException:
                     for future in active:
                         future.cancel()
                     raise
+                rows.extend(row for batch in batches for row in batch)
 
         status.clear_workers()
         status.update(phase="Writing results", detail="console + html", completed=len(rows), total=task_count)

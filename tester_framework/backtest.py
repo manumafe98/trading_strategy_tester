@@ -755,6 +755,7 @@ def run_backtest(
     metrics.update({column: oos[source] for column, source in OOS_FINANCIAL_COLUMNS.items()})
     metrics["OOS Gross"] = oos["Gross"]
     metrics["OOS Net"] = oos["Net"]
+    metrics["OOS Scores"] = oos["Scores"]
     gross_wfe = walk_forward_efficiency(gross_curve, oos_cutoff, bars_per_year)
     metrics["WFE"] = (gross_wfe, walk_forward_efficiency(net_curve, oos_cutoff, bars_per_year)) if with_costs else gross_wfe
     metrics["OOS Trades"] = sum(1 for trade in trades if not entered_in_sample(trade, oos_cutoff))
@@ -769,7 +770,7 @@ def validate_calendar_filters(days: tuple[int, ...], months: tuple[int, ...]) ->
         raise ValueError("--months must contain month values from January through December")
 
 
-def _curve_metrics(equity_curve: np.ndarray, market_session_closes: np.ndarray, market_sessions_per_year: int) -> dict:
+def _curve_scores(equity_curve: np.ndarray, market_session_closes: np.ndarray, market_sessions_per_year: int) -> dict:
     curve = np.asarray(equity_curve, dtype="float64")
     scratch = np.empty_like(curve)
     np.maximum.accumulate(curve, out=scratch)
@@ -785,11 +786,15 @@ def _curve_metrics(equity_curve: np.ndarray, market_session_closes: np.ndarray, 
         if math.isfinite(std) and std > 0:
             sharpe = math.sqrt(market_sessions_per_year) * float(returns.mean() / std)
     return {
-        "Return": round(float(total_return), 2),
-        "Max DD": round(max_dd, 2),
-        "Sharpe Ratio": round(sharpe, 2),
-        "Return / DD": round(float(total_return) / max_dd, 2) if max_dd else float("nan"),
+        "Return": float(total_return),
+        "Max DD": max_dd,
+        "Sharpe Ratio": sharpe,
+        "Return / DD": float(total_return) / max_dd if max_dd else float("nan"),
     }
+
+
+def _displayed(scores: dict) -> dict:
+    return {column: round(value, 2) for column, value in scores.items()}
 
 
 def make_metrics(
@@ -803,8 +808,13 @@ def make_metrics(
     market_sessions_per_year: int,
     discarded_signals: int = 0,
 ) -> dict:
-    gross = _curve_metrics(gross_equity_curve, market_session_closes, market_sessions_per_year)
-    net = _curve_metrics(net_equity_curve, market_session_closes, market_sessions_per_year) if with_costs else gross.copy()
+    gross_scores = _curve_scores(gross_equity_curve, market_session_closes, market_sessions_per_year)
+    gross = _displayed(gross_scores)
+    if with_costs:
+        net_scores = _curve_scores(net_equity_curve, market_session_closes, market_sessions_per_year)
+        net = _displayed(net_scores)
+    else:
+        net_scores, net = gross_scores.copy(), gross.copy()
     return {
         "Strategy": strategy,
         "Asset": asset,
@@ -813,6 +823,7 @@ def make_metrics(
         **(net if with_costs else gross),
         "Gross": gross,
         "Net": net,
+        "Scores": {"Gross": gross_scores, "Net": net_scores},
     }
 
 

@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from tester_framework.split import oos_cutoff, rank_variants, selection_summary, walk_forward_efficiency
+from tester_framework.utils import net_value
 
 
 INDEX = pd.date_range("2025-01-06 00:00", periods=48, freq="h")
@@ -71,14 +72,19 @@ def test_walk_forward_efficiency_is_blank_for_zero_or_negative_in_sample_return(
     assert math.isnan(walk_forward_efficiency(np.array(curve), 2, 2))
 
 
+SCORED_COLUMNS = ("Return", "Return / DD", "Sharpe Ratio", "OOS Return", "OOS Return / DD", "OOS Sharpe")
+
+
 def _variants(rows):
-    return pd.DataFrame(
+    table = pd.DataFrame(
         [
             {"Strategy": strategy, "Asset": asset, "RR": rr, "Return": ret, "Return / DD": ret_dd, "Sharpe Ratio": sharpe,
              "OOS Return": oos, "OOS Return / DD": oos, "OOS Sharpe": oos}
             for strategy, asset, rr, ret, ret_dd, sharpe, oos in rows
         ]
     )
+    table["_scores"] = [{column: net_value(row[column]) for column in SCORED_COLUMNS} for _, row in table.iterrows()]
+    return table
 
 
 def test_rank_variants_ranks_each_strategy_and_asset_on_the_chosen_metric_and_sorts_by_is_rank():
@@ -102,7 +108,7 @@ def test_rank_variants_ranks_each_strategy_and_asset_on_the_chosen_metric_and_so
     assert list(rank_variants(table, "return", 1)["RR"]) == ["1", "2", "3", "1", "1"]
 
 
-def test_rank_variants_uses_net_of_gross_net_pairs_and_keeps_table_order_on_ties():
+def test_rank_variants_keeps_table_order_on_equal_scores():
     table = _variants(
         [
             ("a", "MGC", "1", (9.0, 1.0), (9.0, 1.0), 0.0, (0.0, 2.0)),
@@ -116,6 +122,23 @@ def test_rank_variants_uses_net_of_gross_net_pairs_and_keeps_table_order_on_ties
     assert list(ranked["IS Rank"]) == [1, 2, 3]
     assert list(ranked.sort_values("OOS Rank")["RR"]) == ["1", "2", "3"]
     assert ranked["Selected"].all()
+
+
+@pytest.mark.parametrize(("select_by", "column"), [("return_dd", "Return / DD"), ("sharpe", "Sharpe Ratio"), ("return", "Return")])
+def test_rank_variants_ranks_on_unrounded_scores_when_displayed_values_are_equal(select_by, column):
+    table = _variants([("a", "MGC", "1", 1.0, 1.0, 1.0, 1.0), ("a", "MGC", "2", 1.0, 1.0, 1.0, 1.0)])
+    oos_column = {"Return / DD": "OOS Return / DD", "Sharpe Ratio": "OOS Sharpe", "Return": "OOS Return"}[column]
+    table["_scores"] = [
+        {**table["_scores"][0], column: 1.004, oos_column: 0.996},
+        {**table["_scores"][1], column: 1.005, oos_column: 0.995},
+    ]
+
+    ranked = rank_variants(table, select_by, 1)
+
+    assert list(zip(ranked["RR"], ranked["IS Rank"], ranked["OOS Rank"], ranked["Selected"])) == [
+        ("2", 1, 2, True), ("1", 2, 1, False)
+    ]
+    assert list(ranked[column]) == [1.0, 1.0]
 
 
 def test_rank_variants_ranks_nan_last():
