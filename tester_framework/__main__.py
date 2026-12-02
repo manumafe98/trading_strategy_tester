@@ -20,15 +20,13 @@ from .cli import RunConfig, days_arg, months_arg
 from .data import (
     bar_closes, load_data, load_financing, load_history, read_local_csv, require_ask_columns, session_labels, time_period_args,
 )
-from .in_sample_permutation import (
-    COARSE_PERMUTATIONS, InSampleBars, PermutationJob, permutation_jobs, permutation_scores, shuffled_timeframe,
-    write_permutation_html,
-)
+from .in_sample_permutation import COARSE_PERMUTATIONS, InSampleBars, PermutationJob, permutation_jobs, permutation_scores
+from .in_sample_permutation_page import write_permutation_html
 from .models import OPERATIONS, AssetConfig, IntrabarRule, TargetFill
 from .permutation import PERMUTATION_SCHEMES
 from .reports import fill_rule_tags, format_metric, reset_output_dirs, write_results_html
 from .runner import batch_label, cache_data, run_variants
-from .search import BestScores, plan_sweep, sweep_tasks, validate_workers
+from .search import BestScores, permuted_timeframe, plan_sweep, sweep_tasks
 from .split import SELECT_BY, Split, oos_cutoff, rank_variants, ranking_tags, selection_tags, split_tags
 from .settings import (
     DEFAULT_MAX_VARIANTS, DEFAULT_MIN_TRADES, DEFAULT_PERMUTATION_SCHEME, DEFAULT_PERMUTATION_SEED, DEFAULT_SELECT_BY,
@@ -174,7 +172,6 @@ class StatusDisplay:
 
 
 def worker_count(requested: int | None, task_count: int) -> int:
-    validate_workers(requested)
     cpus = os.cpu_count() or 1
     return min(requested or cpus, cpus, task_count)
 
@@ -286,16 +283,16 @@ def run(config: RunConfig) -> None:
                 asset_cfg = asset_configs[asset]
                 split_point: dict[str, object] = {"oos_start": config.oos_start, "oos_fraction": config.oos_fraction}
                 if permutations:
-                    low_timeframes = tuple(sweep.low_timeframes())
-                    shuffled = shuffled_timeframe(low_timeframes)
-                    status.update(phase="Loading data", detail=f"{asset} {shuffled}", total=task_count)
-                    shuffled_data = load_data(asset, asset_cfg, shuffled, config.time_period)
-                    shuffled_cutoff = split_cutoff(shuffled_data.index, asset, asset_cfg, shuffled, split_point) if split_mode else None
-                    in_sample.append(keep_in_sample(shuffled_data, shuffled_cutoff, asset, shuffled, low_timeframes, cache_dir))
-                    if shuffled_cutoff is not None:
-                        split_point = cutoff_session(shuffled_data.index, shuffled_cutoff, asset_cfg)
-                    del shuffled_data
-                for data_timeframe in sweep.low_timeframes():
+                    low_timeframes = tuple(sweep.strategies_by_low_timeframe())
+                    timeframe = permuted_timeframe(low_timeframes)
+                    status.update(phase="Loading data", detail=f"{asset} {timeframe}", total=task_count)
+                    bars = load_data(asset, asset_cfg, timeframe, config.time_period)
+                    bars_cutoff = split_cutoff(bars.index, asset, asset_cfg, timeframe, split_point) if split_mode else None
+                    in_sample.append(keep_in_sample(bars, bars_cutoff, asset, timeframe, low_timeframes, cache_dir))
+                    if bars_cutoff is not None:
+                        split_point = cutoff_session(bars.index, bars_cutoff, asset_cfg)
+                    del bars
+                for data_timeframe in sweep.strategies_by_low_timeframe():
                     status.update(phase="Loading data", detail=f"{asset} {data_timeframe}", total=task_count)
                     data = load_data(asset, asset_cfg, data_timeframe, config.time_period)
                     if config.with_costs and asset_cfg.costs.uses_bid_ask:

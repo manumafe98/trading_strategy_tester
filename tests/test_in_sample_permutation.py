@@ -162,11 +162,12 @@ def test_permutation_flags_default_off_and_map_to_config(monkeypatch):
         ({"permutations": 10, "select_top": 2}, "--select_top needs --oos_start or --oos_fraction"),
         ({"select_by": "sharpe"}, "--select_by needs --oos_start, --oos_fraction or --permutations"),
         ({"min_trades": 3}, "--min_trades needs --oos_start, --oos_fraction, --bias or --permutations"),
+        ({"permutations": 10, "low_timeframe": "10m,15m"}, "Missing bars_per_year for TEST 5m, the permuted timeframe"),
     ],
 )
 def test_invalid_permutation_flags_fail_before_data_loads(monkeypatch, test_asset_cfg, overrides, message):
     strategy = SimpleNamespace(generate_signals=lambda *_args: None, LOW_TIMEFRAME="1h")
-    asset_cfg = replace(test_asset_cfg, bars_per_year={"30m": 3_432, "1h": 1_716, "1d": 252})
+    asset_cfg = replace(test_asset_cfg, bars_per_year={"10m": 10_296, "15m": 6_864, "30m": 3_432, "1h": 1_716, "1d": 252})
     monkeypatch.setattr(cli, "load_assets", lambda: {"TEST": asset_cfg})
     monkeypatch.setattr(cli, "load_strategy", lambda _name: strategy)
     monkeypatch.setattr(cli, "reset_output_dirs", lambda: pytest.fail("outputs must not be cleared"))
@@ -226,9 +227,9 @@ def test_the_scorecard_shows_the_test_context(monkeypatch, patched):
 
     rows = run_test(monkeypatch, patched, wandering_bars(), config)
 
-    assert {key: rows[0][key] for key in ("Variants tried", "N", "Scheme", "Seed", "In-sample period", "Shuffled TF")} == {
+    assert {key: rows[0][key] for key in ("Variants tried", "N", "Scheme", "Seed", "In-sample period", "Permuted TF")} == {
         "Variants tried": "3", "N": "4", "Scheme": "time_of_day", "Seed": "11", "In-sample period": "2025-01-01 00:00 to 2025-01-10 23:00 UTC",
-        "Shuffled TF": "1h",
+        "Permuted TF": "1h",
     }
 
 
@@ -299,7 +300,7 @@ def test_two_low_timeframes_are_built_from_one_permutation_with_one_cutoff(monke
 
     out_of_sample_starts = re.findall(r"TEST (\w+) out-of-sample (\S+ \S+)", capsys.readouterr().out)
     assert out_of_sample_starts == [("30m", "2025-01-08 00:00"), ("1h", "2025-01-08 00:00")]
-    assert [row["Shuffled TF"] for row in rows] == ["30m"]
+    assert [row["Permuted TF"] for row in rows] == ["30m"]
     assert len(seen) == 3
     assert not seen[1]["30m"].equals(seen[0]["30m"])
     for bars in seen:

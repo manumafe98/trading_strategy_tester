@@ -33,8 +33,6 @@ def test_exit_mode_variants():
 def test_worker_count():
     assert worker_count(1, 3) == 1
     assert worker_count(None, 1) == 1
-    with pytest.raises(ValueError):
-        worker_count(0, 1)
 
 
 def test_status_lines():

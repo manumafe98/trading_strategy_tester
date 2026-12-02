@@ -397,7 +397,7 @@ The score is the `--select_by` metric (Net with `--with_costs`, Gross without), 
 
 A permutation works on log prices: each bar keeps its own high, low and close relative to its open, the gaps between bars are swapped separately, and the bars are joined again from the real first price, so the overall drift stays. Volume and the ask spread move with their bar, futures contracts and roll gaps stay at their real bars, and prices are rounded to the tick without breaking the high and low. Permuted runs keep only scores and write no files.
 
-`in_sample_permutation.html`, linked from the results page, has a scorecard row per strategy and asset (variants tried, real best score, p-value, N, scheme, seed, in-sample period and shuffled timeframe), the variants covered, what is not covered, and a histogram of the permuted best scores with a line at the real one. It gives no verdict and marks no winner.
+`in_sample_permutation.html`, linked from the results page, has a scorecard row per strategy and asset (variants tried, real best score, p-value, N, scheme, seed, in-sample period and permuted timeframe), the variants covered, what is not covered, and a histogram of the permuted best scores with a line at the real one. It gives no verdict and marks no winner.
 
 **Limits.** P-values can be too good:
 

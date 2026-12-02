@@ -38,10 +38,10 @@ def _rng(seed: int, asset: str, number: int) -> np.random.Generator:
 
 
 def _order_within(groups: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    order = np.arange(len(groups))
-    for group in np.unique(groups):
-        members = np.flatnonzero(groups == group)
-        order[members] = rng.permutation(members)
+    members = np.argsort(groups, kind="stable")
+    picked = np.lexsort((rng.random(len(groups)), groups))
+    order = np.empty_like(members)
+    order[members] = picked
     return order
 
 
@@ -84,14 +84,14 @@ def permuted_bars(
     opens = closes - moves[:, 2]
     joined = np.column_stack([opens, opens + moves[:, 0], opens + moves[:, 1], closes])
     prices = np.exp(joined)
-    shuffled = span.iloc[1:]
+    real = span.iloc[1:]
     permuted = bars.copy()
     permuted.iloc[start + 1:end, _locations(bars, PRICES)] = _on_tick(prices, asset_cfg.tick_size)
     if set(ASK_COLUMNS) <= set(bars.columns):
-        relative_spreads = shuffled[ASK_COLUMNS].to_numpy() / shuffled[PRICES].to_numpy()
+        relative_spreads = real[ASK_COLUMNS].to_numpy() / real[PRICES].to_numpy()
         permuted.iloc[start + 1:end, _locations(bars, ASK_COLUMNS)] = _on_tick(prices * relative_spreads[move_order], asset_cfg.tick_size)
     carried = [column for column in ("volume", ASK_ESTIMATED) if column in bars]
-    permuted.iloc[start + 1:end, _locations(bars, carried)] = shuffled[carried].to_numpy()[move_order]
+    permuted.iloc[start + 1:end, _locations(bars, carried)] = real[carried].to_numpy()[move_order]
     return permuted
 
 
