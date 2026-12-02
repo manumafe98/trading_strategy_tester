@@ -20,9 +20,11 @@ from .cli import RunConfig, days_arg, months_arg
 from .data import (
     bar_closes, load_data, load_financing, load_history, read_local_csv, require_ask_columns, session_labels, time_period_args,
 )
-from .in_sample_permutation import COARSE_PERMUTATIONS, InSampleBars, PermutationJob, permutation_jobs, permutation_scores
+from .in_sample_permutation import COARSE_PERMUTATIONS, InSampleBars, permutation_jobs, permutation_scores
 from .in_sample_permutation_page import write_permutation_html
 from .models import OPERATIONS, AssetConfig, IntrabarRule, TargetFill
+from .out_of_sample_permutation import OutOfSampleBars, OutOfSampleScores, out_of_sample_jobs, out_of_sample_scores, rank_one_variants
+from .out_of_sample_permutation_page import write_out_of_sample_permutation_html
 from .permutation import PERMUTATION_SCHEMES
 from .reports import fill_rule_tags, format_metric, reset_output_dirs, write_results_html
 from .runner import batch_label, cache_data, run_variants
@@ -233,9 +235,15 @@ def keep_in_sample(
     return InSampleBars(asset, timeframe, low_timeframes, path, bars.index[0], bars.index[-1])
 
 
-def run_permutation_jobs(executor, jobs: list[PermutationJob], status: StatusDisplay) -> list[BestScores]:
-    futures = {executor.submit(permutation_scores, job): position for position, job in enumerate(jobs)}
-    results: list[BestScores] = [{} for _ in jobs]
+def keep_out_of_sample(data: pd.DataFrame, cutoff: int, asset: str, timeframe: str, cache_dir: str) -> OutOfSampleBars:
+    path = os.path.join(cache_dir, f"{asset}_{timeframe}_whole_period.pkl")
+    data.to_pickle(path)
+    return OutOfSampleBars(asset, timeframe, path, cutoff, data.index[cutoff], data.index[-1])
+
+
+def run_permutation_jobs(executor, score, jobs: list, status: StatusDisplay) -> list:
+    futures = {executor.submit(score, job): position for position, job in enumerate(jobs)}
+    results: list = [{} for _ in jobs]
     pending = set(futures)
     try:
         while pending:
@@ -250,6 +258,20 @@ def run_permutation_jobs(executor, jobs: list[PermutationJob], status: StatusDis
     return results
 
 
+def results_table(rows: list[dict[str, object]], config: RunConfig, strategies, assets: list[str], split_mode: bool) -> pd.DataFrame:
+    table = pd.DataFrame(rows)
+    if table.empty:
+        return table
+    strategy_order = {name: i for i, name in enumerate(strategies)}
+    order = {asset: i for i, asset in enumerate(assets)}
+    table["_strategy_order"] = table["Strategy"].map(strategy_order)
+    table["_asset_order"] = table["Asset"].map(order)
+    table = table.sort_values(["_strategy_order", "_asset_order", "_sort_return"], ascending=[True, True, False]).drop(columns=["_strategy_order", "_asset_order"])
+    if split_mode:
+        table = rank_variants(table, config.select_by, config.select_top, config.min_trades)
+    return table
+
+
 def run(config: RunConfig) -> None:
     started = perf_counter()
     asset_configs = load_assets()
@@ -258,15 +280,24 @@ def run(config: RunConfig) -> None:
     strategies, session_specs, assets, timeframes = sweep.strategies, sweep.session_specs, sweep.assets, sweep.timeframes
     split_mode, bias_methods, task_count = sweep.split_mode, sweep.bias_methods, sweep.task_count
     permutations = config.permutations or 0
-    workers = worker_count(config.workers, max(sweep.batch_count, permutations + 1))
+    oos_permutations = config.oos_permutations or 0
+    workers = worker_count(config.workers, max(sweep.batch_count, permutations + 1, oos_permutations + 1))
     print(variant_count(task_count), file=sys.stderr)
     if permutations:
         backtests = task_count * (permutations + 1)
         print(f"in-sample permutation test: {permutations} permutations, {backtests} more backtests", file=sys.stderr)
         if permutations < COARSE_PERMUTATIONS:
             print(f"warning: fewer than {COARSE_PERMUTATIONS} permutations give a coarse p-value", file=sys.stderr)
+    if oos_permutations:
+        backtests = len(strategies) * len(assets) * (oos_permutations + 1)
+        print(f"out-of-sample permutation test: {oos_permutations} permutations, {backtests} more backtests", file=sys.stderr)
+        if oos_permutations < COARSE_PERMUTATIONS:
+            print(f"warning: fewer than {COARSE_PERMUTATIONS} out-of-sample permutations give a coarse p-value", file=sys.stderr)
     in_sample: list[InSampleBars] = []
+    out_of_sample: list[OutOfSampleBars] = []
     permutation_results: list[BestScores] = []
+    out_of_sample_results: list[OutOfSampleScores] = []
+    variant_tasks: list[VariantBatchTask] = []
     rows = []
     splits: list[Split] = []
     outputs_reset = False
@@ -282,13 +313,16 @@ def run(config: RunConfig) -> None:
                 tasks: list[VariantBatchTask] = []
                 asset_cfg = asset_configs[asset]
                 split_point: dict[str, object] = {"oos_start": config.oos_start, "oos_fraction": config.oos_fraction}
-                if permutations:
+                if permutations or oos_permutations:
                     low_timeframes = tuple(sweep.strategies_by_low_timeframe())
                     timeframe = permuted_timeframe(low_timeframes)
                     status.update(phase="Loading data", detail=f"{asset} {timeframe}", total=task_count)
                     bars = load_data(asset, asset_cfg, timeframe, config.time_period)
                     bars_cutoff = split_cutoff(bars.index, asset, asset_cfg, timeframe, split_point) if split_mode else None
-                    in_sample.append(keep_in_sample(bars, bars_cutoff, asset, timeframe, low_timeframes, cache_dir))
+                    if permutations:
+                        in_sample.append(keep_in_sample(bars, bars_cutoff, asset, timeframe, low_timeframes, cache_dir))
+                    if oos_permutations:
+                        out_of_sample.append(keep_out_of_sample(bars, bars_cutoff, asset, timeframe, cache_dir))
                     if bars_cutoff is not None:
                         split_point = cutoff_session(bars.index, bars_cutoff, asset_cfg)
                     del bars
@@ -347,18 +381,31 @@ def run(config: RunConfig) -> None:
                         future.cancel()
                     raise
                 rows.extend(row for batch in batches for row in batch)
+                variant_tasks.extend(
+                    {**task, "variants": (variant,), "data_cache": None, "financing": None, "bias": {}}
+                    for task in tasks
+                    for variant in task["variants"]
+                )
 
             if permutations:
                 status.clear_workers()
                 detail = f"{workers} workers | {permutations} permutations"
                 status.update(phase="Permuting", detail=detail, completed=0, total=permutations + 1)
-                permutation_results = run_permutation_jobs(executor, permutation_jobs(config, tuple(in_sample)), status)
+                permutation_results = run_permutation_jobs(executor, permutation_scores, permutation_jobs(config, tuple(in_sample)), status)
+
+            table = results_table(rows, config, strategies, assets, split_mode)
+            if oos_permutations:
+                status.clear_workers()
+                detail = f"{workers} workers | {oos_permutations} out-of-sample permutations"
+                status.update(phase="Permuting", detail=detail, completed=0, total=oos_permutations + 1)
+                variants = tuple(variant_tasks[position] for position in rank_one_variants(table, config.min_trades).index)
+                jobs = out_of_sample_jobs(config, tuple(out_of_sample), variants)
+                out_of_sample_results = run_permutation_jobs(executor, out_of_sample_scores, jobs, status)
 
         status.clear_workers()
         status.update(phase="Writing results", detail="console + html", completed=len(rows), total=task_count)
         status.start()
 
-        table = pd.DataFrame(rows)
         include_params = "Params" in table and bool(table["Params"].astype(bool).any())
         include_stop_distance = "Stop Distance" in table and bool(table["Stop Distance"].astype(bool).any())
         columns = result_columns(
@@ -370,14 +417,6 @@ def run(config: RunConfig) -> None:
             with_costs=config.with_costs,
             include_estimated_ask=ESTIMATED_ASK_COLUMN in table,
         )
-        if not table.empty:
-            strategy_order = {name: i for i, name in enumerate(strategies)}
-            order = {asset: i for i, asset in enumerate(assets)}
-            table["_strategy_order"] = table["Strategy"].map(strategy_order)
-            table["_asset_order"] = table["Asset"].map(order)
-            table = table.sort_values(["_strategy_order", "_asset_order", "_sort_return"], ascending=[True, True, False]).drop(columns=["_strategy_order", "_asset_order"])
-            if split_mode:
-                table = rank_variants(table, config.select_by, config.select_top, config.min_trades)
         console = table.reindex(columns=columns).copy()
         for column in console.columns:
             console[column] = console[column].map(lambda value, column=column: format_metric(column, value))
@@ -386,6 +425,8 @@ def run(config: RunConfig) -> None:
             write_bias_html(table, result_path.parent, split=split_mode, with_costs=config.with_costs, min_trades=config.min_trades)
         if permutations:
             write_permutation_html(result_path.parent, config, tuple(in_sample), table, permutation_results)
+        if oos_permutations:
+            write_out_of_sample_permutation_html(result_path.parent, config, tuple(out_of_sample), table, out_of_sample_results)
     finally:
         status.close()
 
@@ -514,15 +555,24 @@ def parser() -> argparse.ArgumentParser:
         help="run an in-sample permutation test: N permutations of the in-sample period each repeat the whole sweep (off by default)",
     )
     p.add_argument(
+        "--oos_permutations",
+        type=int,
+        metavar="N",
+        help=(
+            "run an out-of-sample permutation test: N permutations of the out-of-sample period each backtest the IS Rank 1 "
+            "variant; needs --oos_start or --oos_fraction (off by default)"
+        ),
+    )
+    p.add_argument(
         "--permutation_scheme",
         choices=tuple(PERMUTATION_SCHEMES),
-        help=f"--permutations: which bars a permutation may swap (default {DEFAULT_PERMUTATION_SCHEME})",
+        help=f"--permutations or --oos_permutations: which bars a permutation may swap (default {DEFAULT_PERMUTATION_SCHEME})",
     )
     p.add_argument(
         "--permutation_seed",
         type=int,
         metavar="SEED",
-        help=f"--permutations: seed that makes the permutations repeatable (default {DEFAULT_PERMUTATION_SEED})",
+        help=f"--permutations or --oos_permutations: seed that makes the permutations repeatable (default {DEFAULT_PERMUTATION_SEED})",
     )
     p.add_argument(
         "--trade_html",
@@ -572,6 +622,7 @@ def main() -> None:
             permutations=args.permutations,
             permutation_scheme=args.permutation_scheme,
             permutation_seed=args.permutation_seed,
+            oos_permutations=args.oos_permutations,
         )
         run(config)
     except (FileNotFoundError, RuntimeError, ValueError) as exc:
