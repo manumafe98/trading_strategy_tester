@@ -111,3 +111,61 @@ def test_same_seed_asset_and_number_give_the_same_bars_and_any_other_gives_diffe
 def test_unknown_permutation_scheme_is_rejected(test_asset_cfg):
     with pytest.raises(ValueError, match="free"):
         permute(real_bars(0.1), test_asset_cfg, scheme="day_blocks")
+
+
+def futures_bars() -> pd.DataFrame:
+    bars = real_bars(0.01)
+    contracts = np.repeat(["ESH5", "ESM5", "ESU5"], [20, 25, 15])
+    roll_jump = np.where(contracts == "ESH5", 1.0, np.where(contracts == "ESM5", 1.05, 0.97))
+    bars[["open", "high", "low", "close"]] = bars[["open", "high", "low", "close"]].mul(roll_jump, axis=0)
+    return bars.assign(contract=contracts)
+
+
+def test_futures_contracts_and_roll_gaps_stay_at_their_real_bars(fine_tick_cfg):
+    bars = futures_bars()
+
+    permuted = permute(bars, fine_tick_cfg)
+
+    pd.testing.assert_series_equal(permuted["contract"], bars["contract"])
+    np.testing.assert_allclose(gaps(permuted)[[19, 44]], gaps(bars)[[19, 44]], atol=1e-7)
+    assert not np.allclose(gaps(permuted), gaps(bars))
+
+
+def fx_bars() -> pd.DataFrame:
+    bars = (real_bars(0.00001) / 100).round(5)
+    rng = np.random.default_rng(11)
+    spreads = np.exp(rng.uniform(0.00005, 0.0005, BAR_COUNT))
+    asks = {
+        f"ask_{price}": np.round(np.ceil(bars[price] * spreads / 0.00001) * 0.00001, 5)
+        for price in ("open", "high", "low", "close")
+    }
+    return bars.assign(volume=np.arange(1, BAR_COUNT + 1) * 10.0, **asks, ask_estimated=np.arange(BAR_COUNT) % 3 == 0).astype(float)
+
+
+def relative_spreads(bars: pd.DataFrame) -> np.ndarray:
+    prices = ["open", "high", "low", "close"]
+    return bars[[f"ask_{price}" for price in prices]].to_numpy() / bars[prices].to_numpy()
+
+
+def test_a_bar_keeps_its_relative_ask_spread_and_ask_source_with_ask_at_or_above_bid_on_the_tick(test_asset_cfg):
+    cfg = replace(test_asset_cfg, tick_size=0.00001)
+    bars = fx_bars()
+
+    permuted = permute(bars, cfg)
+
+    asks = permuted[["ask_open", "ask_high", "ask_low", "ask_close"]].to_numpy()
+    np.testing.assert_allclose(asks / 0.00001, np.round(asks / 0.00001), rtol=0, atol=1e-6)
+    assert (asks >= permuted[["open", "high", "low", "close"]].to_numpy()).all()
+    real_by_volume = bars.set_index("volume")
+    for volume, spread, estimated in zip(permuted["volume"], relative_spreads(permuted), permuted["ask_estimated"]):
+        np.testing.assert_allclose(spread, relative_spreads(real_by_volume.loc[[volume]].reset_index())[0], atol=3e-5)
+        assert estimated == real_by_volume.loc[volume, "ask_estimated"]
+
+
+def test_contracts_and_ask_prices_leave_the_bid_permutation_as_it_is_without_them(fine_tick_cfg):
+    ohlcv = ["open", "high", "low", "close", "volume"]
+    one_contract = real_bars(0.01).assign(contract="ESH5")
+    fx = fx_bars()
+
+    pd.testing.assert_frame_equal(permute(one_contract, fine_tick_cfg)[ohlcv], permute(one_contract[ohlcv], fine_tick_cfg))
+    pd.testing.assert_frame_equal(permute(fx, fine_tick_cfg)[ohlcv], permute(fx[ohlcv], fine_tick_cfg))
