@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from html import escape as html_escape
 from pathlib import Path
@@ -9,16 +10,18 @@ from string import Template
 import pandas as pd
 
 from .cli import RunConfig
+from .data import BAR_DURATIONS, resample_data
+from .models import AssetConfig
 from .permutation import permuted_bars
 from .reports import table_assets
 from .search import BestScore, BestScores, best_scores
-from .settings import DEFAULT_MIN_TRADES, DEFAULT_SELECT_BY, load_assets
+from .settings import DEFAULT_MIN_TRADES, DEFAULT_SELECT_BY, TIMEFRAMES, load_assets
 from .split import SELECT_BY
 
 
 __all__ = [
     "COARSE_PERMUTATIONS", "InSampleBars", "PermutationJob", "permutation_jobs", "permutation_p_value", "permutation_scores",
-    "write_permutation_html",
+    "shuffled_timeframe", "write_permutation_html",
 ]
 
 TEMPLATE = Path(__file__).resolve().parent / "templates" / "in_sample_permutation.html"
@@ -32,7 +35,8 @@ SCORECARD_COLUMNS = (
 @dataclass(frozen=True)
 class InSampleBars:
     asset: str
-    low_timeframe: str
+    shuffled_timeframe: str
+    low_timeframes: tuple[str, ...]
     path: str
     start: pd.Timestamp
     end: pd.Timestamp
@@ -45,6 +49,18 @@ class PermutationJob:
     number: int | None
 
 
+def shuffled_timeframe(low_timeframes: Iterable[str]) -> str:
+    durations = [BAR_DURATIONS[low_timeframe] for low_timeframe in low_timeframes]
+    dividing = [timeframe for timeframe in TIMEFRAMES if not any(duration % BAR_DURATIONS[timeframe] for duration in durations)]
+    return max(dividing, key=BAR_DURATIONS.__getitem__)
+
+
+def _low_timeframe_bars(shuffled: pd.DataFrame, item: InSampleBars, low_timeframe: str, asset_cfg: AssetConfig) -> pd.DataFrame:
+    if low_timeframe == item.shuffled_timeframe:
+        return shuffled
+    return resample_data(shuffled, TIMEFRAMES[low_timeframe], asset_cfg)
+
+
 def permutation_jobs(config: RunConfig, in_sample: tuple[InSampleBars, ...]) -> list[PermutationJob]:
     return [PermutationJob(config, in_sample, number) for number in (None, *range(1, config.permutations + 1))]
 
@@ -53,13 +69,16 @@ def permutation_scores(job: PermutationJob) -> BestScores:
     asset_configs = load_assets()
     bars: dict[str, dict[str, pd.DataFrame]] = {}
     for item in job.in_sample:
-        real = pd.read_pickle(item.path)
+        asset_cfg = asset_configs[item.asset]
+        shuffled = pd.read_pickle(item.path)
         if job.number is not None:
-            real = permuted_bars(
-                real, asset_configs[item.asset], start=0, end=len(real), scheme=job.config.permutation_scheme,
+            shuffled = permuted_bars(
+                shuffled, asset_cfg, start=0, end=len(shuffled), scheme=job.config.permutation_scheme,
                 seed=job.config.permutation_seed, asset=item.asset, number=job.number,
             )
-        bars.setdefault(item.asset, {})[item.low_timeframe] = real
+        bars[item.asset] = {
+            low_timeframe: _low_timeframe_bars(shuffled, item, low_timeframe, asset_cfg) for low_timeframe in item.low_timeframes
+        }
     return best_scores(job.config, bars)
 
 
@@ -114,7 +133,7 @@ def write_permutation_html(
                 strategy, item.asset, variants_tried.get(key, 0),
                 "" if p_value is None else f"{real[key].score:.4f}",
                 _no_p_value_reason(real[key], config) if p_value is None else f"{p_value:.4f}",
-                config.permutations, config.permutation_scheme, config.permutation_seed, _period(item), item.low_timeframe,
+                config.permutations, config.permutation_scheme, config.permutation_seed, _period(item), item.shuffled_timeframe,
             )
             rows.append("<tr>" + "".join(_cell(value) for value in values) + "</tr>")
     headers = "".join(f"<th>{html_escape(_header(column, config))}</th>" for column in SCORECARD_COLUMNS)

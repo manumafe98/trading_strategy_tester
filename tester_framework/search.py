@@ -226,8 +226,6 @@ def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: C
                 if high % low:
                     raise ValueError(f"{source}: low timeframe {low_timeframe} must divide high timeframe {timeframe} evenly")
                 strategy_high_low_timeframes.append((strategy_name, strategy, timeframe, low_timeframe))
-    if permutation_test and len({low_timeframe for *_, low_timeframe in strategy_high_low_timeframes}) > 1:
-        raise ValueError("--permutations supports one low timeframe per asset for now")
     combinations = {name: combination_count(values) for name, values in param_values.items()}
     asset_batch_count = sum(combinations[name] for name, *_ in strategy_high_low_timeframes) * len(session_specs or [None])
     task_count = sum(asset_batch_count * len(asset_variants[asset]) for asset in assets)

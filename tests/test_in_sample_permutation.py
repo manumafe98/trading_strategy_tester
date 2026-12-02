@@ -17,7 +17,9 @@ import tester_framework.reports as reports
 import tester_framework.runner as runner
 import tester_framework.search as search
 from tester_framework.cli import RunConfig
+from tester_framework.data import resample_data
 from tester_framework.search import BestScore
+from tester_framework.settings import TIMEFRAMES
 from tests.bundle_pages import table_rows
 
 CUTOFF = pd.Timestamp("2025-01-08")
@@ -158,7 +160,6 @@ def test_permutation_flags_default_off_and_map_to_config(monkeypatch):
         ({"permutation_scheme": "free"}, "--permutation_scheme and --permutation_seed need --permutations"),
         ({"permutation_seed": 3}, "--permutation_scheme and --permutation_seed need --permutations"),
         ({"permutations": 10, "select_top": 2}, "--select_top needs --oos_start or --oos_fraction"),
-        ({"permutations": 10, "low_timeframe": "30m,1h"}, "one low timeframe per asset"),
         ({"select_by": "sharpe"}, "--select_by needs --oos_start, --oos_fraction or --permutations"),
         ({"min_trades": 3}, "--min_trades needs --oos_start, --oos_fraction, --bias or --permutations"),
     ],
@@ -255,3 +256,50 @@ def test_permutations_add_only_their_page_and_link_and_leave_every_normal_result
     assert "permutation" not in files["index.html"].lower()
     files_with_test["index.html"] = files_with_test["index.html"].replace(PERMUTATION_LINK, "")
     assert (files_with_test, console_with_test, charts_with_test) == (files, console, charts)
+
+
+def half_hour_history() -> pd.DataFrame:
+    index = pd.date_range("2025-01-01", "2025-01-11", freq="30min", inclusive="left")
+    index = index[(index >= pd.Timestamp("2025-01-06")) | (index.minute == 0)]
+    steps = np.random.default_rng(5).choice([-0.4, -0.2, 0.2, 0.5], size=len(index))
+    closes = 100 + np.cumsum(steps)
+    opens = np.r_[100.0, closes[:-1]]
+    return pd.DataFrame(
+        {"open": opens, "high": np.maximum(opens, closes) + 0.2, "low": np.minimum(opens, closes) - 0.2, "close": closes, "volume": 1},
+        index=index,
+    ).round(1)
+
+
+def test_two_low_timeframes_are_built_from_one_permutation_with_one_cutoff(monkeypatch, patched, test_asset_cfg, capsys):
+    strategy = SimpleNamespace(generate_signals=longs_every_six_hours, LOW_TIMEFRAME="1h")
+    asset_cfg = replace(test_asset_cfg, bars_per_year={"30m": 3_432, "1h": 1_716, "1d": 252})
+    for module in (cli, runner, search):
+        monkeypatch.setattr(module, "load_strategy", lambda _name: strategy)
+    for module in (cli, search, in_sample_permutation):
+        monkeypatch.setattr(module, "load_assets", lambda: {"TEST": asset_cfg})
+    history = half_hour_history()
+    monkeypatch.setattr(cli, "load_data", lambda _asset, cfg, timeframe, _period: resample_data(history, TIMEFRAMES[timeframe], cfg))
+    seen = []
+
+    def scores(_config, bars):
+        seen.append(bars["TEST"])
+        return {("test", "TEST"): BestScore(1.0, False)}
+
+    monkeypatch.setattr(in_sample_permutation, "best_scores", scores)
+    cli.run(_config(permutations=2, low_timeframe="30m,1h", oos_fraction=0.5, min_trades=1))
+    rows = table_rows((patched / PAGE).read_text(encoding="utf-8"), "scorecard")
+
+    out_of_sample_starts = re.findall(r"TEST (\w+) out-of-sample (\S+ \S+)", capsys.readouterr().out)
+    assert out_of_sample_starts == [("30m", "2025-01-08 00:00"), ("1h", "2025-01-08 00:00")]
+    assert [row["Shuffled TF"] for row in rows] == ["30m"]
+    assert len(seen) == 3
+    assert not seen[1]["30m"].equals(seen[0]["30m"])
+    for bars in seen:
+        half_hours, hours = bars["30m"], bars["1h"]
+        assert half_hours.index[-1] == pd.Timestamp("2025-01-07 23:30")
+        assert hours.index[-1] == pd.Timestamp("2025-01-07 23:00")
+        hour = pd.Timestamp("2025-01-07 12:00")
+        first, second = half_hours.loc[hour], half_hours.loc[hour + pd.Timedelta(minutes=30)]
+        assert hours.loc[hour, ["open", "high", "low", "close"]].tolist() == [
+            first["open"], max(first["high"], second["high"]), min(first["low"], second["low"]), second["close"],
+        ]
