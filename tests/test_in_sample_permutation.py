@@ -196,6 +196,14 @@ def test_a_strategy_exploiting_a_planted_order_gets_a_low_p_value_with_free(monk
     assert float(rows[0]["p-value"]) == pytest.approx(1 / 20)
 
 
+def test_a_strategy_without_an_edge_gets_a_p_value_that_is_not_low(monkeypatch, patched):
+    config = _config(permutations=19, permutation_scheme="free", select_by="return", min_trades=10, risk_reward_ratio="1")
+
+    rows = run_test(monkeypatch, patched, wandering_bars(), config)
+
+    assert float(rows[0]["p-value"]) > 0.2
+
+
 def test_changing_bars_from_the_cutoff_on_changes_nothing(monkeypatch, patched):
     config = _config(permutations=5, oos_start=str(CUTOFF.date()), min_trades=5)
     bars = wandering_bars()
