@@ -17,10 +17,10 @@ import tester_framework.runner as runner
 import tester_framework.search as search
 from tester_framework.cli import RunConfig
 from tester_framework.out_of_sample_permutation import OutOfSampleScore
-from tests.bundle_pages import table_rows
+from tests.bundle_pages import table_rows, text_of
 from tester_framework.data import resample_data
 from tester_framework.settings import TIMEFRAMES
-from tests.test_in_sample_permutation import _InlineExecutor, half_hour_history, longs_every_six_hours, wandering_bars
+from tests.test_in_sample_permutation import _InlineExecutor, half_hour_history, histogram, longs_every_six_hours, wandering_bars
 
 CUTOFF = "2025-01-08"
 PAGE = "out_of_sample_permutation.html"
@@ -277,3 +277,42 @@ def test_the_out_of_sample_permutation_flag_defaults_off_and_shares_scheme_and_s
 
     assert configs[0].oos_permutations is None
     assert (configs[1].oos_permutations, configs[1].permutation_scheme, configs[1].permutation_seed) == (20, "free", 7)
+
+
+def histogram_counts(figure: str) -> int:
+    return sum(int(count) for count in re.findall(r"<title>(\d+) permutations? from", figure))
+
+
+def test_each_strategy_and_asset_has_a_histogram_of_permuted_out_of_sample_scores_with_a_line_at_the_real_score(
+    monkeypatch, patched
+):
+    permuted = [
+        OutOfSampleScore(0, math.nan, 2.0), OutOfSampleScore(3, 2.0, 1.0), OutOfSampleScore(3, 1.0, 1.0),
+        OutOfSampleScore(3, 0.5, 1.0), OutOfSampleScore(3, math.nan, 1.0), OutOfSampleScore(3, math.nan, -1.0),
+    ]
+    controlled_results(monkeypatch, OutOfSampleScore(5, 1.0, 3.0), permuted)
+
+    run_test(monkeypatch, patched, wandering_bars(), _split_config(strategies=("test", "other"), oos_permutations=len(permuted)))
+
+    html = (patched / PAGE).read_text(encoding="utf-8")
+    assert len(re.findall(r"<figure", html)) == 2
+    for strategy in ("test", "other"):
+        figure = histogram(html, strategy, "TEST")
+        assert histogram_counts(figure) == 3
+        assert re.search(r"<title>Real Return / DD 1\.0000</title>", figure)
+        assert "3 of 6 permutations drawn, 3 without a score" in text_of(figure)
+
+
+@pytest.mark.parametrize(
+    ("real", "min_trades", "drawn"),
+    [(OutOfSampleScore(5, 1.0, 3.0), 500, 0), (OutOfSampleScore(0, math.nan, 0.0), 5, 3), (OutOfSampleScore(4, math.nan, 2.0), 5, 3)],
+)
+def test_a_real_run_without_a_p_value_draws_no_real_score_line(monkeypatch, patched, real, min_trades, drawn):
+    controlled_results(monkeypatch, real, [OutOfSampleScore(3, 2.0, 1.0)] * 3)
+
+    run_test(monkeypatch, patched, wandering_bars(), _config(oos_start=CUTOFF, min_trades=min_trades, oos_permutations=3))
+
+    figure = histogram((patched / PAGE).read_text(encoding="utf-8"), "test", "TEST")
+    assert "Real " not in figure
+    assert histogram_counts(figure) == drawn
+    assert f"{drawn} of 3 permutations drawn" in text_of(figure)

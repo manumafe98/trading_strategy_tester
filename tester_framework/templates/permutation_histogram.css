@@ -1,0 +1,8 @@
+.histograms { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr)); gap:16px; }
+.histogram { padding:12px; border:1px solid var(--border); background:var(--surface); }
+.histogram svg { display:block; width:100%; height:auto; overflow:visible; }
+.histogram .bar { fill:var(--dim); }
+.histogram .axis { stroke:var(--border2); }
+.histogram .real { stroke:var(--text); stroke-width:2; stroke-dasharray:4 3; }
+.histogram text { fill:var(--sub); font:11px Consolas,'Cascadia Mono',ui-monospace,monospace; }
+.histogram figcaption { margin-top:8px; color:var(--sub); font-size:13px; }
