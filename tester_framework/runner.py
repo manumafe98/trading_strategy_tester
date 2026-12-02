@@ -28,12 +28,23 @@ def strategy_columns(columns) -> list[str]:
     return [column for column in columns if column not in ENGINE_ONLY_COLUMNS]
 
 
-def cache_data(data: pd.DataFrame, cache_dir: str, cache_id: int) -> tuple[str, str, tuple[str, ...]]:
+def _engine_columns(data: pd.DataFrame) -> pd.DataFrame:
     if "contract" in data:
         data = data.assign(contract=pd.factorize(data["contract"])[0])
     columns = strategy_columns(data.columns) + [column for column in data.columns if column in ENGINE_ONLY_COLUMNS]
     if columns != list(data.columns):
         data = data[columns]
+    return data
+
+
+def engine_frame(data: pd.DataFrame) -> pd.DataFrame:
+    data = _engine_columns(data)
+    index = pd.DatetimeIndex(data.index.to_numpy(dtype="datetime64[ns]"), name="time")
+    return pd.DataFrame(data.to_numpy(dtype="float64"), index=index, columns=data.columns)
+
+
+def cache_data(data: pd.DataFrame, cache_dir: str, cache_id: int) -> tuple[str, str, tuple[str, ...]]:
+    data = _engine_columns(data)
     values_path = Path(cache_dir) / f"{cache_id}_values.npy"
     index_path = Path(cache_dir) / f"{cache_id}_index.npy"
     values = np.lib.format.open_memmap(values_path, mode="w+", dtype="float64", shape=data.shape)
@@ -207,6 +218,22 @@ def _run_variant(
     return row
 
 
+def _signals(task: VariantBatchTask, strategy, strategy_data: pd.DataFrame, hook_params: dict[str, object]) -> pd.DataFrame:
+    signals = strategy.generate_signals(strategy_data, asset=task["asset"], timeframe=task["timeframe"], params=hook_params)
+    return filter_signals(signals, task["session"])
+
+
+def search_variants(task: VariantBatchTask, strategy, data: pd.DataFrame, score: str) -> list[tuple[int, float]]:
+    strategy_data = data.iloc[:, : len(strategy_columns(data.columns))]
+    signals = _signals(task, strategy, strategy_data, strategy_hook_params(task))
+    basis = "Net" if task["with_costs"] else "Gross"
+    results = []
+    for risk_reward_ratio, exit_mode, stop_distance_limits in task["variants"]:
+        metrics, trades = _backtest(task, data, signals, risk_reward_ratio, exit_mode, stop_distance_limits)
+        results.append((len(trades), metrics["Scores"][basis][score]))
+    return results
+
+
 def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
     values = index_values = data = strategy_data = signals = bias_groups = None
     label = batch_label(task)
@@ -220,13 +247,7 @@ def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
             data = pd.DataFrame(values, index=index, columns=columns, copy=False)
             strategy_data = data.iloc[:, : len(strategy_columns(columns))]
             strategy = load_strategy(task["strategy"])
-            signals = strategy.generate_signals(
-                strategy_data,
-                asset=task["asset"],
-                timeframe=task["timeframe"],
-                params=hook_params,
-            )
-            signals = filter_signals(signals, task["session"])
+            signals = _signals(task, strategy, strategy_data, hook_params)
             bias = task.get("bias")
             bias_groups = (
                 split_signals(signals, task["operation"], data.index, bias, task["days"], task["months"], task["oos_cutoff"])
@@ -258,4 +279,4 @@ def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
         values = index_values = data = strategy_data = signals = bias_groups = None
 
 
-__all__ = ["batch_label", "cache_data", "run_variants"]
+__all__ = ["batch_label", "cache_data", "engine_frame", "run_variants", "search_variants"]
