@@ -379,6 +379,21 @@ def _variant_summary(row: pd.Series, periods: dict[str, dict], oos_cutoff: int |
     return f'{selected_and_ranks}<div class="period-boxes">{boxes}</div>{spanning_note}'
 
 
+def _quarter_section(quarters: list[dict], with_costs: bool) -> str:
+    net = " net" if with_costs else ""
+    rows = [
+        [
+            f'{quarter["Quarter"]} (partial)' if quarter["Partial"] else quarter["Quarter"],
+            format_metric("Return", quarter["Return"]),
+            quarter["Trades"],
+            _r(quarter["Expectancy R"]) if quarter["Trades"] else "",
+        ]
+        for quarter in quarters
+    ]
+    headers = ["Quarter", f"Return{net}", "Trades", f"Expectancy{net}"]
+    return f"<section><h2>{OUT_OF_SAMPLE} quarters</h2>{_detail_table(headers, rows)}</section>"
+
+
 def _variant_sections(row: pd.Series, trades: list[dict], periods: dict[str, dict], oos_cutoff: int | None, with_costs: bool) -> str:
     exit_mode = str(row["Exit Mode"])
     gap_exits = _detail_table(["Period", "Gap exits"], [[period, analytics["Gap Exits"]] for period, analytics in periods.items()])
@@ -389,6 +404,8 @@ def _variant_sections(row: pd.Series, trades: list[dict], periods: dict[str, dic
         f'<div class="detail-grid">{weekday}{month}</div>',
         year,
     ]
+    if row.get("IS Rank") == 1 and isinstance(row.get("_oos_quarters"), list):
+        sections.insert(1, _quarter_section(row["_oos_quarters"], with_costs))
     if exit_mode != "fixed":
         sections.append(_managed_summary(periods, exit_mode, with_costs))
     custom_metrics = row.get("_strategy_metrics", {})
@@ -631,6 +648,14 @@ def fill_rule_tags(config: RunConfig) -> list[str]:
     return tags
 
 
+def _permutation_links(config: RunConfig) -> str:
+    pages = (
+        (config.permutations, "in_sample_permutation.html", "In-sample permutation test"),
+        (config.oos_permutations, "out_of_sample_permutation.html", "Out-of-sample permutation test"),
+    )
+    return "".join(f'<a class="details-link" href="{page}">{label}</a>\n' for written, page, label in pages if written)
+
+
 def write_results_html(
     table: pd.DataFrame, config: RunConfig, columns: list[str] | None = None, splits: list[Split] | None = None
 ) -> Path:
@@ -704,9 +729,7 @@ def write_results_html(
         strategy=html_escape(strategy_label),
         tags="\n".join(tags),
         bias_link='<a class="details-link" href="bias.html">Bias</a>\n' if config.bias else "",
-        permutation_link=(
-            '<a class="details-link" href="in_sample_permutation.html">In-sample permutation test</a>\n' if config.permutations else ""
-        ),
+        permutation_link=_permutation_links(config),
         filters=render_filters(table, filter_specs),
         **filter_assets(),
         **assets,

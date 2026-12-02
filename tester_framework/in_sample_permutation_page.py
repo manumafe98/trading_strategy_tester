@@ -3,16 +3,15 @@ from __future__ import annotations
 import math
 from html import escape as html_escape
 from pathlib import Path
-from string import Template
 
-import numpy as np
 import pandas as pd
 
 from .cli import RunConfig
 from .in_sample_permutation import InSampleBars, permutation_p_value
-from .reports import table_assets
-from .search import BestScore, BestScores, selection_metric, trade_floor
-from .split import SELECT_BY
+from .permutation_page import (
+    drawn_score, histogram_html, no_p_value_reason, period_text, score_name, scorecard_headers, scorecard_row, write_permutation_page,
+)
+from .search import BestScores
 from .strategy_params import format_param_value
 from .variant_text import FIELD_COLUMNS, TIMEFRAME_ORDER
 
@@ -24,83 +23,6 @@ REAL_BEST_SCORE = "Real best score"
 SCORECARD_COLUMNS = (
     "Strategy", "Asset", "Variants tried", REAL_BEST_SCORE, "p-value", "N", "Scheme", "Seed", "In-sample period", "Permuted TF",
 )
-HISTOGRAM_BINS = 20
-HISTOGRAM_WIDTH = 640
-HISTOGRAM_HEIGHT = 160
-HISTOGRAM_BASELINE = 140
-
-
-def _no_p_value_reason(real: BestScore | None, config: RunConfig) -> str:
-    if real is None:
-        return f"no p-value: no variant has {trade_floor(config)} in-sample trades"
-    return f"no p-value: the real best {_score_name(config)} is undefined"
-
-
-def _score_name(config: RunConfig) -> str:
-    return SELECT_BY[selection_metric(config)]
-
-
-def _period(item: InSampleBars) -> str:
-    return f"{item.start:%Y-%m-%d %H:%M} to {item.end:%Y-%m-%d %H:%M} UTC"
-
-
-def _header(column: str, config: RunConfig) -> str:
-    return f"Real best {_score_name(config)}" if column == REAL_BEST_SCORE else column
-
-
-def _cell(value: object) -> str:
-    return f"<td>{html_escape(str(value))}</td>"
-
-
-def _histogram_range(scores: np.ndarray, real_score: float | None) -> tuple[float, float]:
-    values = scores if real_score is None else np.append(scores, real_score)
-    low, high = (float(values.min()), float(values.max())) if len(values) else (0.0, 0.0)
-    return (low - 0.5, high + 0.5) if low == high else (low, high)
-
-
-def _horizontal_position(value: float, low: float, high: float) -> float:
-    return (value - low) / (high - low) * HISTOGRAM_WIDTH
-
-
-def _histogram_svg(scores: np.ndarray, real_score: float | None, score_name: str) -> str:
-    low, high = _histogram_range(scores, real_score)
-    counts, edges = np.histogram(scores, bins=HISTOGRAM_BINS, range=(low, high))
-    tallest = max(int(counts.max()), 1)
-    bar_width = HISTOGRAM_WIDTH / HISTOGRAM_BINS
-    parts = []
-    for index, count in enumerate(counts):
-        height = count / tallest * (HISTOGRAM_BASELINE - 10)
-        noun = "permutation" if count == 1 else "permutations"
-        parts.append(
-            f'<rect class="bar" x="{index * bar_width + 1:.1f}" y="{HISTOGRAM_BASELINE - height:.1f}" width="{bar_width - 2:.1f}" '
-            f'height="{height:.1f}"><title>{count} {noun} from {edges[index]:.4f} to {edges[index + 1]:.4f}</title></rect>'
-        )
-    if real_score is not None:
-        x = _horizontal_position(real_score, low, high)
-        parts.append(
-            f'<line class="real" x1="{x:.1f}" y1="0" x2="{x:.1f}" y2="{HISTOGRAM_BASELINE}">'
-            f"<title>Real best {html_escape(score_name)} {real_score:.4f}</title></line>"
-        )
-    parts.append(f'<line class="axis" x1="0" y1="{HISTOGRAM_BASELINE}" x2="{HISTOGRAM_WIDTH}" y2="{HISTOGRAM_BASELINE}"></line>')
-    parts.append(f'<text x="0" y="{HISTOGRAM_HEIGHT - 4}">{low:.4f}</text>')
-    parts.append(f'<text x="{HISTOGRAM_WIDTH}" y="{HISTOGRAM_HEIGHT - 4}" text-anchor="end">{high:.4f}</text>')
-    return (
-        f'<svg viewBox="0 0 {HISTOGRAM_WIDTH} {HISTOGRAM_HEIGHT}" role="img">' + "".join(parts) + "</svg>"
-    )
-
-
-def _histogram_html(strategy: str, asset: str, real: BestScore | None, permuted: list[BestScore | None], score_name: str) -> str:
-    scores = np.array([item.score for item in permuted if item is not None and not math.isnan(item.score)])
-    real_score = None if real is None or math.isnan(real.score) else real.score
-    label = html_escape(f"{strategy} {asset}")
-    unscored = len(permuted) - len(scores)
-    caption = f"{label}: {len(scores)} of {len(permuted)} permutations drawn, {unscored} without a score"
-    if real_score is not None:
-        caption += f"; the line marks the real best {html_escape(score_name)}"
-    return (
-        f'<figure class="histogram" aria-label="{label}">{_histogram_svg(scores, real_score, score_name)}'
-        f"<figcaption>{caption}</figcaption></figure>"
-    )
 
 
 def _value_order(value: str) -> tuple[int, float, str]:
@@ -155,22 +77,21 @@ def write_permutation_html(
             values = (
                 strategy, item.asset, len(variants),
                 "" if p_value is None else f"{real[key].score:.4f}",
-                _no_p_value_reason(real[key], config) if p_value is None else f"{p_value:.4f}",
-                config.permutations, config.permutation_scheme, config.permutation_seed, _period(item), item.permuted_timeframe,
+                no_p_value_reason(real[key], config, f"best {score_name(config)}") if p_value is None else f"{p_value:.4f}",
+                config.permutations, config.permutation_scheme, config.permutation_seed, period_text(item.start, item.end),
+                item.permuted_timeframe,
             )
-            rows.append("<tr>" + "".join(_cell(value) for value in values) + "</tr>")
+            rows.append(scorecard_row(values))
             variants_covered.append(_variants_covered_html(strategy, item.asset, variants))
-            histograms.append(_histogram_html(strategy, item.asset, real[key], permuted_scores, _score_name(config)))
-    headers = "".join(f"<th>{html_escape(_header(column, config))}</th>" for column in SCORECARD_COLUMNS)
-    html = Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
-        strategy=html_escape(", ".join(config.strategies)),
-        table_styles=table_assets()["table_styles"],
-        columns=headers,
+            histograms.append(histogram_html(
+                strategy, item.asset, drawn_score(real[key]), [drawn_score(result) for result in permuted_scores],
+                f"best {score_name(config)}",
+            ))
+    return write_permutation_page(
+        folder / "in_sample_permutation.html", TEMPLATE, config,
+        columns=scorecard_headers(SCORECARD_COLUMNS, REAL_BEST_SCORE, f"Real best {score_name(config)}"),
         rows="\n".join(rows),
         histograms="\n".join(histograms),
         variants_covered="\n".join(variants_covered),
         notes=_notes_html(config),
     )
-    path = folder / "in_sample_permutation.html"
-    path.write_text(html, encoding="utf-8")
-    return path

@@ -17,7 +17,7 @@ from .sessions import filter_signals, session_label
 from .settings import BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS
 from .split import entered_in_sample
 from .strategy_loader import load_strategy
-from .types import VariantBatchTask
+from .types import OutOfSampleScore, VariantBatchTask
 from .utils import variant_parts
 
 CHARTS_PER_PLOTLY_GC = 100
@@ -80,6 +80,8 @@ def _backtest(
     risk_reward_ratio: float,
     exit_mode: str,
     stop_distance_limits: StopDistanceLimits | None,
+    *,
+    with_quarters: bool = False,
 ) -> tuple[dict, list[dict]]:
     return run_backtest(
         data,
@@ -104,6 +106,7 @@ def _backtest(
         intrabar=task["intrabar"],
         stop_distance_limits=stop_distance_limits,
         financing=task["financing"],
+        with_quarters=with_quarters,
     )
 
 
@@ -150,7 +153,7 @@ def _run_variant(
     hook_params: dict[str, object],
 ) -> dict[str, object]:
     session = session_label(task["session"])
-    metrics, trades = _backtest(task, data, signals, risk_reward_ratio, exit_mode, stop_distance_limits)
+    metrics, trades = _backtest(task, data, signals, risk_reward_ratio, exit_mode, stop_distance_limits, with_quarters=True)
     params = {
         **hook_params,
         "risk_reward_ratio": risk_reward_ratio,
@@ -206,6 +209,7 @@ def _run_variant(
     row["_sort_return"] = row["_scores"]["Return"]
     if task["oos_cutoff"] is not None:
         row["_oos_cutoff"] = task["oos_cutoff"]
+        row["_oos_quarters"] = row.pop("OOS Quarters")
         oos_scores = row.pop("OOS Scores")[basis]
         row["_scores"].update({column: oos_scores[source] for column, source in OOS_FINANCIAL_COLUMNS.items()})
     row["_analytics"] = encode_analytics({"trades": trades})
@@ -237,6 +241,16 @@ def search_variants(task: VariantBatchTask, strategy, data: pd.DataFrame, score:
         scores = metrics["Scores"][basis]
         results.append((len(trades), scores[score], scores["Return"]))
     return results
+
+
+def out_of_sample_results(task: VariantBatchTask, strategy, data: pd.DataFrame, score: str) -> OutOfSampleScore:
+    strategy_data = data.iloc[:, : len(strategy_columns(data.columns))]
+    signals = _signals(task, strategy, strategy_data, strategy_hook_params(task))
+    (variant,) = task["variants"]
+    metrics, trades = _backtest(task, data, signals, *variant)
+    scores = metrics["OOS Scores"][_basis(task)]
+    trade_count = sum(not entered_in_sample(trade, task["oos_cutoff"]) for trade in trades)
+    return OutOfSampleScore(trade_count, scores[score], scores["Return"])
 
 
 def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
@@ -284,4 +298,4 @@ def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
         values = index_values = data = strategy_data = signals = bias_groups = None
 
 
-__all__ = ["batch_label", "cache_data", "engine_frame", "run_variants", "search_variants"]
+__all__ = ["batch_label", "cache_data", "engine_frame", "out_of_sample_results", "run_variants", "search_variants"]

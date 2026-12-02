@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import NotRequired, TypedDict
 
 import pandas as pd
@@ -36,3 +37,10 @@ class VariantBatchTask(TypedDict):
     params_label: str
     bias: NotRequired[dict[str, pd.DataFrame]]
     min_trades: int | None
+
+
+@dataclass(frozen=True)
+class OutOfSampleScore:
+    trades: int
+    score: float
+    total_return: float

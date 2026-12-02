@@ -13,7 +13,7 @@ from .data import BAR_DURATIONS, bar_closes, market_session_starts, reject_ask_b
 from .financing import NO_FINANCING, BarFinancing, FinancingSchedule, OpenTradeFinancing
 from .models import OPERATIONS, AssetConfig, ExitReason, IntrabarRule, Side, StopDistanceLimits, TargetFill
 from .sessions import SessionSpec, session_exit_bars
-from .split import entered_in_sample, walk_forward_efficiency
+from .split import entered_in_sample, out_of_sample_quarters, walk_forward_efficiency
 from .settings import BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, SPLIT_COLUMNS
 from .utils import csv_items, decimal_places
 
@@ -490,6 +490,7 @@ def run_backtest(
     intrabar: IntrabarRule = IntrabarRule.PATH,
     stop_distance_limits: StopDistanceLimits | None = None,
     financing: FinancingSchedule | None = None,
+    with_quarters: bool = False,
 ) -> tuple[dict, list[dict]]:
     if not math.isfinite(risk_reward_ratio) or risk_reward_ratio <= 0:
         raise ValueError("--risk_reward_ratio must be positive")
@@ -762,6 +763,10 @@ def run_backtest(
     metrics["WFE"] = (gross_wfe, walk_forward_efficiency(net_curve, oos_cutoff, bars_per_year)) if with_costs else gross_wfe
     metrics["OOS Trades"] = len(oos_trades)
     metrics["Spanning"] = sum(1 for trade in in_sample_trades if trade["exit_i"] >= oos_cutoff)
+    if with_quarters:
+        metrics["OOS Quarters"] = out_of_sample_quarters(
+            net_curve, trades, labels, oos_cutoff, "net_realized_r" if with_costs else "realized_r"
+        )
     return metrics, trades
 
 
