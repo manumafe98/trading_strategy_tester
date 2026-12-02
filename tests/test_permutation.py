@@ -135,7 +135,10 @@ def fx_bars() -> pd.DataFrame:
     bars = (real_bars(0.00001) / 100).round(5)
     rng = np.random.default_rng(11)
     spreads = np.exp(rng.uniform(0.00005, 0.0005, BAR_COUNT))
-    asks = {f"ask_{price}": np.round(np.ceil(bars[price] * spreads / 0.00001) * 0.00001, 5) for price in ("open", "high", "low", "close")}
+    asks = {
+        f"ask_{price}": np.round(np.ceil(bars[price] * spreads / 0.00001) * 0.00001, 5)
+        for price in ("open", "high", "low", "close")
+    }
     return bars.assign(volume=np.arange(1, BAR_COUNT + 1) * 10.0, **asks, ask_estimated=np.arange(BAR_COUNT) % 3 == 0).astype(float)
 
 
@@ -157,3 +160,12 @@ def test_a_bar_keeps_its_relative_ask_spread_and_ask_source_with_ask_at_or_above
     for volume, spread, estimated in zip(permuted["volume"], relative_spreads(permuted), permuted["ask_estimated"]):
         np.testing.assert_allclose(spread, relative_spreads(real_by_volume.loc[[volume]].reset_index())[0], atol=3e-5)
         assert estimated == real_by_volume.loc[volume, "ask_estimated"]
+
+
+def test_contracts_and_ask_prices_leave_the_bid_permutation_as_it_is_without_them(fine_tick_cfg):
+    ohlcv = ["open", "high", "low", "close", "volume"]
+    one_contract = real_bars(0.01).assign(contract="ESH5")
+    fx = fx_bars()
+
+    pd.testing.assert_frame_equal(permute(one_contract, fine_tick_cfg)[ohlcv], permute(one_contract[ohlcv], fine_tick_cfg))
+    pd.testing.assert_frame_equal(permute(fx, fine_tick_cfg)[ohlcv], permute(fx[ohlcv], fine_tick_cfg))
