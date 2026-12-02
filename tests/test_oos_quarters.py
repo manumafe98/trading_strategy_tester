@@ -160,7 +160,7 @@ def test_with_costs_the_quarters_are_net_and_compound_to_the_net_out_of_sample_r
     assert (compounded - 1) * 100 == pytest.approx(float(out_of_sample["Return net"].rstrip("%")), abs=0.01)
 
 
-def test_a_last_quarter_whose_remaining_days_are_not_trading_days_is_not_partial(run_bundle):
+def test_a_last_quarter_whose_remaining_days_hold_no_market_session_weekday_is_not_partial(run_bundle):
     bars = flat_bars("2024-02-01", "2024-06-29")
     bars = bars[bars.index.dayofweek < 5]
 
