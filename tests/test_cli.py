@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -843,8 +844,9 @@ def test_split_run_sends_cutoff_to_workers_and_shows_split_columns_and_ranges(mo
 
     assert [task["oos_cutoff"] for task in submitted] == [24]
     (args,) = written[0]
-    assert args[2][-10:] == [
-        "OOS Trades", "OOS Return", "OOS Max DD", "OOS Sharpe", "OOS Return / DD", "IS Rank", "OOS Rank", "WFE", "Spanning", "Selected"
+    assert args[2][-11:] == [
+        "OOS Trades", "OOS Return", "OOS Max DD", "OOS Sharpe", "OOS Return / DD", "OOS Profit Factor",
+        "IS Rank", "OOS Rank", "WFE", "Spanning", "Selected",
     ]
     (split,) = args[3]
     assert (split.asset, split.low_timeframe, split.cutoff, split.bar_count) == ("TEST", "1h", 24, 48)
@@ -852,6 +854,7 @@ def test_split_run_sends_cutoff_to_workers_and_shows_split_columns_and_ranges(mo
     assert "TEST 1h in-sample 2025-01-01 00:00 to 2025-01-01 23:00 UTC" in out
     assert "TEST 1h out-of-sample 2025-01-02 00:00 to 2025-01-02 23:00 UTC" in out
     assert "OOS Return" in out and "Spanning" in out
+    assert re.search(r"(?<!OOS )Return / DD +Profit Factor", out) and re.search(r"OOS Return / DD +OOS Profit Factor", out)
 
 
 def test_run_without_split_flags_sends_no_cutoff_and_shows_no_split_columns(monkeypatch, tmp_path, capsys, test_asset_cfg):
@@ -898,6 +901,7 @@ def test_selection_flags_default_off_and_map_to_config(monkeypatch):
     monkeypatch.setattr(sys, "argv", argv)
     cli.main()
     assert (configs[0].select_by, configs[0].select_top) == ("sharpe", 3)
+    assert cli.parser().parse_args(["--strategies", "ema50", "--select_by", "profit_factor"]).select_by == "profit_factor"
     with pytest.raises(SystemExit):
         cli.parser().parse_args(["--strategies", "ema50", "--select_by", "profit"])
 

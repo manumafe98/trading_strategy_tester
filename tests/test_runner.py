@@ -456,9 +456,10 @@ def test_split_row_counts_in_sample_trades_by_entry_and_pairs_oos_metrics(monkey
 
     assert (row["Trades"], row["OOS Trades"], row["Spanning"]) == (1, 2, 0)
     assert row["W"] == (1, 1)
-    for column, source in (("OOS Return", "Return"), ("OOS Sharpe", "Sharpe Ratio")):
+    for column, source in (("OOS Return", "Return"), ("OOS Sharpe", "Sharpe Ratio"), ("OOS Profit Factor", "Profit Factor")):
         assert row[column] == (row["OOS Gross"][source], row["OOS Net"][source])
-    assert row["Return"] == (row["Gross"]["Return"], row["Net"]["Return"])
+    for column in ("Return", "Profit Factor"):
+        assert row[column] == (row["Gross"][column], row["Net"][column])
     assert len(decode_analytics(row["_analytics"])["trades"]) == 3
 
 
@@ -473,7 +474,7 @@ def test_split_row_scores_are_the_unrounded_in_and_out_of_sample_metrics_net_wit
     row = runner.run_variants(_task(data, tmp_path, cost_asset_cfg, with_costs=with_costs, oos_cutoff=3))[0]
 
     scores = row["_scores"]
-    for column in ("Return", "Max DD", "Sharpe Ratio", "Return / DD"):
+    for column in ("Return", "Max DD", "Sharpe Ratio", "Return / DD", "Profit Factor"):
         oos_column = "OOS Sharpe" if column == "Sharpe Ratio" else f"OOS {column}"
         assert round(scores[column], 2) == pytest.approx(row[basis][column], nan_ok=True)
         assert round(scores[oos_column], 2) == pytest.approx(row[f"OOS {basis}"][column], nan_ok=True)

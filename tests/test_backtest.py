@@ -358,6 +358,47 @@ def test_each_exit_books_its_share_of_the_entry_costs_and_its_own_exit_costs(cos
     assert (metrics["Scores"]["Gross"]["Return"], metrics["Scores"]["Net"]["Return"]) == pytest.approx((-0.34, -0.874))
 
 
+def _losing_partial_winning_losing_trades(cfg, **overrides):
+    data = _bars(
+        [100.0] * 4, [100.0, 101.1, 99.5, 100.5], [100.5, 100.5, 98.5, 99.0],
+        [100.0] * 4, [100.0, 103.5, 100.0, 103.0],
+        [100.0] * 4, [100.0, 100.0, 98.0, 98.0], [100.0] * 4,
+    )
+    signals = [{"time": data.index[i], "side": "long", "entry": 100.0, "stop": 99.0} for i in (0, 3, 5)]
+    return _run(data, signals, cfg, exit_mode="partial", risk_reward_ratio=3, **overrides)
+
+
+def test_profit_factor_is_winning_trade_pnl_over_losing_trade_pnl_gross_and_net(cost_asset_cfg):
+    metrics, trades = _losing_partial_winning_losing_trades(cost_asset_cfg, with_costs=True)
+
+    assert [trade["gross_pnl"] for trade in trades] == pytest.approx([-34.0, 198.0, -100.0])
+    assert [trade["net_pnl"] for trade in trades] == pytest.approx([-87.4, 158.4, -160.0])
+    assert metrics["Scores"]["Gross"]["Profit Factor"] == pytest.approx(198.0 / 134.0)
+    assert metrics["Scores"]["Net"]["Profit Factor"] == pytest.approx(158.4 / 247.4)
+    assert (metrics["Gross"]["Profit Factor"], metrics["Net"]["Profit Factor"]) == (1.48, 0.64)
+    assert metrics["Profit Factor"] == 0.64
+
+
+def test_profit_factor_of_each_period_counts_trades_by_entry_bar(cost_asset_cfg):
+    metrics, _trades = _losing_partial_winning_losing_trades(cost_asset_cfg, with_costs=True, oos_cutoff=4)
+
+    assert metrics["Spanning"] == 1
+    assert metrics["Scores"]["Gross"]["Profit Factor"] == pytest.approx(198.0 / 34.0)
+    assert metrics["Scores"]["Net"]["Profit Factor"] == pytest.approx(158.4 / 87.4)
+    assert metrics["OOS Scores"]["Gross"]["Profit Factor"] == metrics["OOS Scores"]["Net"]["Profit Factor"] == 0.0
+    assert (metrics["OOS Gross"]["Profit Factor"], metrics["OOS Net"]["Profit Factor"]) == (0.0, 0.0)
+    assert metrics["OOS Profit Factor"] == 0.0
+
+
+def test_profit_factor_is_undefined_without_losing_trades(test_asset_cfg):
+    data = _bars([100.0] * 4, [100.0, 101.5, 99.5, 101.0])
+    only_winning, _trades = _run(data, [{"time": data.index[0], "side": "long", "entry": 100.0, "stop": 99.0}], test_asset_cfg)
+    no_trades, _trades = _run(data, [], test_asset_cfg)
+
+    assert math.isnan(only_winning["Profit Factor"]) and math.isnan(only_winning["Scores"]["Gross"]["Profit Factor"])
+    assert math.isnan(no_trades["Profit Factor"])
+
+
 def test_scores_are_unrounded_for_each_period_and_round_to_the_displayed_values(cost_asset_cfg):
     data = _bars([100.0] * 4, [100.0, 101.1, 99.5, 100.6], [100.6] * 4, [100.6] * 4)
     signals = [{"time": data.index[0], "side": "long", "entry": 100.0, "stop": 99.0}]
@@ -876,8 +917,8 @@ def test_make_metrics_reports_net_curve_only_with_costs():
     gross = np.array([100.0, 110.0, 99.0, 121.0])
     net = np.array([100.0, 105.0])
 
-    without_costs = backtest.make_metrics("TEST", "1h", "test", gross, net, False, np.array([1]), 4)
-    with_costs = backtest.make_metrics("TEST", "1h", "test", gross, net, True, np.array([1]), 4)
+    without_costs = backtest.make_metrics("TEST", "1h", "test", gross, net, [], False, np.array([1]), 4)
+    with_costs = backtest.make_metrics("TEST", "1h", "test", gross, net, [], True, np.array([1]), 4)
 
     assert without_costs["Net"] == without_costs["Gross"]
     assert without_costs["Return"] == 21.0
@@ -896,7 +937,7 @@ def test_result_columns_follow_operation_and_session():
 
 def test_result_columns_append_split_columns_only_in_split_mode():
     split_columns = [
-        "OOS Trades", "OOS Return", "OOS Max DD", "OOS Sharpe", "OOS Return / DD", "IS Rank", "OOS Rank", "WFE", "Spanning", "Selected",
+        "OOS Trades", "OOS Return", "OOS Max DD", "OOS Sharpe", "OOS Return / DD", "OOS Profit Factor", "IS Rank", "OOS Rank", "WFE", "Spanning", "Selected",
     ]
     assert result_columns("all", split=True) == result_columns("all") + split_columns
     assert not set(split_columns) & set(result_columns("all", include_session=True))
@@ -1353,12 +1394,15 @@ def test_split_metrics_are_the_curve_metrics_of_each_slice_gross_and_net(cost_as
     def curve_metrics(curve):
         return {**_displayed(_curve_scores(np.array(curve, dtype=float), np.array([], dtype=int), 252)), "Sharpe Ratio": None}
 
+    def without_trade_metrics(name):
+        return {column: value for column, value in metrics[name].items() if column != "Profit Factor"} | {"Sharpe Ratio": None}
+
     for name in ("Gross", "Net", "OOS Gross", "OOS Net"):
         assert math.isnan(metrics[name]["Sharpe Ratio"])
-    assert {**metrics["Gross"], "Sharpe Ratio": None} == curve_metrics(gross[:5])
-    assert {**metrics["Net"], "Sharpe Ratio": None} == curve_metrics(net[:5])
-    assert {**metrics["OOS Gross"], "Sharpe Ratio": None} == curve_metrics(gross[4:])
-    assert {**metrics["OOS Net"], "Sharpe Ratio": None} == curve_metrics(net[4:])
+    assert without_trade_metrics("Gross") == curve_metrics(gross[:5])
+    assert without_trade_metrics("Net") == curve_metrics(net[:5])
+    assert without_trade_metrics("OOS Gross") == curve_metrics(gross[4:])
+    assert without_trade_metrics("OOS Net") == curve_metrics(net[4:])
     assert metrics["Return"] == metrics["Net"]["Return"] == -0.5
     assert metrics["OOS Return"] == metrics["OOS Net"]["Return"]
 

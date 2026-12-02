@@ -33,10 +33,13 @@ RESULTS_COLUMNS = (
     "Selected", "IS Rank", "Trades", "Win Rate", "Expectancy R", *FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN,
     "OOS Trades", *OOS_FINANCIAL_COLUMNS, "OOS Rank", "WFE", "Spanning",
 )
-RESULTS_EXTRA_COLUMNS = ("Sharpe Ratio", BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, "OOS Max DD", "OOS Sharpe", "WFE", "Spanning")
+RESULTS_EXTRA_COLUMNS = (
+    "Sharpe Ratio", "Profit Factor", BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, "OOS Max DD", "OOS Sharpe", "OOS Profit Factor", "WFE",
+    "Spanning",
+)
 HTML_LABELS = {"Sharpe Ratio": "Sharpe", ESTIMATED_ASK_COLUMN: "Estimated Ask"}
 LOWEST_FIRST_COLUMNS = ("Max DD", "OOS Max DD", "IS Rank", "OOS Rank")
-UNDEFINED_RATIO_COLUMNS = ("Sharpe Ratio", "Return / DD", "OOS Sharpe", "OOS Return / DD")
+UNDEFINED_RATIO_COLUMNS = ("Sharpe Ratio", "Return / DD", "Profit Factor", "OOS Sharpe", "OOS Return / DD", "OOS Profit Factor")
 TRADE_COUNTS_BY_DEPENDENT_COLUMN = {
     **dict.fromkeys(("Win Rate", "Expectancy R", *FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN), ("Trades",)),
     **dict.fromkeys(OOS_FINANCIAL_COLUMNS, ("OOS Trades",)),
@@ -172,7 +175,7 @@ def format_metric(column: str, value: MetricValue) -> str:
     if column in {"Return", "Max DD"}:
         prefix = "+" if column == "Return" and float(value) > 0 else ""
         return f"{prefix}{float(value):.2f}%"
-    if column in {"Return / DD", "Sharpe Ratio"}:
+    if column in {"Return / DD", "Sharpe Ratio", "Profit Factor"}:
         return f"{float(value):.2f}"
     if column == BREAK_EVEN_COLUMN:
         return f"{float(value):.2f}x"

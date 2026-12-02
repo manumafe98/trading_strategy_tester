@@ -34,7 +34,7 @@ __all__ = [
 IN_SAMPLE = "In-sample"
 OUT_OF_SAMPLE = "Out-of-sample"
 WHOLE_PERIOD = "Whole period"
-SELECT_BY = {"return_dd": "Return / DD", "sharpe": "Sharpe Ratio", "return": "Return"}
+SELECT_BY = {"return_dd": "Return / DD", "sharpe": "Sharpe Ratio", "return": "Return", "profit_factor": "Profit Factor"}
 
 
 @dataclass(frozen=True)

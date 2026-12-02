@@ -14,7 +14,7 @@ from .financing import NO_FINANCING, BarFinancing, FinancingSchedule, OpenTradeF
 from .models import OPERATIONS, AssetConfig, ExitReason, IntrabarRule, Side, StopDistanceLimits, TargetFill
 from .sessions import SessionSpec, session_exit_bars
 from .split import entered_in_sample, walk_forward_efficiency
-from .settings import BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, OOS_FINANCIAL_COLUMNS, SPLIT_COLUMNS
+from .settings import BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, SPLIT_COLUMNS
 from .utils import csv_items, decimal_places
 
 
@@ -741,15 +741,17 @@ def run_backtest(
     market_session_closes = np.flatnonzero(np.append(labels[1:] != labels[:-1], True)) + 1
     if oos_cutoff is None:
         return make_metrics(
-            asset, timeframe, strategy, gross_curve, net_curve, with_costs, market_session_closes, market_sessions_per_year,
+            asset, timeframe, strategy, gross_curve, net_curve, trades, with_costs, market_session_closes, market_sessions_per_year,
             discarded_signals,
         ), trades
+    in_sample_trades = [trade for trade in trades if entered_in_sample(trade, oos_cutoff)]
+    oos_trades = [trade for trade in trades if not entered_in_sample(trade, oos_cutoff)]
     metrics = make_metrics(
-        asset, timeframe, strategy, gross_curve[: oos_cutoff + 1], net_curve[: oos_cutoff + 1], with_costs,
+        asset, timeframe, strategy, gross_curve[: oos_cutoff + 1], net_curve[: oos_cutoff + 1], in_sample_trades, with_costs,
         market_session_closes[market_session_closes <= oos_cutoff], market_sessions_per_year, discarded_signals,
     )
     oos = make_metrics(
-        asset, timeframe, strategy, gross_curve[oos_cutoff:], net_curve[oos_cutoff:], with_costs,
+        asset, timeframe, strategy, gross_curve[oos_cutoff:], net_curve[oos_cutoff:], oos_trades, with_costs,
         market_session_closes[market_session_closes > oos_cutoff] - oos_cutoff, market_sessions_per_year,
     )
     metrics.update({column: oos[source] for column, source in OOS_FINANCIAL_COLUMNS.items()})
@@ -758,7 +760,7 @@ def run_backtest(
     metrics["OOS Scores"] = oos["Scores"]
     gross_wfe = walk_forward_efficiency(gross_curve, oos_cutoff, bars_per_year)
     metrics["WFE"] = (gross_wfe, walk_forward_efficiency(net_curve, oos_cutoff, bars_per_year)) if with_costs else gross_wfe
-    metrics["OOS Trades"] = sum(1 for trade in trades if not entered_in_sample(trade, oos_cutoff))
+    metrics["OOS Trades"] = len(oos_trades)
     metrics["Spanning"] = sum(1 for trade in trades if entered_in_sample(trade, oos_cutoff) and trade["exit_i"] >= oos_cutoff)
     return metrics, trades
 
@@ -793,6 +795,12 @@ def _curve_scores(equity_curve: np.ndarray, market_session_closes: np.ndarray, m
     }
 
 
+def _profit_factor(trades: list[dict], pnl: str) -> float:
+    won = sum(trade[pnl] for trade in trades if trade[pnl] > 0)
+    lost = -sum(trade[pnl] for trade in trades if trade[pnl] < 0)
+    return won / lost if lost else float("nan")
+
+
 def _displayed(scores: dict) -> dict:
     return {column: round(value, 2) for column, value in scores.items()}
 
@@ -803,15 +811,22 @@ def make_metrics(
     strategy: str,
     gross_equity_curve: np.ndarray,
     net_equity_curve: np.ndarray,
+    trades: list[dict],
     with_costs: bool,
     market_session_closes: np.ndarray,
     market_sessions_per_year: int,
     discarded_signals: int = 0,
 ) -> dict:
-    gross_scores = _curve_scores(gross_equity_curve, market_session_closes, market_sessions_per_year)
+    gross_scores = {
+        **_curve_scores(gross_equity_curve, market_session_closes, market_sessions_per_year),
+        "Profit Factor": _profit_factor(trades, "gross_pnl"),
+    }
     gross = _displayed(gross_scores)
     if with_costs:
-        net_scores = _curve_scores(net_equity_curve, market_session_closes, market_sessions_per_year)
+        net_scores = {
+            **_curve_scores(net_equity_curve, market_session_closes, market_sessions_per_year),
+            "Profit Factor": _profit_factor(trades, "net_pnl"),
+        }
         net = _displayed(net_scores)
     else:
         net_scores, net = gross_scores.copy(), gross.copy()
@@ -867,7 +882,7 @@ def result_columns(
     columns += ["RR", "Exit Mode", *(["Stop Distance"] if include_stop_distance else []), "Trades", "Discarded"]
     if operation == "all":
         columns += ["Long", "Short"]
-    columns += ["W", "BE", "L", "Win Rate", "Expectancy R", "Avg Duration", "Return", "Max DD", "Sharpe Ratio", "Return / DD"]
+    columns += ["W", "BE", "L", "Win Rate", "Expectancy R", "Avg Duration", *FINANCIAL_COLUMNS]
     if with_costs:
         columns.append(BREAK_EVEN_COLUMN)
     if include_estimated_ask:

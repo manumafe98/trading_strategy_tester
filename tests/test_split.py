@@ -72,14 +72,16 @@ def test_walk_forward_efficiency_is_blank_for_zero_or_negative_in_sample_return(
     assert math.isnan(walk_forward_efficiency(np.array(curve), 2, 2))
 
 
-SCORED_COLUMNS = ("Return", "Return / DD", "Sharpe Ratio", "OOS Return", "OOS Return / DD", "OOS Sharpe")
+SCORED_COLUMNS = (
+    "Return", "Return / DD", "Sharpe Ratio", "Profit Factor", "OOS Return", "OOS Return / DD", "OOS Sharpe", "OOS Profit Factor",
+)
 
 
 def _variants(rows):
     table = pd.DataFrame(
         [
             {"Strategy": strategy, "Asset": asset, "RR": rr, "Return": ret, "Return / DD": ret_dd, "Sharpe Ratio": sharpe,
-             "OOS Return": oos, "OOS Return / DD": oos, "OOS Sharpe": oos}
+             "Profit Factor": ret_dd, "OOS Return": oos, "OOS Return / DD": oos, "OOS Sharpe": oos, "OOS Profit Factor": oos}
             for strategy, asset, rr, ret, ret_dd, sharpe, oos in rows
         ]
     )
@@ -124,10 +126,15 @@ def test_rank_variants_keeps_table_order_on_equal_scores():
     assert ranked["Selected"].all()
 
 
-@pytest.mark.parametrize(("select_by", "column"), [("return_dd", "Return / DD"), ("sharpe", "Sharpe Ratio"), ("return", "Return")])
+@pytest.mark.parametrize(
+    ("select_by", "column"),
+    [("return_dd", "Return / DD"), ("sharpe", "Sharpe Ratio"), ("return", "Return"), ("profit_factor", "Profit Factor")],
+)
 def test_rank_variants_ranks_on_unrounded_scores_when_displayed_values_are_equal(select_by, column):
     table = _variants([("a", "MGC", "1", 1.0, 1.0, 1.0, 1.0), ("a", "MGC", "2", 1.0, 1.0, 1.0, 1.0)])
-    oos_column = {"Return / DD": "OOS Return / DD", "Sharpe Ratio": "OOS Sharpe", "Return": "OOS Return"}[column]
+    oos_column = {
+        "Return / DD": "OOS Return / DD", "Sharpe Ratio": "OOS Sharpe", "Return": "OOS Return", "Profit Factor": "OOS Profit Factor",
+    }[column]
     table["_scores"] = [
         {**table["_scores"][0], column: 1.004, oos_column: 0.996},
         {**table["_scores"][1], column: 1.005, oos_column: 0.995},
@@ -141,10 +148,11 @@ def test_rank_variants_ranks_on_unrounded_scores_when_displayed_values_are_equal
     assert list(ranked[column]) == [1.0, 1.0]
 
 
-def test_rank_variants_ranks_nan_last():
+@pytest.mark.parametrize("select_by", ["return_dd", "profit_factor"])
+def test_rank_variants_ranks_nan_last(select_by):
     table = _variants([("a", "MGC", "1", math.nan, math.nan, math.nan, math.nan), ("a", "MGC", "2", -5.0, -5.0, -5.0, -5.0)])
 
-    ranked = rank_variants(table, "return_dd", 1)
+    ranked = rank_variants(table, select_by, 1)
     assert list(zip(ranked["RR"], ranked["IS Rank"], ranked["OOS Rank"], ranked["Selected"])) == [
         ("2", 1, 1, True), ("1", 2, 2, False)
     ]
@@ -153,7 +161,7 @@ def test_rank_variants_ranks_nan_last():
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
-        ({"select_by": "profit"}, "select_by must be one of return_dd, sharpe, return, got: profit"),
+        ({"select_by": "profit"}, "select_by must be one of return_dd, sharpe, return, profit_factor, got: profit"),
         ({"select_top": 0}, "select_top must be a positive integer"),
         ({"select_top": -1}, "select_top must be a positive integer"),
         ({"select_top": 1.5}, "select_top must be a positive integer"),
