@@ -367,8 +367,7 @@ def run(config: RunConfig) -> None:
         if bias_methods:
             write_bias_html(table, result_path.parent, split=split_mode, with_costs=config.with_costs, min_trades=config.min_trades)
         if permutations:
-            variants_tried = table.groupby(["Strategy", "Asset"]).size().to_dict() if not table.empty else {}
-            write_permutation_html(result_path.parent, config, tuple(in_sample), variants_tried, permutation_results)
+            write_permutation_html(result_path.parent, config, tuple(in_sample), table, permutation_results)
     finally:
         status.close()
 
