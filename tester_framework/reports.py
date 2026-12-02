@@ -19,7 +19,9 @@ from .models import ExitReason, IntrabarRule, Side, TargetFill
 from .settings import (
     BREAK_EVEN_COLUMN, COST_PAIR_COLUMNS, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, RESULTS_DIR, ROOT, TRADES_DIR,
 )
-from .split import OUT_OF_SAMPLE, SELECT_BY, WHOLE_PERIOD, Split, entered_in_sample, selection_tags, split_tags, trades_by_period
+from .split import (
+    OUT_OF_SAMPLE, WHOLE_PERIOD, Split, entered_in_sample, ranking_tags, selection_tags, split_tags, trades_by_period,
+)
 from .strategy_params import format_param_value
 from .sessions import SESSION_PRESETS
 from .utils import clean_exit_name, net_value, variant_count, variant_parts
@@ -33,10 +35,13 @@ RESULTS_COLUMNS = (
     "Selected", "IS Rank", "Trades", "Win Rate", "Expectancy R", *FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN,
     "OOS Trades", *OOS_FINANCIAL_COLUMNS, "OOS Rank", "WFE", "Spanning",
 )
-RESULTS_EXTRA_COLUMNS = ("Sharpe Ratio", BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, "OOS Max DD", "OOS Sharpe", "WFE", "Spanning")
+RESULTS_EXTRA_COLUMNS = (
+    "Sharpe Ratio", "Profit Factor", BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, "OOS Max DD", "OOS Sharpe", "OOS Profit Factor", "WFE",
+    "Spanning",
+)
 HTML_LABELS = {"Sharpe Ratio": "Sharpe", ESTIMATED_ASK_COLUMN: "Estimated Ask"}
 LOWEST_FIRST_COLUMNS = ("Max DD", "OOS Max DD", "IS Rank", "OOS Rank")
-UNDEFINED_RATIO_COLUMNS = ("Sharpe Ratio", "Return / DD", "OOS Sharpe", "OOS Return / DD")
+UNDEFINED_RATIO_COLUMNS = ("Sharpe Ratio", "Return / DD", "Profit Factor", "OOS Sharpe", "OOS Return / DD", "OOS Profit Factor")
 TRADE_COUNTS_BY_DEPENDENT_COLUMN = {
     **dict.fromkeys(("Win Rate", "Expectancy R", *FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN), ("Trades",)),
     **dict.fromkeys(OOS_FINANCIAL_COLUMNS, ("OOS Trades",)),
@@ -172,7 +177,7 @@ def format_metric(column: str, value: MetricValue) -> str:
     if column in {"Return", "Max DD"}:
         prefix = "+" if column == "Return" and float(value) > 0 else ""
         return f"{prefix}{float(value):.2f}%"
-    if column in {"Return / DD", "Sharpe Ratio"}:
+    if column in {"Return / DD", "Sharpe Ratio", "Profit Factor"}:
         return f"{float(value):.2f}"
     if column == BREAK_EVEN_COLUMN:
         return f"{float(value):.2f}x"
@@ -685,11 +690,7 @@ def write_results_html(
     if splits:
         tags.extend(
             f'<span class="tag">{html_escape(tag)}</span>'
-            for tag in (
-                f"ranked by in-sample {SELECT_BY[config.select_by]}",
-                f"top {config.select_top} selected per strategy and asset",
-                variant_count(len(table)),
-            )
+            for tag in (*ranking_tags(config.select_by, config.select_top, config.min_trades), variant_count(len(table)))
         )
         tags.extend(f'<span class="tag">{html_escape(tag)}</span>' for tag in selection_tags(table))
     if config.trade_html == 0:

@@ -11,7 +11,7 @@ from tests.bundle_pages import attribute, has_class, header_cells, row_cells, so
 
 SPLIT = {
     "Trades": 40, "OOS Trades": 7, "OOS Return": -4.5, "OOS Max DD": 6.0, "OOS Sharpe": -1.0, "OOS Return / DD": -0.75,
-    "IS Rank": 1, "OOS Rank": 2, "WFE": 20.5, "Spanning": 2, "Selected": True, "Break-even Cost Multiplier": 1.5, "Estimated Ask Trades": 3.0,
+    "OOS Profit Factor": 0.8, "IS Rank": 1, "OOS Rank": 2, "WFE": 20.5, "Spanning": 2, "Selected": True, "Break-even Cost Multiplier": 1.5, "Estimated Ask Trades": 3.0,
 }
 
 COUNTS = {
@@ -56,18 +56,19 @@ def test_columns_follow_one_order_and_leave_out_the_ones_a_run_lacks(run_columns
     with_split_and_costs = run_columns(split=True, with_costs=True)
     assert [name.removesuffix(" Gross / Net") for name in with_split_and_costs] == [
         "Variant", "Selected", "IS Rank", "Trades", "Win Rate", "Expectancy R", "Return", "Max DD", "Sharpe", "Return / DD",
-        "Break-even Cost Multiplier", "Estimated Ask", "OOS Trades", "OOS Return", "OOS Max DD", "OOS Sharpe", "OOS Return / DD",
-        "OOS Rank", "WFE", "Spanning",
+        "Profit Factor", "Break-even Cost Multiplier", "Estimated Ask", "OOS Trades", "OOS Return", "OOS Max DD", "OOS Sharpe",
+        "OOS Return / DD", "OOS Profit Factor", "OOS Rank", "WFE", "Spanning",
     ]
     assert run_columns(split=True) == [
         "Variant", "Selected", "IS Rank", "Trades", "Win Rate", "Expectancy R", "Return", "Max DD", "Sharpe", "Return / DD",
-        "OOS Trades", "OOS Return", "OOS Max DD", "OOS Sharpe", "OOS Return / DD", "OOS Rank", "WFE", "Spanning",
+        "Profit Factor", "OOS Trades", "OOS Return", "OOS Max DD", "OOS Sharpe", "OOS Return / DD", "OOS Profit Factor", "OOS Rank", "WFE",
+        "Spanning",
     ]
     assert run_columns(with_costs=True) == [
         "Variant", "Trades", "Win Rate Gross / Net", "Expectancy R Gross / Net", "Return Gross / Net", "Max DD Gross / Net",
-        "Sharpe Gross / Net", "Return / DD Gross / Net", "Break-even Cost Multiplier", "Estimated Ask",
+        "Sharpe Gross / Net", "Return / DD Gross / Net", "Profit Factor Gross / Net", "Break-even Cost Multiplier", "Estimated Ask",
     ]
-    assert run_columns() == ["Variant", "Trades", "Win Rate", "Expectancy R", "Return", "Max DD", "Sharpe", "Return / DD"]
+    assert run_columns() == ["Variant", "Trades", "Win Rate", "Expectancy R", "Return", "Max DD", "Sharpe", "Return / DD", "Profit Factor"]
 
 
 def test_essential_keeps_the_same_columns_in_the_header_and_in_every_row(results_page):
@@ -201,11 +202,11 @@ def test_each_half_of_a_pair_takes_the_colour_of_its_own_value(results_page):
 
 
 def test_missing_values_are_empty_and_undefined_ratios_stay_na(results_page):
-    undefined = dict.fromkeys(("Sharpe Ratio", "Return / DD", "OOS Sharpe", "OOS Return / DD"), math.nan)
+    undefined = dict.fromkeys(("Sharpe Ratio", "Return / DD", "Profit Factor", "OOS Sharpe", "OOS Return / DD", "OOS Profit Factor"), math.nan)
     missing = dict.fromkeys(("Max DD", "OOS Return", "WFE", "Break-even Cost Multiplier", "Estimated Ask Trades"), math.nan)
     page = results_page(SPLIT | undefined | missing)
 
-    for column in ("Sharpe", "Return / DD", "OOS Sharpe", "OOS Return / DD"):
+    for column in ("Sharpe", "Return / DD", "Profit Factor", "OOS Sharpe", "OOS Return / DD", "OOS Profit Factor"):
         assert (texts(page, column), sort_values(page, column)) == (["N/A"], [""])
     for column in ("Max DD", "OOS Return", "WFE", "Break-even Cost Multiplier", "Estimated Ask"):
         assert (texts(page, column), sort_values(page, column)) == ([""], [""])
@@ -219,7 +220,9 @@ def test_without_in_sample_trades_the_in_sample_statistics_sort_as_blank(results
     page = results_page(SPLIT | COUNTS | {"Trades": 0, "Win Rate": 0.0, "Expectancy R": 0.0, "Return": 0.0, "Max DD": 0.0})
 
     assert texts(page, "Return") == ["0.00%"]
-    for column in ("Win Rate", "Expectancy R", "Return", "Max DD", "Sharpe", "Return / DD", "Break-even Cost Multiplier", "WFE"):
+    for column in (
+        "Win Rate", "Expectancy R", "Return", "Max DD", "Sharpe", "Return / DD", "Profit Factor", "Break-even Cost Multiplier", "WFE",
+    ):
         assert sort_values(page, column) == [""]
     for column in ("Trades", "OOS Trades", "OOS Return", "IS Rank", "Selected", "Spanning"):
         assert sort_values(page, column) != [""]
@@ -229,7 +232,7 @@ def test_without_out_of_sample_trades_the_out_of_sample_statistics_sort_as_blank
     page = results_page(SPLIT | COUNTS | {"OOS Trades": 0, "OOS Return": 0.0})
 
     assert texts(page, "OOS Return") == ["0.00%"]
-    for column in ("OOS Return", "OOS Max DD", "OOS Sharpe", "OOS Return / DD", "WFE"):
+    for column in ("OOS Return", "OOS Max DD", "OOS Sharpe", "OOS Return / DD", "OOS Profit Factor", "WFE"):
         assert sort_values(page, column) == [""]
     for column in ("OOS Trades", "Win Rate", "Expectancy R", "Return", "Max DD", "OOS Rank"):
         assert sort_values(page, column) != [""]

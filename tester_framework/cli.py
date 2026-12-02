@@ -57,6 +57,7 @@ class RunConfig:
     oos_fraction: float | None = None
     select_by: str | None = None
     select_top: int | None = None
+    min_trades: int | None = None
     target_fill: TargetFill = TargetFill.TICK_THROUGH
     intrabar: IntrabarRule = IntrabarRule.PATH
     strategy_params: str | None = None

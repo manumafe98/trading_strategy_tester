@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from tester_framework.split import oos_cutoff, rank_variants, selection_summary, walk_forward_efficiency
+from tester_framework.utils import net_value
 
 
 INDEX = pd.date_range("2025-01-06 00:00", periods=48, freq="h")
@@ -71,14 +72,22 @@ def test_walk_forward_efficiency_is_blank_for_zero_or_negative_in_sample_return(
     assert math.isnan(walk_forward_efficiency(np.array(curve), 2, 2))
 
 
+SCORED_COLUMNS = (
+    "Return", "Return / DD", "Sharpe Ratio", "Profit Factor", "OOS Return", "OOS Return / DD", "OOS Sharpe", "OOS Profit Factor",
+)
+
+
 def _variants(rows):
-    return pd.DataFrame(
+    table = pd.DataFrame(
         [
             {"Strategy": strategy, "Asset": asset, "RR": rr, "Return": ret, "Return / DD": ret_dd, "Sharpe Ratio": sharpe,
-             "OOS Return": oos, "OOS Return / DD": oos, "OOS Sharpe": oos}
+             "Profit Factor": ret_dd, "OOS Return": oos, "OOS Return / DD": oos, "OOS Sharpe": oos, "OOS Profit Factor": oos,
+             "Trades": 30}
             for strategy, asset, rr, ret, ret_dd, sharpe, oos in rows
         ]
     )
+    table["_scores"] = [{column: net_value(row[column]) for column in SCORED_COLUMNS} for _, row in table.iterrows()]
+    return table
 
 
 def test_rank_variants_ranks_each_strategy_and_asset_on_the_chosen_metric_and_sorts_by_is_rank():
@@ -92,17 +101,17 @@ def test_rank_variants_ranks_each_strategy_and_asset_on_the_chosen_metric_and_so
         ]
     )
 
-    by_return_dd = rank_variants(table, "return_dd", 2)
+    by_return_dd = rank_variants(table, "return_dd", 2, 30)
     assert list(zip(by_return_dd["Strategy"], by_return_dd["Asset"], by_return_dd["RR"], by_return_dd["IS Rank"])) == [
         ("a", "MGC", "2", 1), ("a", "MGC", "3", 2), ("a", "MGC", "1", 3), ("a", "MNQ", "1", 1), ("b", "MGC", "1", 1)
     ]
     assert list(by_return_dd["OOS Rank"]) == [3, 2, 1, 1, 1]
     assert list(by_return_dd["Selected"]) == [True, True, False, True, True]
-    assert list(rank_variants(table, "sharpe", 1)["RR"]) == ["3", "1", "2", "1", "1"]
-    assert list(rank_variants(table, "return", 1)["RR"]) == ["1", "2", "3", "1", "1"]
+    assert list(rank_variants(table, "sharpe", 1, 30)["RR"]) == ["3", "1", "2", "1", "1"]
+    assert list(rank_variants(table, "return", 1, 30)["RR"]) == ["1", "2", "3", "1", "1"]
 
 
-def test_rank_variants_uses_net_of_gross_net_pairs_and_keeps_table_order_on_ties():
+def test_rank_variants_keeps_table_order_on_equal_scores():
     table = _variants(
         [
             ("a", "MGC", "1", (9.0, 1.0), (9.0, 1.0), 0.0, (0.0, 2.0)),
@@ -111,26 +120,72 @@ def test_rank_variants_uses_net_of_gross_net_pairs_and_keeps_table_order_on_ties
         ]
     )
 
-    ranked = rank_variants(table, "return", 5)
+    ranked = rank_variants(table, "return", 5, 30)
     assert list(ranked["RR"]) == ["2", "3", "1"]
     assert list(ranked["IS Rank"]) == [1, 2, 3]
     assert list(ranked.sort_values("OOS Rank")["RR"]) == ["1", "2", "3"]
     assert ranked["Selected"].all()
 
 
-def test_rank_variants_ranks_nan_last():
+@pytest.mark.parametrize(
+    ("select_by", "column"),
+    [("return_dd", "Return / DD"), ("sharpe", "Sharpe Ratio"), ("return", "Return"), ("profit_factor", "Profit Factor")],
+)
+def test_rank_variants_ranks_on_unrounded_scores_when_displayed_values_are_equal(select_by, column):
+    table = _variants([("a", "MGC", "1", 1.0, 1.0, 1.0, 1.0), ("a", "MGC", "2", 1.0, 1.0, 1.0, 1.0)])
+    oos_column = {
+        "Return / DD": "OOS Return / DD", "Sharpe Ratio": "OOS Sharpe", "Return": "OOS Return", "Profit Factor": "OOS Profit Factor",
+    }[column]
+    table["_scores"] = [
+        {**table["_scores"][0], column: 1.004, oos_column: 0.996},
+        {**table["_scores"][1], column: 1.005, oos_column: 0.995},
+    ]
+
+    ranked = rank_variants(table, select_by, 1, 30)
+
+    assert list(zip(ranked["RR"], ranked["IS Rank"], ranked["OOS Rank"], ranked["Selected"])) == [
+        ("2", 1, 2, True), ("1", 2, 1, False)
+    ]
+    assert list(ranked[column]) == [1.0, 1.0]
+
+
+@pytest.mark.parametrize("select_by", ["return_dd", "profit_factor"])
+def test_rank_variants_ranks_nan_last(select_by):
     table = _variants([("a", "MGC", "1", math.nan, math.nan, math.nan, math.nan), ("a", "MGC", "2", -5.0, -5.0, -5.0, -5.0)])
 
-    ranked = rank_variants(table, "return_dd", 1)
+    ranked = rank_variants(table, select_by, 1, 30)
     assert list(zip(ranked["RR"], ranked["IS Rank"], ranked["OOS Rank"], ranked["Selected"])) == [
         ("2", 1, 1, True), ("1", 2, 2, False)
     ]
 
 
+def test_rank_variants_ranks_variants_below_the_trade_floor_after_every_eligible_one_and_never_selects_them():
+    table = _variants(
+        [
+            ("a", "MGC", "1", 9.0, 9.0, 9.0, 1.0),
+            ("a", "MGC", "2", 1.0, 1.0, 1.0, 9.0),
+            ("a", "MGC", "3", 5.0, 5.0, 5.0, 2.0),
+            ("a", "MGC", "4", 7.0, 7.0, 7.0, 3.0),
+            ("a", "MNQ", "1", 8.0, 8.0, 8.0, 4.0),
+        ]
+    )
+    table["Trades"] = [9, 10, 9, 10, 9]
+
+    ranked = rank_variants(table, "return_dd", 3, 10)
+
+    assert list(zip(ranked["Asset"], ranked["RR"], ranked["IS Rank"], ranked["Selected"])) == [
+        ("MGC", "4", 1, True), ("MGC", "2", 2, True), ("MGC", "1", 3, False), ("MGC", "3", 4, False), ("MNQ", "1", 1, False)
+    ]
+    assert list(ranked["OOS Rank"]) == [2, 1, 4, 3, 1]
+
+
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
-        ({"select_by": "profit"}, "select_by must be one of return_dd, sharpe, return, got: profit"),
+        ({"min_trades": 0}, "min_trades must be a positive integer"),
+        ({"min_trades": 1.5}, "min_trades must be a positive integer"),
+        ({"min_trades": True}, "min_trades must be a positive integer"),
+        ({"select_by": "profit"}, "select_by must be one of return_dd, sharpe, return, profit_factor, got: profit"),
         ({"select_top": 0}, "select_top must be a positive integer"),
         ({"select_top": -1}, "select_top must be a positive integer"),
         ({"select_top": 1.5}, "select_top must be a positive integer"),
@@ -141,7 +196,7 @@ def test_rank_variants_rejects_unknown_metric_and_non_positive_top(kwargs, messa
     table = _variants([("a", "MGC", "1", 1.0, 1.0, 1.0, 1.0)])
 
     with pytest.raises(ValueError, match=message):
-        rank_variants(table, **{"select_by": "return_dd", "select_top": 1, **kwargs})
+        rank_variants(table, **{"select_by": "return_dd", "select_top": 1, "min_trades": 30, **kwargs})
 
 
 @pytest.mark.parametrize("cutoff", [0, 3, 4, -1])

@@ -22,10 +22,12 @@ __all__ = [
     "entered_in_sample",
     "oos_cutoff",
     "rank_variants",
+    "ranking_tags",
     "selection_summary",
     "selection_tags",
     "split_tags",
     "trades_by_period",
+    "validate_min_trades",
     "validate_selection_args",
     "validate_split_args",
     "walk_forward_efficiency",
@@ -34,7 +36,7 @@ __all__ = [
 IN_SAMPLE = "In-sample"
 OUT_OF_SAMPLE = "Out-of-sample"
 WHOLE_PERIOD = "Whole period"
-SELECT_BY = {"return_dd": "Return / DD", "sharpe": "Sharpe Ratio", "return": "Return"}
+SELECT_BY = {"return_dd": "Return / DD", "sharpe": "Sharpe Ratio", "return": "Return", "profit_factor": "Profit Factor"}
 
 
 @dataclass(frozen=True)
@@ -110,11 +112,20 @@ def split_tags(split: Split) -> tuple[str, str]:
     return period("in-sample", split.in_sample), period("out-of-sample", split.out_of_sample)
 
 
+def _is_positive_integer(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
 def validate_selection_args(select_by: str, select_top: int) -> None:
     if select_by not in SELECT_BY:
         raise ValueError(f"--select_by must be one of {', '.join(SELECT_BY)}, got: {select_by}")
-    if isinstance(select_top, bool) or not isinstance(select_top, int) or select_top < 1:
+    if not _is_positive_integer(select_top):
         raise ValueError("--select_top must be a positive integer")
+
+
+def validate_min_trades(min_trades: int) -> None:
+    if not _is_positive_integer(min_trades):
+        raise ValueError("--min_trades must be a positive integer")
 
 
 def walk_forward_efficiency(curve: np.ndarray, cutoff: int, bars_per_year: int) -> float:
@@ -134,23 +145,36 @@ def walk_forward_efficiency(curve: np.ndarray, cutoff: int, bars_per_year: int) 
     return annualized(curve[cutoff], curve[-1], len(curve) - 1 - cutoff) / in_sample * 100
 
 
-def rank_variants(table: pd.DataFrame, select_by: str, select_top: int) -> pd.DataFrame:
+def rank_variants(table: pd.DataFrame, select_by: str, select_top: int, min_trades: int) -> pd.DataFrame:
     validate_selection_args(select_by, select_top)
+    validate_min_trades(min_trades)
     column = SELECT_BY[select_by]
     oos_column = next(oos for oos, source in OOS_FINANCIAL_COLUMNS.items() if source == column)
     table = table.copy()
     groups = ["Strategy", "Asset"]
+    eligible = table["Trades"] >= min_trades
 
-    def rank(source: str) -> pd.Series:
-        values = table[source].map(lambda value: float(net_value(value)))
-        ordered = values.sort_values(ascending=False, na_position="last", kind="stable")
-        return table.loc[ordered.index].groupby(groups, sort=False).cumcount().add(1).reindex(table.index)
+    def best_first(source: str) -> pd.Index:
+        values = table["_scores"].map(lambda scores: float(scores[source]))
+        return values.sort_values(ascending=False, na_position="last", kind="stable").index
 
-    table["IS Rank"] = rank(column)
-    table["OOS Rank"] = rank(oos_column)
-    table["Selected"] = table["IS Rank"] <= select_top
+    def rank(ordered: pd.Index) -> pd.Series:
+        return table.loc[ordered].groupby(groups, sort=False).cumcount().add(1).reindex(table.index)
+
+    eligible_first = eligible.loc[best_first(column)].sort_values(ascending=False, kind="stable").index
+    table["IS Rank"] = rank(eligible_first)
+    table["OOS Rank"] = rank(best_first(oos_column))
+    table["Selected"] = eligible & (table["IS Rank"] <= select_top)
     group_order = table.groupby(groups, sort=False).ngroup()
     return table.assign(_group=group_order).sort_values(["_group", "IS Rank"], kind="stable").drop(columns="_group")
+
+
+def ranking_tags(select_by: str, select_top: int, min_trades: int) -> list[str]:
+    return [
+        f"ranked by in-sample {SELECT_BY[select_by]}",
+        f"top {select_top} selected per strategy and asset",
+        f"trade floor {min_trades} in-sample trades",
+    ]
 
 
 def selection_summary(table: pd.DataFrame) -> list[dict]:

@@ -9,14 +9,18 @@ from .models import AssetConfig
 
 
 DEFAULT_TIMEFRAMES = ["1h"]
-FINANCIAL_COLUMNS = ("Return", "Max DD", "Sharpe Ratio", "Return / DD")
-OOS_FINANCIAL_COLUMNS = {"OOS Return": "Return", "OOS Max DD": "Max DD", "OOS Sharpe": "Sharpe Ratio", "OOS Return / DD": "Return / DD"}
+FINANCIAL_COLUMNS = ("Return", "Max DD", "Sharpe Ratio", "Return / DD", "Profit Factor")
+OOS_FINANCIAL_COLUMNS = {
+    "OOS Return": "Return", "OOS Max DD": "Max DD", "OOS Sharpe": "Sharpe Ratio", "OOS Return / DD": "Return / DD",
+    "OOS Profit Factor": "Profit Factor",
+}
 BREAK_EVEN_COLUMN = "Break-even Cost Multiplier"
 ESTIMATED_ASK_COLUMN = "Estimated Ask Trades"
 SPLIT_COLUMNS = ("OOS Trades", *OOS_FINANCIAL_COLUMNS, "IS Rank", "OOS Rank", "WFE", "Spanning", "Selected")
 COST_PAIR_COLUMNS = ("W", "BE", "L", "Win Rate", "Expectancy R", *FINANCIAL_COLUMNS, *OOS_FINANCIAL_COLUMNS, "WFE")
 DEFAULT_SELECT_BY = "return_dd"
 DEFAULT_SELECT_TOP = 5
+DEFAULT_MIN_TRADES = 30
 DEFAULT_MAX_VARIANTS = 2000
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG_DIR = ROOT / "config"

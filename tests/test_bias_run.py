@@ -18,7 +18,7 @@ from tester_framework.bias_selection import select_bias
 from tester_framework.cli import RunConfig
 from tester_framework.costs import DataSpread
 from tests.asset_costs import fixed_costs
-from tests.bundle_pages import header_cells, table_rows
+from tests.bundle_pages import header_cells, table_rows, variant_groups
 
 PERIOD_START = pd.Timestamp("2021-01-01")
 HISTORY_START = PERIOD_START - pd.Timedelta(hours=60)
@@ -348,7 +348,7 @@ def longs_in_the_first_half_of_each_hour(df, **_kwargs) -> pd.DataFrame:
 
 
 def in_sample_outcome(result):
-    selection = select_bias(result.rows[0]["_bias"])
+    selection = select_bias(result.rows[0]["_bias"], 30)
     chosen = selection.row and tuple(selection.row[column] for column in ("Method", "Bias TF", "Row"))
     statistics = [
         {column: value for column, value in row.items() if not column.lower().removeprefix("_").startswith("oos")}
@@ -426,6 +426,43 @@ def test_the_page_of_a_split_run_names_the_selected_bias_and_a_run_without_a_spl
     assert "Exploratory" in full_html and "Exploratory" not in split_html
     assert full_rows == without_out_of_sample(full_rows)
     assert int(split_rows[0]["Trades"]) < int(full_rows[0]["Trades"])
+
+
+@pytest.mark.parametrize(
+    ("min_trades", "selected", "heading"),
+    [
+        (None, [("15m", "vote", "With")], "Selected bias vote 15m With"),
+        (120, [("15m", "macd_hist", "With")], "Selected bias macd_hist 15m With"),
+        (1_000, [], "Selected bias none: too few trades"),
+    ],
+)
+def test_the_trade_floor_of_the_run_selects_the_bias_marks_the_rows_and_gives_the_selected_row_out_of_sample_values(
+    run, min_trades, selected, heading
+):
+    overrides = {"generate": longs_in_the_first_half_of_each_hour, "trade_html": 0, "bias": "vote,macd_hist"}
+
+    result = run(waves(), **overrides, oos_start=str(CUTOFF.date()), **({} if min_trades is None else {"min_trades": min_trades}))
+
+    rows = page_rows(result.bundle)
+    floor = min_trades or 30
+    assert labels([row for row in rows if row["Selection"] == "selected"]) == selected
+    assert out_of_sample_labels(rows) == ([("15m", "", "Baseline"), *selected] if selected else [])
+    assert [row["Selection"] == "too few trades" for row in rows] == [
+        row["Selection"] != "selected" and int(row["Trades"]) < floor for row in rows
+    ]
+    assert any(row["Selection"] == "too few trades" for row in rows)
+    ((shown, _),) = variant_groups((result.bundle / "bias.html").read_text(encoding="utf-8"))
+    assert heading in shown
+
+
+def test_the_trade_floor_without_a_split_only_marks_the_bias_rows(run):
+    overrides = {"generate": longs_in_the_first_half_of_each_hour, "trade_html": 0, "bias": "vote,macd_hist"}
+
+    rows = page_rows(run(waves(), **overrides, min_trades=120).bundle)
+
+    assert [row["Selection"] for row in rows] == ["too few trades" if int(row["Trades"]) < 120 else "" for row in rows]
+    assert "too few trades" in {row["Selection"] for row in rows}
+    assert rows == without_out_of_sample(rows)
 
 
 @pytest.mark.parametrize("with_costs", [False, True])

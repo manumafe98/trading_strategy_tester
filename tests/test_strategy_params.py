@@ -390,7 +390,8 @@ def test_split_mode_ranks_parameter_combinations_together_within_a_strategy_and_
 
     (table,) = tables
     assert list(table["IS Rank"]) == [1, 2, 3]
-    assert list(table["Selected"]) == [True, True, False]
+    assert list(table["Trades"]) == [0, 0, 0]
+    assert not table["Selected"].any()
     assert sorted(table["Params"]) == ["", "swing_length=10", "swing_length=30"]
 
 

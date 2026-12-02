@@ -122,7 +122,7 @@ def _bias_rows(
             out_of_sample.append(out_of_sample_statistics)
     if oos_cutoff is None:
         return rows
-    selection = select_bias(rows)
+    selection = select_bias(rows, task["min_trades"])
     return [row | values if row is selection.row or row is selection.baseline else row for row, values in zip(rows, out_of_sample)]
 
 
@@ -190,9 +190,13 @@ def _run_variant(
         row["Session"] = session
     row["Params"] = task["params_label"]
     row["_risk_pct"] = task["risk_pct"]
-    row["_sort_return"] = metrics["Net" if task["with_costs"] else "Gross"]["Return"]
+    basis = "Net" if task["with_costs"] else "Gross"
+    row["_scores"] = dict(row.pop("Scores")[basis])
+    row["_sort_return"] = row["_scores"]["Return"]
     if task["oos_cutoff"] is not None:
         row["_oos_cutoff"] = task["oos_cutoff"]
+        oos_scores = row.pop("OOS Scores")[basis]
+        row["_scores"].update({column: oos_scores[source] for column, source in OOS_FINANCIAL_COLUMNS.items()})
     row["_analytics"] = encode_analytics({"trades": trades})
     row["_strategy_metrics"] = custom_metrics
     row["_strategy_params"] = task["strategy_params"]

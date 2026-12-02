@@ -142,7 +142,7 @@ def test_gap_exits_are_marked_in_exit_cell_and_counted_per_variant(monkeypatch, 
             "timeframe": "1h", "low_timeframe": "1h", "operation": "all", "risk_pct": 1, "capital": 10_000,
             "with_costs": False, "time_period": "1d", "max_trades": None, "trade_html": 0,
             "session": None, "days": (), "months": (), "session_exit": False, "oos_cutoff": None,
-            "target_fill": "tick_through", "intrabar": "path", "strategy_params": {}, "params_label": "",
+            "target_fill": "tick_through", "intrabar": "path", "strategy_params": {}, "params_label": "", "min_trades": None,
         }
     )
     config = RunConfig(("ema50",), "TEST", "1h", None, "1d", "all", "3", "fixed,trailing", "1", 10_000, False, None)
@@ -178,7 +178,7 @@ def test_trade_chart_marks_gap_exit(monkeypatch, tmp_path, test_asset_cfg):
             "timeframe": "1h", "low_timeframe": "1h", "operation": "all", "risk_pct": 1, "capital": 10_000,
             "with_costs": False, "time_period": "1d", "max_trades": None, "trade_html": 1,
             "session": None, "days": (), "months": (), "session_exit": False, "oos_cutoff": None,
-            "target_fill": "tick_through", "intrabar": "path", "strategy_params": {}, "params_label": "",
+            "target_fill": "tick_through", "intrabar": "path", "strategy_params": {}, "params_label": "", "min_trades": None,
         }
     )
 
@@ -389,8 +389,9 @@ def _split_table():
                 "Strategy": "ema50", "Asset": "MGC", "High TF": "1h", "Low TF": "1h", "RR": "1", "Exit Mode": "fixed",
                 "Trades": 12, "Win Rate": (50.0, 41.67), "Expectancy R": (0.2, 0.1),
                 "Return": (2.0, 1.5), "Max DD": (1.0, 1.25), "Sharpe Ratio": (0.5, 0.25), "Return / DD": (2.0, 1.2),
+                "Profit Factor": (1.75, 1.5),
                 "OOS Trades": 7, "OOS Return": (-3.0, -4.5), "OOS Max DD": (5.0, 6.0), "OOS Sharpe": (math.nan, -1.0),
-                "OOS Return / DD": (-0.6, -0.75), "Spanning": 2, "WFE": (120.5, math.nan),
+                "OOS Return / DD": (-0.6, -0.75), "OOS Profit Factor": (math.nan, 0.5), "Spanning": 2, "WFE": (120.5, math.nan),
                 "IS Rank": 1, "OOS Rank": 2, "Selected": True,
                 "_analytics": {"trades": []}, "_strategy_metrics": {},
             }
@@ -402,7 +403,7 @@ def test_results_page_shows_split_columns_and_period_ranges_only_in_split_mode(m
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
     config = RunConfig(
         ("ema50",), "MGC", "1h", None, "2021", "all", "1", "fixed", "1", 10_000, True, None,
-        oos_start="2021-07-01", select_by="return_dd", select_top=5,
+        oos_start="2021-07-01", select_by="return_dd", select_top=5, min_trades=30,
     )
     index = pd.DatetimeIndex(["2021-01-03 23:00", "2021-06-30 20:00", "2021-07-01 22:00", "2021-12-30 21:00"])
     split = Split.from_index("MGC", "1h", index, 2)
@@ -413,12 +414,13 @@ def test_results_page_shows_split_columns_and_period_ranges_only_in_split_mode(m
     header_row = re.search(r"<thead><tr>(.*?)</tr></thead>", html, re.S).group(1)
     headers = list(header_cells(html))
     assert headers[:4] == ["Variant", "Selected", "IS Rank", "Trades"]
-    assert headers[-8:] == [
+    assert headers[-9:] == [
         "OOS Trades",
         "OOS Return Gross / Net",
         "OOS Max DD Gross / Net",
         "OOS Sharpe Gross / Net",
         "OOS Return / DD Gross / Net",
+        "OOS Profit Factor Gross / Net",
         "OOS Rank",
         "WFE Gross / Net",
         "Spanning",
@@ -437,6 +439,32 @@ def test_results_page_shows_split_columns_and_period_ranges_only_in_split_mode(m
     assert "ema50 MGC: Tried 1, OOS profitable 0/1 (0.0%), Equal-weight OOS -4.50%" in html
     assert "Tried" not in plain and "Equal-weight" not in plain
     assert "OOS" not in plain and "in-sample" not in plain and "selected per strategy" not in plain
+
+
+def test_results_page_shows_profit_factor_after_return_dd_outside_essential_with_undefined_as_na_sorting_blank(monkeypatch, tmp_path):
+    monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
+    config = RunConfig(
+        ("ema50",), "MGC", "1h", None, "2021", "all", "1", "fixed", "1", 10_000, True, None,
+        oos_start="2021-07-01", select_by="profit_factor", select_top=5,
+    )
+    index = pd.DatetimeIndex(["2021-01-03 23:00", "2021-06-30 20:00", "2021-07-01 22:00", "2021-12-30 21:00"])
+
+    html = reports.write_results_html(
+        _split_table(), config, result_columns("all", split=True), [Split.from_index("MGC", "1h", index, 2)]
+    ).read_text(encoding="utf-8")
+
+    headers = list(header_cells(html))
+    assert headers[headers.index("Return / DD Gross / Net") + 1] == "Profit Factor Gross / Net"
+    assert headers[headers.index("OOS Return / DD Gross / Net") + 1] == "OOS Profit Factor Gross / Net"
+    assert (
+        '<td class="extra" data-sort-value="1.5" data-gross-sort-value="1.75">'
+        '<span class="gross">1.75</span><span class="separator"> / </span><span class="net">1.50</span></td>'
+    ) in html
+    assert (
+        '<td class="extra" data-sort-value="0.5" data-gross-sort-value="">'
+        '<span class="gross">N/A</span><span class="separator"> / </span><span class="net">0.50</span></td>'
+    ) in html
+    assert "ranked by in-sample Profit Factor" in html
 
 
 def test_results_page_shows_the_break_even_cost_multiplier_unpaired_only_with_costs(monkeypatch, tmp_path):
@@ -470,11 +498,11 @@ def test_results_page_shows_estimated_ask_trades_as_a_whole_number(monkeypatch, 
     assert "Estimated Ask Trades" not in result_columns("all", with_costs=True)
 
 
-def test_results_page_header_names_the_chosen_ranking_metric_and_top_n(monkeypatch, tmp_path):
+def test_results_page_header_names_the_chosen_ranking_metric_top_n_and_trade_floor(monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
     config = RunConfig(
         ("ema50",), "MGC", "1h", None, "2021", "all", "1", "fixed", "1", 10_000, True, None,
-        oos_start="2021-07-01", select_by="sharpe", select_top=2,
+        oos_start="2021-07-01", select_by="sharpe", select_top=2, min_trades=12,
     )
     index = pd.DatetimeIndex(["2021-01-03 23:00", "2021-06-30 20:00", "2021-07-01 22:00", "2021-12-30 21:00"])
     table = pd.concat([_split_table(), _split_table()], ignore_index=True)
@@ -484,6 +512,7 @@ def test_results_page_header_names_the_chosen_ranking_metric_and_top_n(monkeypat
     text = html.read_text(encoding="utf-8")
     assert "ranked by in-sample Sharpe Ratio" in text
     assert "top 2 selected per strategy and asset" in text
+    assert "trade floor 12 in-sample trades" in text
     assert "2 variants" in text
 
 

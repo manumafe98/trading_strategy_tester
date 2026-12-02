@@ -25,10 +25,11 @@ from .reports import fill_rule_tags, format_metric, reset_output_dirs, write_res
 from .runner import batch_label, cache_data, run_variants
 from .sessions import SessionSpec, parse_sessions
 from .split import (
-    SELECT_BY, Split, oos_cutoff, rank_variants, selection_tags, split_tags, validate_selection_args, validate_split_args,
+    SELECT_BY, Split, oos_cutoff, rank_variants, ranking_tags, selection_tags, split_tags, validate_min_trades,
+    validate_selection_args, validate_split_args,
 )
 from .settings import (
-    DEFAULT_MAX_VARIANTS, DEFAULT_SELECT_BY, DEFAULT_SELECT_TOP, DEFAULT_TIMEFRAMES, ESTIMATED_ASK_COLUMN, TIMEFRAMES, load_assets,
+    DEFAULT_MAX_VARIANTS, DEFAULT_MIN_TRADES, DEFAULT_SELECT_BY, DEFAULT_SELECT_TOP, DEFAULT_TIMEFRAMES, ESTIMATED_ASK_COLUMN, TIMEFRAMES, load_assets,
 )
 from .strategy_loader import load_strategy
 from .strategy_params import combination_count, expand_strategy_params, params_label, strategy_param_values
@@ -310,6 +311,12 @@ def run(config: RunConfig) -> None:
         )
         validate_selection_args(config.select_by, config.select_top)
     bias_methods = parse_bias_methods(config.bias)
+    if config.min_trades is not None:
+        if not split_mode and not bias_methods:
+            raise ValueError("--min_trades needs --oos_start, --oos_fraction or --bias")
+        validate_min_trades(config.min_trades)
+    elif split_mode:
+        config = replace(config, min_trades=DEFAULT_MIN_TRADES)
     if config.trade_html is not None and (
         isinstance(config.trade_html, bool) or not isinstance(config.trade_html, int) or config.trade_html < 0
     ):
@@ -425,24 +432,27 @@ def run(config: RunConfig) -> None:
                                     strategy_params=params,
                                     params_label=params_label(defaults, params),
                                     bias=bias.get(timeframe, {}),
+                                    min_trades=config.min_trades,
                                 )
                             )
                     del data
 
                 read_local_csv.cache_clear()
                 status.update(phase="Backtesting", detail=f"{workers} workers | {asset}", total=task_count)
-                pending_tasks = iter(tasks)
-                active: dict[object, int] = {}
+                pending_tasks = enumerate(tasks)
+                active: dict[object, tuple[int, int]] = {}
+                batches: list[list[dict[str, object]]] = [[] for _ in tasks]
+                finished = len(rows)
 
                 def submit(slot: int) -> None:
                     try:
-                        task = next(pending_tasks)
+                        task_number, task = next(pending_tasks)
                     except StopIteration:
                         status.set_worker(slot, None)
                         return
                     started_at = perf_counter()
                     future = executor.submit(run_variants, task)
-                    active[future] = slot
+                    active[future] = slot, task_number
                     status.set_worker(slot, variant_label(task), started_at)
 
                 for slot in range(workers):
@@ -451,14 +461,16 @@ def run(config: RunConfig) -> None:
                     while active:
                         done, _ = wait(tuple(active), return_when=FIRST_COMPLETED)
                         for future in done:
-                            slot = active.pop(future)
-                            rows.extend(future.result())
-                            status.update(completed=len(rows))
+                            slot, task_number = active.pop(future)
+                            batches[task_number] = future.result()
+                            finished += len(batches[task_number])
+                            status.update(completed=finished)
                             submit(slot)
                 except BaseException:
                     for future in active:
                         future.cancel()
                     raise
+                rows.extend(row for batch in batches for row in batch)
 
         status.clear_workers()
         status.update(phase="Writing results", detail="console + html", completed=len(rows), total=task_count)
@@ -483,13 +495,13 @@ def run(config: RunConfig) -> None:
             table["_asset_order"] = table["Asset"].map(order)
             table = table.sort_values(["_strategy_order", "_asset_order", "_sort_return"], ascending=[True, True, False]).drop(columns=["_strategy_order", "_asset_order"])
             if split_mode:
-                table = rank_variants(table, config.select_by, config.select_top)
+                table = rank_variants(table, config.select_by, config.select_top, config.min_trades)
         console = table.reindex(columns=columns).copy()
         for column in console.columns:
             console[column] = console[column].map(lambda value, column=column: format_metric(column, value))
         result_path = write_results_html(table, config, columns, splits)
         if bias_methods:
-            write_bias_html(table, result_path.parent, split=split_mode, with_costs=config.with_costs)
+            write_bias_html(table, result_path.parent, split=split_mode, with_costs=config.with_costs, min_trades=config.min_trades)
     finally:
         status.close()
 
@@ -498,6 +510,8 @@ def run(config: RunConfig) -> None:
         print(" | ".join(fill_rules))
     for split in splits:
         print(" | ".join(split_tags(split)))
+    if splits:
+        print(" | ".join(ranking_tags(config.select_by, config.select_top, config.min_trades)))
     if splits and not table.empty:
         for tag in selection_tags(table):
             print(tag)
@@ -598,6 +612,12 @@ def parser() -> argparse.ArgumentParser:
         help=f"split mode: mark the top N in-sample variants per strategy and asset as selected (default {DEFAULT_SELECT_TOP})",
     )
     p.add_argument(
+        "--min_trades",
+        type=int,
+        metavar="N",
+        help=f"split mode or --bias: in-sample trades a variant needs to rank with the others and be selected, and a bias row needs to be selected (default {DEFAULT_MIN_TRADES})",
+    )
+    p.add_argument(
         "--trade_html",
         type=trade_html_count,
         metavar="N",
@@ -634,6 +654,7 @@ def main() -> None:
             oos_fraction=args.oos_fraction,
             select_by=args.select_by,
             select_top=args.select_top,
+            min_trades=args.min_trades,
             target_fill=TargetFill(args.target_fill),
             intrabar=IntrabarRule(args.intrabar),
             strategy_params=args.strategy_params,
