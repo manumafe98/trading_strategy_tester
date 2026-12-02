@@ -437,7 +437,7 @@ A split chooses a variant once. `--walk_forward TRAIN,STEP` repeats the choice t
 ```
 
 - Both lengths are positive whole months; a malformed value fails before data loads.
-- **Windows.** The first walk-forward window starts at the cutoff. Each later one starts at the first market session starting on or after the cutoff's date plus a whole number of steps, and the last one ends with the data; when the data ends before its full length it is kept and marked partial, the same way as the last out-of-sample quarter. Each training window starts at the first market session on or after its walk-forward window's start minus TRAIN months and ends just before it, so a later one can include out-of-sample bars already traded. A training length longer than the in-sample period is rejected. One cutoff and one set of windows are taken per asset, on the timeframe a permutation test would shuffle, and every low timeframe uses them.
+- **Windows.** The first walk-forward window starts at the cutoff. Each later one starts at the first market session starting on or after the cutoff's date plus a whole number of STEP months, and the last one ends with the data; when the data ends before its full length it is kept and marked partial, the same way as the last out-of-sample quarter. Each training window starts at the first market session on or after its walk-forward window's start minus TRAIN months and ends just before it, so a later one can include out-of-sample bars already traded. A training length longer than the in-sample period is rejected. One cutoff and one set of windows are taken per asset, on the timeframe a permutation test would shuffle, and every low timeframe uses them.
 - **Choice.** Each variant is still backtested once over the whole period, and its equity curve is cut at the windows. The training score is the `--select_by` metric (Net with `--with_costs`, Gross without, unrounded) of the training window's slice of the curve, which marks open trades at its last close. Profit factor counts only the training window's trades that also closed in it, so a choice never reads a later bar. `--min_trades` counts the trades entered in the training window. Each walk-forward window trades the variant with the highest training score among all variants of its strategy and asset, every low timeframe included, that reach the floor; a missing score ranks last and equal scores go to the variant ranked first in the results table. A window where no variant reaches the floor has no choice and no trades.
 - `--bias` is allowed and never changes the choices: they use the variants' normal results only.
 
@@ -445,7 +445,7 @@ A split chooses a variant once. `--walk_forward TRAIN,STEP` repeats the choice t
 
 `walk_forward.html`, linked from the results page, has a score row per strategy and asset (the score, the curve's figures, its trades and the count of trades open at a boundary), the curve drawn at each market session close, and a row per strategy, asset and walk-forward window: its market session dates, the training window's dates, the chosen variant or why there is none, and the chosen variant's return and Max DD in the window, from its curve slice, and the trades it entered there.
 
-**Overfitting.** The training and step lengths are a choice too: trying several and keeping the best walk-forward overfits them, as a sweep overfits its variants. Set them before seeing results and keep them.
+**Overfitting.** The training and walk-forward window lengths are a choice too: trying several and keeping the best walk-forward overfits them, as a sweep overfits its variants. Set them before seeing results and keep them.
 
 ### Walk-forward permutation test
 
@@ -460,7 +460,7 @@ A good walk-forward curve can be luck too. `--walk_forward_permutations N` runs 
 - The p-value is `(k + 1) / (N + 1)`. A permuted walk-forward without trades stays in N and is not in k; one whose undefined score comes with a profit is in k. There is no p-value, and the scorecard says why, when the real walk-forward has no trades or its score is undefined.
 - The run prints the backtests the test adds, the sweep's variants times N plus the real run, and warns below 100 permutations. Each permutation costs a full sweep, so N is usually smaller than in the in-sample test.
 
-`walk_forward_permutation.html`, linked from the results page, has a scorecard row per strategy and asset (the walk-forward's trades, the real score, the p-value or the reason there is none, N, scheme, seed, the training and step lengths and the out-of-sample period) and a histogram of the permuted scores with a line at the real one. It gives no verdict and marks no winner.
+`walk_forward_permutation.html`, linked from the results page, has a scorecard row per strategy and asset (the walk-forward's trades, the real score, the p-value or the reason there is none, N, scheme, seed, the training and walk-forward window lengths and the out-of-sample period) and a histogram of the permuted scores with a line at the real one. It gives no verdict and marks no winner.
 
 ## Strategy API
 

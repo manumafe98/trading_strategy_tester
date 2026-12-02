@@ -188,7 +188,7 @@ def test_changing_bars_after_a_window_starts_never_changes_its_choice(monkeypatc
 @pytest.mark.parametrize(
     ("end", "last_window"), [("2025-06-21", "2025-06-03 to 2025-06-20 (partial)"), ("2025-07-03", "2025-06-03 to 2025-07-02")]
 )
-def test_windows_start_at_the_cutoff_and_move_to_the_first_market_session_on_or_after_each_month_step(
+def test_windows_start_at_the_cutoff_and_move_to_the_first_market_session_on_or_after_each_walk_forward_window_length(
     monkeypatch, patched, end, last_window
 ):
     bars = trending_bars(end=end)
