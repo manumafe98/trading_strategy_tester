@@ -102,7 +102,8 @@ def test_best_score_on_in_sample_bars_matches_the_rank_1_variant(monkeypatch, pa
 
     assert list(scores) == [("test", "TEST")]
     expected = rank_1["_scores"][SELECT_BY[select_by]]
-    assert scores[("test", "TEST")] == expected or (math.isnan(expected) and math.isnan(scores[("test", "TEST")]))
+    score = scores[("test", "TEST")].score
+    assert score == expected or (math.isnan(expected) and math.isnan(score))
 
 
 def test_a_strategy_and_asset_without_an_eligible_variant_has_no_score(patched):
@@ -124,3 +125,28 @@ def test_the_search_writes_no_files(monkeypatch, patched):
 
     assert scores[("test", "TEST")] is not None
     assert list(patched.iterdir()) == []
+
+
+def rising_bars() -> pd.DataFrame:
+    index = pd.date_range("2025-01-01", "2025-01-08", freq="1h", inclusive="left")
+    closes = 100 + np.arange(1, len(index) + 1) * 0.5
+    opens = closes - 0.5
+    return pd.DataFrame({"open": opens, "high": closes + 0.2, "low": opens - 0.2, "close": closes, "volume": 1}, index=index).round(1)
+
+
+def test_an_eligible_variant_that_made_money_without_a_score_is_marked(patched):
+    config = _config(oos_start=str(CUTOFF.date()), select_by="profit_factor", min_trades=1, risk_reward_ratio="1")
+
+    best = search.best_scores(config, {"TEST": {"1h": rising_bars()}})[("test", "TEST")]
+
+    assert math.isnan(best.score)
+    assert best.unscored_profit
+
+
+def test_a_variant_with_a_score_leaves_the_mark_off(patched):
+    config = _config(oos_start=str(CUTOFF.date()), select_by="return", min_trades=1, risk_reward_ratio="1")
+
+    best = search.best_scores(config, {"TEST": {"1h": rising_bars()}})[("test", "TEST")]
+
+    assert best.score > 0
+    assert not best.unscored_profit

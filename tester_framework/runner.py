@@ -223,14 +223,15 @@ def _signals(task: VariantBatchTask, strategy, strategy_data: pd.DataFrame, hook
     return filter_signals(signals, task["session"])
 
 
-def search_variants(task: VariantBatchTask, strategy, data: pd.DataFrame, score: str) -> list[tuple[int, float]]:
+def search_variants(task: VariantBatchTask, strategy, data: pd.DataFrame, score: str) -> list[tuple[int, float, float]]:
     strategy_data = data.iloc[:, : len(strategy_columns(data.columns))]
     signals = _signals(task, strategy, strategy_data, strategy_hook_params(task))
     basis = "Net" if task["with_costs"] else "Gross"
     results = []
     for risk_reward_ratio, exit_mode, stop_distance_limits in task["variants"]:
         metrics, trades = _backtest(task, data, signals, risk_reward_ratio, exit_mode, stop_distance_limits)
-        results.append((len(trades), metrics["Scores"][basis][score]))
+        scores = metrics["Scores"][basis]
+        results.append((len(trades), scores[score], scores["Return"]))
     return results
 
 

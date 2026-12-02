@@ -65,3 +65,6 @@ class RunConfig:
     max_variants: int = DEFAULT_MAX_VARIANTS
     stop_distance: str | None = None
     bias: str | None = None
+    permutations: int | None = None
+    permutation_scheme: str | None = None
+    permutation_seed: int | None = None

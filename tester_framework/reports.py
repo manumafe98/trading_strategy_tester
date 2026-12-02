@@ -704,6 +704,9 @@ def write_results_html(
         strategy=html_escape(strategy_label),
         tags="\n".join(tags),
         bias_link='<a class="details-link" href="bias.html">Bias</a>\n' if config.bias else "",
+        permutation_link=(
+            '<a class="details-link" href="in_sample_permutation.html">In-sample permutation test</a>\n' if config.permutations else ""
+        ),
         filters=render_filters(table, filter_specs),
         **filter_assets(),
         **assets,
