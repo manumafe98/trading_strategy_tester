@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import pandas as pd
@@ -20,8 +21,9 @@ from .types import OutOfSampleScore, VariantBatchTask
 
 
 __all__ = [
-    "OutOfSampleBars", "OutOfSamplePermutationJob", "OutOfSampleScore", "OutOfSampleScores", "attach_variant_tasks",
+    "LowTimeframeBars", "OutOfSampleBars", "OutOfSamplePermutationJob", "OutOfSampleScore", "OutOfSampleScores", "attach_variant_tasks",
     "out_of_sample_jobs", "out_of_sample_p_value", "out_of_sample_scores", "rank_one_tasks", "rank_one_variants", "scored",
+    "variants_with_bars", "whole_period", "whole_period_low_timeframe",
 ]
 
 VARIANT_TASK = "_variant_task"
@@ -49,7 +51,7 @@ class OutOfSamplePermutationJob:
 
 
 @dataclass(frozen=True)
-class _LowTimeframeBars:
+class LowTimeframeBars:
     data: pd.DataFrame
     financing: FinancingSchedule | None
     cutoff: int
@@ -77,43 +79,52 @@ def out_of_sample_jobs(
     return [OutOfSamplePermutationJob(config, bars, variants, number) for number in (None, *range(1, config.oos_permutations + 1))]
 
 
-def _whole_period(job: OutOfSamplePermutationJob, item: OutOfSampleBars, asset_cfg: AssetConfig) -> pd.DataFrame:
+def whole_period(config: RunConfig, number: int | None, item: OutOfSampleBars, asset_cfg: AssetConfig) -> pd.DataFrame:
     history = pd.read_pickle(item.path)
-    if job.number is None:
+    if number is None:
         return history
     anchored_on_last_in_sample_close = item.cutoff - 1
     return permuted_bars(
-        history, asset_cfg, start=anchored_on_last_in_sample_close, end=len(history), scheme=job.config.permutation_scheme,
-        seed=job.config.permutation_seed, asset=item.asset, number=job.number,
+        history, asset_cfg, start=anchored_on_last_in_sample_close, end=len(history), scheme=config.permutation_scheme,
+        seed=config.permutation_seed, asset=item.asset, number=number,
     )
 
 
-def _low_timeframe_bars(
-    job: OutOfSamplePermutationJob, item: OutOfSampleBars, asset_cfg: AssetConfig, history: pd.DataFrame, low_timeframe: str
-) -> _LowTimeframeBars:
+def whole_period_low_timeframe(
+    config: RunConfig, item: OutOfSampleBars, asset_cfg: AssetConfig, history: pd.DataFrame, low_timeframe: str
+) -> LowTimeframeBars:
     data = engine_frame(low_timeframe_bars(history, item.permuted_timeframe, low_timeframe, asset_cfg))
-    financing = load_financing(item.asset, asset_cfg, low_timeframe, data) if job.config.with_costs else None
-    return _LowTimeframeBars(data, financing, int(data.index.searchsorted(history.index[item.cutoff])))
+    financing = load_financing(item.asset, asset_cfg, low_timeframe, data) if config.with_costs else None
+    return LowTimeframeBars(data, financing, int(data.index.searchsorted(history.index[item.cutoff])))
+
+
+def variants_with_bars(
+    config: RunConfig, number: int | None, bars: tuple[OutOfSampleBars, ...], tasks: tuple[VariantBatchTask, ...]
+) -> Iterator[tuple[VariantBatchTask, LowTimeframeBars]]:
+    asset_configs = load_assets()
+    for item in bars:
+        asset_tasks = [task for task in tasks if task["asset"] == item.asset]
+        if not asset_tasks:
+            continue
+        asset_cfg = asset_configs[item.asset]
+        history = whole_period(config, number, item, asset_cfg)
+        bars_by_low_timeframe: dict[str, LowTimeframeBars] = {}
+        for task in asset_tasks:
+            low_timeframe = task["low_timeframe"]
+            if low_timeframe not in bars_by_low_timeframe:
+                bars_by_low_timeframe[low_timeframe] = whole_period_low_timeframe(config, item, asset_cfg, history, low_timeframe)
+            low_timeframe_bars = bars_by_low_timeframe[low_timeframe]
+            yield (
+                {**task, "asset_cfg": asset_cfg, "financing": low_timeframe_bars.financing, "oos_cutoff": low_timeframe_bars.cutoff},
+                low_timeframe_bars,
+            )
 
 
 def out_of_sample_scores(job: OutOfSamplePermutationJob) -> OutOfSampleScores:
-    asset_configs = load_assets()
     metric = SELECT_BY[selection_metric(job.config)]
     scores: OutOfSampleScores = {}
-    for item in job.bars:
-        variants = [task for task in job.variants if task["asset"] == item.asset]
-        if not variants:
-            continue
-        asset_cfg = asset_configs[item.asset]
-        history = _whole_period(job, item, asset_cfg)
-        bars_by_low_timeframe: dict[str, _LowTimeframeBars] = {}
-        for task in variants:
-            low_timeframe = task["low_timeframe"]
-            if low_timeframe not in bars_by_low_timeframe:
-                bars_by_low_timeframe[low_timeframe] = _low_timeframe_bars(job, item, asset_cfg, history, low_timeframe)
-            bars = bars_by_low_timeframe[low_timeframe]
-            task = {**task, "asset_cfg": asset_cfg, "financing": bars.financing, "oos_cutoff": bars.cutoff}
-            scores[task["strategy"], item.asset] = out_of_sample_results(task, load_strategy(task["strategy"]), bars.data, metric)
+    for task, bars in variants_with_bars(job.config, job.number, job.bars, job.variants):
+        scores[task["strategy"], task["asset"]] = out_of_sample_results(task, load_strategy(task["strategy"]), bars.data, metric)
     return scores
 
 

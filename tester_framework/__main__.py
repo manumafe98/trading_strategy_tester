@@ -40,6 +40,10 @@ from .settings import (
 from .strategy_loader import load_strategy
 from .types import VariantBatchTask
 from .utils import csv_items, variant_count
+from .walk_forward import WalkForwardWindow, walk_forward_windows, window_bars
+from .walk_forward_page import write_walk_forward_html
+from .walk_forward_permutation import permutation_tasks, variant_order, walk_forward_jobs, walk_forward_scores
+from .walk_forward_permutation_page import write_walk_forward_permutation_html
 
 __all__ = ["main", "parser", "run"]
 
@@ -288,7 +292,12 @@ def run(config: RunConfig) -> None:
     split_mode, bias_methods, task_count = sweep.split_mode, sweep.bias_methods, sweep.task_count
     permutations = config.permutations or 0
     oos_permutations = config.oos_permutations or 0
-    workers = worker_count(config.workers, max(sweep.batch_count, permutations + 1, oos_permutations + 1))
+    walk_forward = sweep.walk_forward
+    walk_forward_permutations = config.walk_forward_permutations or 0
+    windows: dict[str, tuple[WalkForwardWindow, ...]] = {}
+    workers = worker_count(
+        config.workers, max(sweep.batch_count, permutations + 1, oos_permutations + 1, walk_forward_permutations + 1)
+    )
     print(variant_count(task_count), file=sys.stderr)
     if permutations:
         backtests = task_count * (permutations + 1)
@@ -300,10 +309,17 @@ def run(config: RunConfig) -> None:
         print(f"out-of-sample permutation test: {oos_permutations} permutations, up to {backtests} more backtests", file=sys.stderr)
         if oos_permutations < COARSE_PERMUTATIONS:
             print(f"warning: fewer than {COARSE_PERMUTATIONS} out-of-sample permutations give a coarse p-value", file=sys.stderr)
+    if walk_forward_permutations:
+        backtests = task_count * (walk_forward_permutations + 1)
+        print(f"walk-forward permutation test: {walk_forward_permutations} permutations, {backtests} more backtests", file=sys.stderr)
+        if walk_forward_permutations < COARSE_PERMUTATIONS:
+            print(f"warning: fewer than {COARSE_PERMUTATIONS} walk-forward permutations give a coarse p-value", file=sys.stderr)
     in_sample: list[InSampleBars] = []
     out_of_sample: list[OutOfSampleBars] = []
     permutation_results: list[BestScores] = []
     out_of_sample_results: list[OutOfSampleScores] = []
+    walk_forward_tasks: list[VariantBatchTask] = []
+    walk_forward_results: list[OutOfSampleScores] = []
     rows = []
     splits: list[Split] = []
     outputs_reset = False
@@ -319,7 +335,7 @@ def run(config: RunConfig) -> None:
                 tasks: list[VariantBatchTask] = []
                 asset_cfg = asset_configs[asset]
                 split_point: dict[str, object] = {"oos_start": config.oos_start, "oos_fraction": config.oos_fraction}
-                if permutations or oos_permutations:
+                if permutations or oos_permutations or walk_forward:
                     low_timeframes = tuple(sweep.strategies_by_low_timeframe())
                     timeframe = permuted_timeframe(low_timeframes)
                     status.update(phase="Loading data", detail=f"{asset} {timeframe}", total=task_count)
@@ -327,8 +343,10 @@ def run(config: RunConfig) -> None:
                     bars_cutoff = split_cutoff(bars.index, asset, asset_cfg, timeframe, split_point) if split_mode else None
                     if permutations:
                         in_sample.append(keep_in_sample(bars, bars_cutoff, asset, timeframe, low_timeframes, cache_dir))
-                    if oos_permutations:
+                    if oos_permutations or walk_forward_permutations:
                         out_of_sample.append(keep_out_of_sample(bars, bars_cutoff, asset, timeframe, cache_dir))
+                    if walk_forward:
+                        windows[asset] = walk_forward_windows(bars.index, asset_cfg, bars_cutoff, walk_forward)
                     if bars_cutoff is not None:
                         split_point = cutoff_session(bars.index, bars_cutoff, asset_cfg)
                     del bars
@@ -349,7 +367,8 @@ def run(config: RunConfig) -> None:
                     data_cache = cache_data(data, cache_dir, cache_id)
                     cache_id += 1
                     tasks += sweep_tasks(
-                        sweep, asset, asset_cfg, data_timeframe, data_cache=data_cache, financing=financing, cutoff=cutoff, bias=bias
+                        sweep, asset, asset_cfg, data_timeframe, data_cache=data_cache, financing=financing, cutoff=cutoff, bias=bias,
+                        walk_forward=window_bars(data.index, asset_cfg, windows[asset]) if walk_forward else (),
                     )
                     del data
 
@@ -388,6 +407,8 @@ def run(config: RunConfig) -> None:
                     raise
                 if oos_permutations:
                     attach_variant_tasks(tasks, batches)
+                if walk_forward_permutations:
+                    walk_forward_tasks += permutation_tasks(tasks)
                 rows.extend(row for batch in batches for row in batch)
 
             if permutations:
@@ -403,6 +424,12 @@ def run(config: RunConfig) -> None:
                 status.update(phase="Permuting", detail=detail, completed=0, total=oos_permutations + 1)
                 jobs = out_of_sample_jobs(config, tuple(out_of_sample), rank_one_tasks(table, config))
                 out_of_sample_results = run_permutation_jobs(executor, out_of_sample_scores, jobs, status)
+            if walk_forward_permutations:
+                status.clear_workers()
+                detail = f"{workers} workers | {walk_forward_permutations} walk-forward permutations"
+                status.update(phase="Permuting", detail=detail, completed=0, total=walk_forward_permutations + 1)
+                jobs = walk_forward_jobs(config, tuple(out_of_sample), windows, tuple(walk_forward_tasks), variant_order(table))
+                walk_forward_results = run_permutation_jobs(executor, walk_forward_scores, jobs, status)
 
         status.clear_workers()
         status.update(phase="Writing results", detail="console + html", completed=len(rows), total=task_count)
@@ -429,6 +456,10 @@ def run(config: RunConfig) -> None:
             write_permutation_html(result_path.parent, config, tuple(in_sample), table, permutation_results)
         if oos_permutations:
             write_out_of_sample_permutation_html(result_path.parent, config, tuple(out_of_sample), table, out_of_sample_results)
+        if walk_forward:
+            write_walk_forward_html(result_path.parent, config, walk_forward, table, windows)
+        if walk_forward_permutations:
+            write_walk_forward_permutation_html(result_path.parent, config, walk_forward, tuple(out_of_sample), walk_forward_results)
     finally:
         status.close()
 
@@ -568,13 +599,30 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--permutation_scheme",
         choices=tuple(PERMUTATION_SCHEMES),
-        help=f"--permutations or --oos_permutations: which bars a permutation may swap (default {DEFAULT_PERMUTATION_SCHEME})",
+        help=f"--permutations, --oos_permutations or --walk_forward_permutations: which bars a permutation may swap (default {DEFAULT_PERMUTATION_SCHEME})",
     )
     p.add_argument(
         "--permutation_seed",
         type=int,
         metavar="SEED",
-        help=f"--permutations or --oos_permutations: seed that makes the permutations repeatable (default {DEFAULT_PERMUTATION_SEED})",
+        help=f"--permutations, --oos_permutations or --walk_forward_permutations: seed that makes the permutations repeatable (default {DEFAULT_PERMUTATION_SEED})",
+    )
+    p.add_argument(
+        "--walk_forward",
+        metavar="TRAIN,STEP",
+        help=(
+            "repeat the choice of variant through the out-of-sample period: choose on the TRAIN months before each "
+            "walk-forward window of STEP months; needs --oos_start or --oos_fraction (off by default)"
+        ),
+    )
+    p.add_argument(
+        "--walk_forward_permutations",
+        type=int,
+        metavar="N",
+        help=(
+            "run a walk-forward permutation test: N permutations of the out-of-sample period each repeat the whole "
+            "walk-forward; needs --walk_forward (off by default)"
+        ),
     )
     p.add_argument(
         "--trade_html",
@@ -625,6 +673,8 @@ def main() -> None:
             permutation_scheme=args.permutation_scheme,
             permutation_seed=args.permutation_seed,
             oos_permutations=args.oos_permutations,
+            walk_forward=args.walk_forward,
+            walk_forward_permutations=args.walk_forward_permutations,
         )
         run(config)
     except (FileNotFoundError, RuntimeError, ValueError) as exc:

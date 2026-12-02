@@ -8,6 +8,7 @@ import pandas as pd
 from .financing import FinancingSchedule
 from .models import AssetConfig, IntrabarRule, StopDistanceLimits, TargetFill
 from .sessions import SessionSpec
+from .walk_forward import WindowBars
 
 
 class VariantBatchTask(TypedDict):
@@ -37,6 +38,7 @@ class VariantBatchTask(TypedDict):
     params_label: str
     bias: NotRequired[dict[str, pd.DataFrame]]
     min_trades: int | None
+    walk_forward: NotRequired[tuple[WindowBars, ...]]
 
 
 @dataclass(frozen=True)

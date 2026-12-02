@@ -140,6 +140,22 @@ def analyze_trades(trades: list[dict], exit_mode: str, value_key: str = "realize
     }
 
 
+def daily_sharpe(closes: np.ndarray, market_sessions_per_year: int) -> float:
+    if len(closes) <= 2:
+        return float("nan")
+    returns = closes[1:] / closes[:-1] - 1
+    std = float(returns.std(ddof=1))
+    return math.sqrt(market_sessions_per_year) * float(returns.mean() / std) if math.isfinite(std) and std > 0 else float("nan")
+
+
+def profit_factor(won: float, lost: float) -> float:
+    return won / lost if lost else float("nan")
+
+
+def return_over_drawdown(total_return: float, max_dd: float) -> float:
+    return total_return / max_dd if max_dd else float("nan")
+
+
 def strategy_metrics(strategy, data, signals, trades, asset: str, timeframe: str, params: dict) -> dict:
     hook = getattr(strategy, "calculate_metrics", None)
     if not callable(hook):
@@ -153,6 +169,6 @@ def strategy_metrics(strategy, data, signals, trades, asset: str, timeframe: str
 
 
 __all__ = [
-    "analyze_trades", "break_even_cost_multiplier", "classify_outcome", "estimated_ask_trades", "format_duration", "period_stats",
-    "strategy_metrics", "trade_stats",
+    "analyze_trades", "break_even_cost_multiplier", "classify_outcome", "daily_sharpe", "estimated_ask_trades", "format_duration",
+    "period_stats", "profit_factor", "return_over_drawdown", "strategy_metrics", "trade_stats",
 ]

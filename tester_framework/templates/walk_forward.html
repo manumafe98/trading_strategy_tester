@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Walk-forward</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root { --bg:#090c0b; --surface:#0f1312; --surface2:#161c1a; --border:#1e2422; --border2:#283230; --text:#ddd8c2; --sub:#7c8c88; --dim:#4a5552; --gold:#f0bb34; }
+body { font-family:Inter,Segoe UI,Arial,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; min-height:100vh; }
+main { padding:24px 28px 28px; }
+a { color:var(--gold); text-decoration:none; }
+a:hover { text-decoration:underline; }
+.back { display:inline-block; margin-bottom:14px; font:12px Consolas,'Cascadia Mono',ui-monospace,monospace; }
+.hdr { margin-bottom:18px; padding-bottom:18px; border-bottom:1px solid var(--border); }
+h1 { font:600 24px Consolas,'Cascadia Mono',ui-monospace,monospace; }
+.strategy { margin-top:6px; color:var(--sub); font-size:14px; }
+$table_styles
+.data-table th:nth-child(-n+5), .data-table td:nth-child(-n+5) { text-align:left; }
+.rule { margin-bottom:14px; color:var(--sub); font-size:13px; }
+#scores th:nth-child(-n+5), #scores td:nth-child(-n+5) { text-align:right; }
+#scores th:nth-child(-n+2), #scores td:nth-child(-n+2) { text-align:left; }
+.curves { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr)); gap:16px; margin:16px 0 24px; }
+.curve { padding:12px; border:1px solid var(--border); background:var(--surface); }
+.curve svg { display:block; width:100%; height:auto; overflow:visible; }
+.curve .line { fill:none; stroke:var(--gold); stroke-width:1.5; }
+.curve text { fill:var(--sub); font:11px Consolas,'Cascadia Mono',ui-monospace,monospace; }
+.curve figcaption { margin-top:8px; color:var(--sub); font-size:13px; }
+@media (max-width:720px) { main { padding:24px 16px 28px; } h1 { font-size:19px; } }
+</style>
+</head>
+<body>
+<main>
+<a class="back" href="index.html">&larr; All results</a>
+<header class="hdr">
+<h1>Walk-forward</h1>
+<p class="strategy">$strategy</p>
+</header>
+<p class="rule">$score_rule</p>
+<div class="table-frame">
+<div class="table-box" role="region" aria-label="Walk-forward scores" tabindex="0">
+<table class="data-table" id="scores">
+<thead><tr>$score_columns</tr></thead>
+<tbody>
+$score_rows
+</tbody>
+</table>
+</div>
+</div>
+<div class="curves">
+$curves
+</div>
+<p class="rule">$rule</p>
+<div class="table-frame">
+<div class="table-box" role="region" aria-label="Walk-forward windows" tabindex="0">
+<table class="data-table" id="windows">
+<thead><tr>$columns</tr></thead>
+<tbody>
+$rows
+</tbody>
+</table>
+</div>
+</div>
+</main>
+</body>
+</html>

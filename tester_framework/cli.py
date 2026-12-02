@@ -69,3 +69,5 @@ class RunConfig:
     permutation_scheme: str | None = None
     permutation_seed: int | None = None
     oos_permutations: int | None = None
+    walk_forward: str | None = None
+    walk_forward_permutations: int | None = None

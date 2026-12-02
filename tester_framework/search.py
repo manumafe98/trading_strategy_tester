@@ -25,6 +25,7 @@ from .strategy_loader import load_strategy
 from .strategy_params import combination_count, expand_strategy_params, params_label, strategy_param_values
 from .types import VariantBatchTask
 from .utils import csv_items
+from .walk_forward import WindowBars, walk_forward_months
 
 
 __all__ = [
@@ -51,6 +52,7 @@ class Sweep:
     bias_methods: tuple[str, ...]
     batch_count: int
     task_count: int
+    walk_forward: tuple[int, int] | None = None
 
     @property
     def session_variants(self) -> list[SessionSpec | None]:
@@ -123,14 +125,22 @@ def _is_whole_number(value: object) -> bool:
 
 
 def validate_permutation_args(config: RunConfig) -> RunConfig:
-    for flag, count in (("--permutations", config.permutations), ("--oos_permutations", config.oos_permutations)):
+    counts = (
+        ("--permutations", config.permutations), ("--oos_permutations", config.oos_permutations),
+        ("--walk_forward_permutations", config.walk_forward_permutations),
+    )
+    for flag, count in counts:
         if count is not None and (not _is_whole_number(count) or count < 1):
             raise ValueError(f"{flag} must be a positive integer")
     if config.oos_permutations is not None and config.oos_start is None and config.oos_fraction is None:
         raise ValueError("--oos_permutations needs --oos_start or --oos_fraction")
-    if config.permutations is None and config.oos_permutations is None:
+    if config.walk_forward_permutations is not None and config.walk_forward is None:
+        raise ValueError("--walk_forward_permutations needs --walk_forward")
+    if all(count is None for _flag, count in counts):
         if config.permutation_scheme is not None or config.permutation_seed is not None:
-            raise ValueError("--permutation_scheme and --permutation_seed need --permutations or --oos_permutations")
+            raise ValueError(
+                "--permutation_scheme and --permutation_seed need --permutations, --oos_permutations or --walk_forward_permutations"
+            )
         return config
     scheme = DEFAULT_PERMUTATION_SCHEME if config.permutation_scheme is None else config.permutation_scheme
     if scheme not in PERMUTATION_SCHEMES:
@@ -188,6 +198,7 @@ def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: C
     if split_mode and config.max_trades is not None:
         raise ValueError("--max_trades cannot be combined with a split")
     config = validate_permutation_args(config)
+    walk_forward = walk_forward_months(config)
     permutation_test = config.permutations is not None
     if not split_mode and config.select_top is not None:
         raise ValueError("--select_top needs --oos_start or --oos_fraction")
@@ -243,7 +254,7 @@ def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: C
                 if high % low:
                     raise ValueError(f"{source}: low timeframe {low_timeframe} must divide high timeframe {timeframe} evenly")
                 strategy_high_low_timeframes.append((strategy_name, strategy, timeframe, low_timeframe))
-    if permutation_test or config.oos_permutations is not None:
+    if permutation_test or config.oos_permutations is not None or config.walk_forward_permutations is not None:
         permuted = permuted_timeframe(low_timeframe for *_, low_timeframe in strategy_high_low_timeframes)
         for asset in assets:
             if permuted not in asset_configs[asset].bars_per_year:
@@ -271,6 +282,7 @@ def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: C
         bias_methods=bias_methods,
         batch_count=asset_batch_count * len(assets),
         task_count=task_count,
+        walk_forward=walk_forward,
     )
 
 
@@ -284,6 +296,7 @@ def sweep_tasks(
     financing: FinancingSchedule | None,
     cutoff: int | None,
     bias: dict[str, dict[str, pd.DataFrame]],
+    walk_forward: tuple[WindowBars, ...] = (),
 ) -> list[VariantBatchTask]:
     config = sweep.config
     tasks = []
@@ -318,6 +331,7 @@ def sweep_tasks(
                     params_label=params_label(defaults, params),
                     bias=bias.get(timeframe, {}),
                     min_trades=config.min_trades,
+                    walk_forward=walk_forward,
                 )
             )
     return tasks
