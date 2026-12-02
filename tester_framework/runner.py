@@ -19,6 +19,7 @@ from .split import entered_in_sample
 from .strategy_loader import load_strategy
 from .types import OutOfSampleScore, VariantBatchTask
 from .utils import variant_parts
+from .walk_forward import WindowSlice
 
 CHARTS_PER_PLOTLY_GC = 100
 ENGINE_ONLY_COLUMNS = [*ASK_COLUMNS, ASK_ESTIMATED]
@@ -259,6 +260,14 @@ def out_of_sample_results(task: VariantBatchTask, strategy, data: pd.DataFrame, 
     return OutOfSampleScore(trade_count, scores[score], scores["Return"])
 
 
+def walk_forward_slices(task: VariantBatchTask, strategy, data: pd.DataFrame) -> list[tuple[WindowSlice, ...]]:
+    strategy_data = data.iloc[:, : len(strategy_columns(data.columns))]
+    signals = _signals(task, strategy, strategy_data, strategy_hook_params(task))
+    return [
+        _backtest(task, data, signals, *variant, with_walk_forward=True)[0]["Walk-forward"] for variant in task["variants"]
+    ]
+
+
 def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
     values = index_values = data = strategy_data = signals = bias_groups = None
     label = batch_label(task)
@@ -304,4 +313,4 @@ def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
         values = index_values = data = strategy_data = signals = bias_groups = None
 
 
-__all__ = ["batch_label", "cache_data", "engine_frame", "out_of_sample_results", "run_variants", "search_variants"]
+__all__ = ["batch_label", "cache_data", "engine_frame", "out_of_sample_results", "run_variants", "search_variants", "walk_forward_slices"]

@@ -46,7 +46,10 @@ def _config(**overrides) -> RunConfig:
         ({"oos_permutations": 0, "oos_fraction": 0.3}, "--oos_permutations must be a positive integer"),
         ({"oos_permutations": 10, "oos_fraction": 0.3, "permutation_scheme": "dice"}, "--permutation_scheme must be one of"),
         ({"oos_permutations": 10, "oos_fraction": 0.3, "permutation_seed": -1}, "--permutation_seed must be a non-negative integer"),
-        ({"permutation_seed": 3}, "--permutation_scheme and --permutation_seed need --permutations or --oos_permutations"),
+        (
+            {"permutation_seed": 3},
+            "--permutation_scheme and --permutation_seed need --permutations, --oos_permutations or --walk_forward_permutations",
+        ),
         (
             {"oos_permutations": 10, "oos_fraction": 0.3, "low_timeframe": "10m,15m"},
             "Missing bars_per_year for TEST 5m, the permuted timeframe",

@@ -653,6 +653,7 @@ def _detail_links(config: RunConfig) -> str:
         (config.permutations, "in_sample_permutation.html", "In-sample permutation test"),
         (config.oos_permutations, "out_of_sample_permutation.html", "Out-of-sample permutation test"),
         (config.walk_forward, "walk_forward.html", "Walk-forward"),
+        (config.walk_forward_permutations, "walk_forward_permutation.html", "Walk-forward permutation test"),
     )
     return "".join(f'<a class="details-link" href="{page}">{label}</a>\n' for written, page, label in pages if written)
 

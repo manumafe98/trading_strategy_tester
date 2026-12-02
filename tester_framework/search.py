@@ -125,14 +125,22 @@ def _is_whole_number(value: object) -> bool:
 
 
 def validate_permutation_args(config: RunConfig) -> RunConfig:
-    for flag, count in (("--permutations", config.permutations), ("--oos_permutations", config.oos_permutations)):
+    counts = (
+        ("--permutations", config.permutations), ("--oos_permutations", config.oos_permutations),
+        ("--walk_forward_permutations", config.walk_forward_permutations),
+    )
+    for flag, count in counts:
         if count is not None and (not _is_whole_number(count) or count < 1):
             raise ValueError(f"{flag} must be a positive integer")
     if config.oos_permutations is not None and config.oos_start is None and config.oos_fraction is None:
         raise ValueError("--oos_permutations needs --oos_start or --oos_fraction")
-    if config.permutations is None and config.oos_permutations is None:
+    if config.walk_forward_permutations is not None and config.walk_forward is None:
+        raise ValueError("--walk_forward_permutations needs --walk_forward")
+    if all(count is None for _flag, count in counts):
         if config.permutation_scheme is not None or config.permutation_seed is not None:
-            raise ValueError("--permutation_scheme and --permutation_seed need --permutations or --oos_permutations")
+            raise ValueError(
+                "--permutation_scheme and --permutation_seed need --permutations, --oos_permutations or --walk_forward_permutations"
+            )
         return config
     scheme = DEFAULT_PERMUTATION_SCHEME if config.permutation_scheme is None else config.permutation_scheme
     if scheme not in PERMUTATION_SCHEMES:
@@ -246,7 +254,7 @@ def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: C
                 if high % low:
                     raise ValueError(f"{source}: low timeframe {low_timeframe} must divide high timeframe {timeframe} evenly")
                 strategy_high_low_timeframes.append((strategy_name, strategy, timeframe, low_timeframe))
-    if permutation_test or config.oos_permutations is not None:
+    if permutation_test or config.oos_permutations is not None or config.walk_forward_permutations is not None:
         permuted = permuted_timeframe(low_timeframe for *_, low_timeframe in strategy_high_low_timeframes)
         for asset in assets:
             if permuted not in asset_configs[asset].bars_per_year:
