@@ -18,8 +18,10 @@ import tester_framework.search as search
 from tester_framework.cli import RunConfig
 from tester_framework.out_of_sample_permutation import OutOfSampleScore
 from tests.bundle_pages import table_rows, text_of
-from tester_framework.data import resample_data
+from tester_framework.costs import DataSpread
+from tester_framework.data import ASK_COLUMNS, resample_data
 from tester_framework.settings import TIMEFRAMES
+from tests.asset_costs import fixed_costs
 from tests.test_in_sample_permutation import _InlineExecutor, half_hour_history, histogram, longs_every_six_hours, wandering_bars
 
 CUTOFF = "2025-01-08"
@@ -259,7 +261,7 @@ def test_the_run_prints_the_backtests_it_adds_and_warns_below_100_permutations(m
     run_test(monkeypatch, patched, wandering_bars(), _split_config(strategies=("test", "other"), oos_permutations=count))
 
     errors = capsys.readouterr().err
-    assert f"out-of-sample permutation test: {count} permutations, {2 * (count + 1)} more backtests" in errors
+    assert f"out-of-sample permutation test: {count} permutations, up to {2 * (count + 1)} more backtests" in errors
     assert ("warning: fewer than 100 out-of-sample permutations give a coarse p-value" in errors) == warned
 
 
@@ -316,3 +318,36 @@ def test_a_real_run_without_a_p_value_draws_no_real_score_line(monkeypatch, patc
     assert "Real " not in figure
     assert histogram_counts(figure) == drawn
     assert f"{drawn} of 3 permutations drawn" in text_of(figure)
+
+
+def test_with_costs_a_bid_ask_asset_keeps_its_ask_prices_in_resampled_out_of_sample_permutation_bars(
+    monkeypatch, patched, test_asset_cfg
+):
+    strategy = SimpleNamespace(generate_signals=longs_every_six_hours, LOW_TIMEFRAME="1h")
+    asset_cfg = replace(
+        test_asset_cfg, costs=replace(fixed_costs(), spread=DataSpread.BID_ASK), bars_per_year={"30m": 3_432, "1h": 1_716, "1d": 252}
+    )
+    for module in (cli, runner, search, out_of_sample_permutation):
+        monkeypatch.setattr(module, "load_strategy", lambda _name: strategy)
+    for module in (cli, search, out_of_sample_permutation):
+        monkeypatch.setattr(module, "load_assets", lambda: {"TEST": asset_cfg})
+    history = half_hour_history()
+    history = history.assign(**{f"ask_{price}": history[price] + 0.1 for price in ("open", "high", "low", "close")})
+    monkeypatch.setattr(cli, "load_data", lambda _asset, cfg, timeframe, _period: resample_data(history, TIMEFRAMES[timeframe], cfg))
+    runs = recorded_runs(monkeypatch)
+    tables = []
+
+    def results_page(table, *_args):
+        tables.append(table)
+        return patched / "index.html"
+
+    monkeypatch.setattr(cli, "write_results_html", results_page)
+
+    cli.run(_config(oos_permutations=2, low_timeframe="30m,1h", oos_fraction=0.5, min_trades=1, with_costs=True))
+
+    assert [task["low_timeframe"] for task, _data in runs] == ["1h"] * 3
+    assert all(set(ASK_COLUMNS) <= set(data.columns) for _task, data in runs)
+    rows = table_rows((patched / PAGE).read_text(encoding="utf-8"), "scorecard")
+    (table,) = tables
+    rank_one = table[table["IS Rank"] == 1].iloc[0]
+    assert rows[0]["Real Return / DD"] == f"{rank_one['_scores']['OOS Return / DD']:.4f}"

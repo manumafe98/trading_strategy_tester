@@ -120,6 +120,23 @@ def test_rank_1_page_shows_out_of_sample_return_trades_and_expectancy_per_quarte
     ]
 
 
+def test_a_trade_crossing_a_quarter_boundary_counts_in_the_quarter_it_entered(run_bundle):
+    bars = with_reach(flat_bars(), highs=("2025-04-01 02:00",))
+
+    page = run_bundle(bars, longs_at("2025-03-31 22:00"))["1"]
+
+    assert [row[0:1] + row[2:] for row in quarter_rows(page)[1:3]] == [["2025 Q1 (partial)", "1", "+1.00R"], ["2025 Q2", "0", ""]]
+
+
+@pytest.mark.parametrize(
+    ("oos_start", "first_quarter"), [("2025-02-15", "2025 Q1 (partial)"), ("2025-01-01", "2025 Q1"), ("2025-04-01", "2025 Q2")]
+)
+def test_a_first_quarter_is_marked_partial_only_when_the_cutoff_falls_inside_it(run_bundle, oos_start, first_quarter):
+    page = run_bundle(with_reach(flat_bars(), highs=("2025-05-02 05:00",)), longs_at("2025-05-02 01:00"), oos_start=oos_start)["1"]
+
+    assert quarter_rows(page)[1][0] == first_quarter
+
+
 def test_only_the_is_rank_1_variant_page_shows_quarters(run_bundle):
     bars = with_reach(flat_bars(), highs=(SPANNING_WIN[1], WIN_ON_LAST_BAR_OF_Q2[1]), lows=(LOSS_ON_FIRST_BAR_OF_Q2[1],))
     pages = run_bundle(bars, longs_at(SPANNING_WIN[0], LOSS_ON_FIRST_BAR_OF_Q2[0], WIN_ON_LAST_BAR_OF_Q2[0]), risk_reward_ratio="1,2,3")
