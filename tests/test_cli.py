@@ -909,6 +909,10 @@ def test_selection_flags_default_off_and_map_to_config(monkeypatch):
         ({"select_top": 3}, "--select_by and --select_top need --oos_start or --oos_fraction"),
         ({"oos_fraction": 0.5, "select_top": 0}, "--select_top must be a positive integer"),
         ({"oos_fraction": 0.5, "select_top": -2}, "--select_top must be a positive integer"),
+        ({"min_trades": 30}, "--min_trades needs --oos_start or --oos_fraction"),
+        ({"oos_fraction": 0.5, "min_trades": 0}, "--min_trades must be a positive integer"),
+        ({"oos_fraction": 0.5, "min_trades": -3}, "--min_trades must be a positive integer"),
+        ({"oos_fraction": 0.5, "min_trades": 2.5}, "--min_trades must be a positive integer"),
     ],
 )
 def test_run_rejects_selection_flags_without_a_split_or_with_non_positive_top(monkeypatch, test_asset_cfg, overrides, message):
@@ -921,18 +925,29 @@ def test_run_rejects_selection_flags_without_a_split_or_with_non_positive_top(mo
         cli.run(_config(**overrides))
 
 
+def test_min_trades_flag_defaults_off_and_maps_to_config(monkeypatch):
+    assert cli.parser().parse_args(["--strategies", "ema50"]).min_trades is None
+    configs = []
+    monkeypatch.setattr(cli, "run", configs.append)
+    monkeypatch.setattr(sys, "argv", ["tester_framework", "--strategies", "ema50", "--oos_start", "2021-07-01", "--min_trades", "12"])
+    cli.main()
+    assert configs[0].min_trades == 12
+    with pytest.raises(SystemExit):
+        cli.parser().parse_args(["--strategies", "ema50", "--min_trades", "1.5"])
+
+
 def _scored(row):
     columns = ("Return", "Max DD", "Sharpe Ratio", "Return / DD", "OOS Return", "OOS Max DD", "OOS Sharpe", "OOS Return / DD")
     return row | {"_scores": {column: row[column] for column in columns}}
 
 
-def _ranked_rows(monkeypatch, returns):
+def _ranked_rows(monkeypatch, returns, trades=(30, 30, 30)):
     def fake_run_variants(task):
         rows = []
-        for (rr, mode, _limits), (ret, ret_dd, oos) in zip(task["variants"], returns):
+        for (rr, mode, _limits), (ret, ret_dd, oos), in_sample_trades in zip(task["variants"], returns, trades):
             rows.append(_scored({
                 "Strategy": task["strategy"], "Asset": task["asset"], "High TF": task["timeframe"], "RR": f"{rr:g}", "Exit Mode": mode,
-                "Return": ret, "Max DD": 1.0, "Sharpe Ratio": ret, "Return / DD": ret_dd, "_sort_return": ret,
+                "Return": ret, "Max DD": 1.0, "Sharpe Ratio": ret, "Return / DD": ret_dd, "_sort_return": ret, "Trades": in_sample_trades,
                 "OOS Trades": 1, "OOS Return": oos, "OOS Max DD": 1.0, "OOS Sharpe": oos, "OOS Return / DD": oos, "WFE": 50.0,
             }))
         return rows
@@ -964,6 +979,33 @@ def test_split_run_ranks_selects_and_sorts_variants_by_in_sample_rank(monkeypatc
     assert "test TEST: Tried 3, OOS profitable 3/3 (100.0%), Equal-weight OOS +2.00%" in out
 
 
+@pytest.mark.parametrize(("min_trades", "trades"), [({}, (29, 30, 31)), ({"min_trades": 2}, (1, 2, 3))])
+def test_split_run_ranks_variants_below_the_in_sample_trade_floor_last_and_selects_fewer(
+    monkeypatch, tmp_path, capsys, test_asset_cfg, min_trades, trades
+):
+    written = []
+    monkeypatch.setattr(cli, "load_assets", lambda: {"TEST": test_asset_cfg})
+    monkeypatch.setattr(cli, "load_strategy", lambda _name: SimpleNamespace(generate_signals=lambda *_args, **_kwargs: None))
+    monkeypatch.setattr(cli, "load_data", lambda *_args: _two_day_data())
+    monkeypatch.setattr(cli, "reset_output_dirs", lambda: None)
+    monkeypatch.setattr(cli, "ProcessPoolExecutor", _InlineExecutor)
+    monkeypatch.setattr(cli, "wait", lambda futures, **_kwargs: (set(futures), set()))
+    monkeypatch.setattr(cli, "write_results_html", lambda *args: written.append(args) or tmp_path / "results.html")
+    _ranked_rows(monkeypatch, [(3.0, 3.0, 2.0), (1.0, 1.0, 1.0), (2.0, 2.0, 3.0)], trades)
+
+    cli.run(_config(risk_reward_ratio="1,2,3", oos_start="2025-01-02", select_top=3, **min_trades))
+
+    table, config, _columns, _splits = written[0]
+    floor = min_trades.get("min_trades", 30)
+    assert config.min_trades == floor
+    assert list(zip(table["RR"], table["IS Rank"], table["OOS Rank"], table["Selected"])) == [
+        ("3", 1, 1, True), ("2", 2, 3, True), ("1", 3, 2, False)
+    ]
+    out = capsys.readouterr().out
+    assert f"trade floor {floor} in-sample trades" in out
+    assert "test TEST: Tried 3," in out
+
+
 def test_split_run_ranks_within_each_strategy_and_asset_with_nan_last_and_marks_the_top_n(
     monkeypatch, tmp_path, capsys, test_asset_cfg
 ):
@@ -977,7 +1019,7 @@ def test_split_run_ranks_within_each_strategy_and_asset_with_nan_last_and_marks_
         return [
             _scored({
                 "Strategy": task["strategy"], "Asset": task["asset"], "High TF": task["timeframe"], "RR": f"{rr:g}", "Exit Mode": mode,
-                "Return": 1.0, "Max DD": 1.0, "Sharpe Ratio": 1.0, "Return / DD": ret_dd, "_sort_return": 1.0,
+                "Return": 1.0, "Max DD": 1.0, "Sharpe Ratio": 1.0, "Return / DD": ret_dd, "_sort_return": 1.0, "Trades": 30,
                 "OOS Trades": 1, "OOS Return": 1.0, "OOS Max DD": 1.0, "OOS Sharpe": 1.0, "OOS Return / DD": oos, "WFE": 10.0 * rr,
             })
             for (rr, mode, _limits), (ret_dd, oos) in zip(task["variants"], values.get((task["strategy"], task["asset"]), []))

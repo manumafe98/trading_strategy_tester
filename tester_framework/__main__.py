@@ -25,10 +25,11 @@ from .reports import fill_rule_tags, format_metric, reset_output_dirs, write_res
 from .runner import batch_label, cache_data, run_variants
 from .sessions import SessionSpec, parse_sessions
 from .split import (
-    SELECT_BY, Split, oos_cutoff, rank_variants, selection_tags, split_tags, validate_selection_args, validate_split_args,
+    SELECT_BY, Split, oos_cutoff, rank_variants, ranking_tags, selection_tags, split_tags, validate_selection_args,
+    validate_split_args,
 )
 from .settings import (
-    DEFAULT_MAX_VARIANTS, DEFAULT_SELECT_BY, DEFAULT_SELECT_TOP, DEFAULT_TIMEFRAMES, ESTIMATED_ASK_COLUMN, TIMEFRAMES, load_assets,
+    DEFAULT_MAX_VARIANTS, DEFAULT_MIN_TRADES, DEFAULT_SELECT_BY, DEFAULT_SELECT_TOP, DEFAULT_TIMEFRAMES, ESTIMATED_ASK_COLUMN, TIMEFRAMES, load_assets,
 )
 from .strategy_loader import load_strategy
 from .strategy_params import combination_count, expand_strategy_params, params_label, strategy_param_values
@@ -302,13 +303,16 @@ def run(config: RunConfig) -> None:
         raise ValueError("--max_trades cannot be combined with a split")
     if not split_mode and (config.select_by is not None or config.select_top is not None):
         raise ValueError("--select_by and --select_top need --oos_start or --oos_fraction")
+    if not split_mode and config.min_trades is not None:
+        raise ValueError("--min_trades needs --oos_start or --oos_fraction")
     if split_mode:
         config = replace(
             config,
             select_by=DEFAULT_SELECT_BY if config.select_by is None else config.select_by,
             select_top=DEFAULT_SELECT_TOP if config.select_top is None else config.select_top,
+            min_trades=DEFAULT_MIN_TRADES if config.min_trades is None else config.min_trades,
         )
-        validate_selection_args(config.select_by, config.select_top)
+        validate_selection_args(config.select_by, config.select_top, config.min_trades)
     bias_methods = parse_bias_methods(config.bias)
     if config.trade_html is not None and (
         isinstance(config.trade_html, bool) or not isinstance(config.trade_html, int) or config.trade_html < 0
@@ -487,7 +491,7 @@ def run(config: RunConfig) -> None:
             table["_asset_order"] = table["Asset"].map(order)
             table = table.sort_values(["_strategy_order", "_asset_order", "_sort_return"], ascending=[True, True, False]).drop(columns=["_strategy_order", "_asset_order"])
             if split_mode:
-                table = rank_variants(table, config.select_by, config.select_top)
+                table = rank_variants(table, config.select_by, config.select_top, config.min_trades)
         console = table.reindex(columns=columns).copy()
         for column in console.columns:
             console[column] = console[column].map(lambda value, column=column: format_metric(column, value))
@@ -502,6 +506,8 @@ def run(config: RunConfig) -> None:
         print(" | ".join(fill_rules))
     for split in splits:
         print(" | ".join(split_tags(split)))
+    if splits:
+        print(" | ".join(ranking_tags(config.select_by, config.select_top, config.min_trades)))
     if splits and not table.empty:
         for tag in selection_tags(table):
             print(tag)
@@ -602,6 +608,12 @@ def parser() -> argparse.ArgumentParser:
         help=f"split mode: mark the top N in-sample variants per strategy and asset as selected (default {DEFAULT_SELECT_TOP})",
     )
     p.add_argument(
+        "--min_trades",
+        type=int,
+        metavar="N",
+        help=f"split mode: in-sample trades a variant needs to rank with the others and be selected (default {DEFAULT_MIN_TRADES})",
+    )
+    p.add_argument(
         "--trade_html",
         type=trade_html_count,
         metavar="N",
@@ -638,6 +650,7 @@ def main() -> None:
             oos_fraction=args.oos_fraction,
             select_by=args.select_by,
             select_top=args.select_top,
+            min_trades=args.min_trades,
             target_fill=TargetFill(args.target_fill),
             intrabar=IntrabarRule(args.intrabar),
             strategy_params=args.strategy_params,

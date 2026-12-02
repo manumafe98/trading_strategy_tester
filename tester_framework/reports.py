@@ -19,7 +19,9 @@ from .models import ExitReason, IntrabarRule, Side, TargetFill
 from .settings import (
     BREAK_EVEN_COLUMN, COST_PAIR_COLUMNS, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, RESULTS_DIR, ROOT, TRADES_DIR,
 )
-from .split import OUT_OF_SAMPLE, SELECT_BY, WHOLE_PERIOD, Split, entered_in_sample, selection_tags, split_tags, trades_by_period
+from .split import (
+    OUT_OF_SAMPLE, WHOLE_PERIOD, Split, entered_in_sample, ranking_tags, selection_tags, split_tags, trades_by_period,
+)
 from .strategy_params import format_param_value
 from .sessions import SESSION_PRESETS
 from .utils import clean_exit_name, net_value, variant_count, variant_parts
@@ -685,11 +687,7 @@ def write_results_html(
     if splits:
         tags.extend(
             f'<span class="tag">{html_escape(tag)}</span>'
-            for tag in (
-                f"ranked by in-sample {SELECT_BY[config.select_by]}",
-                f"top {config.select_top} selected per strategy and asset",
-                variant_count(len(table)),
-            )
+            for tag in (*ranking_tags(config.select_by, config.select_top, config.min_trades), variant_count(len(table)))
         )
         tags.extend(f'<span class="tag">{html_escape(tag)}</span>' for tag in selection_tags(table))
     if config.trade_html == 0:
