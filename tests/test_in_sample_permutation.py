@@ -18,7 +18,7 @@ import tester_framework.runner as runner
 import tester_framework.search as search
 from tester_framework.cli import RunConfig
 from tester_framework.search import BestScore
-from tests.bundle_pages import table_rows
+from tests.bundle_pages import table_rows, text_of
 
 CUTOFF = pd.Timestamp("2025-01-08")
 PAGE = "in_sample_permutation.html"
@@ -255,3 +255,54 @@ def test_permutations_add_only_their_page_and_link_and_leave_every_normal_result
     assert "permutation" not in files["index.html"].lower()
     files_with_test["index.html"] = files_with_test["index.html"].replace(PERMUTATION_LINK, "")
     assert (files_with_test, console_with_test, charts_with_test) == (files, console, charts)
+
+
+def histogram(html: str, strategy: str, asset: str) -> str:
+    return re.search(rf'<figure[^>]* aria-label="{strategy} {asset}".*?</figure>', html, re.S).group(0)
+
+
+def test_each_strategy_and_asset_has_a_histogram_of_permuted_best_scores_with_a_line_at_the_real_score(monkeypatch, patched):
+    permuted = [
+        None, BestScore(2.0, False), BestScore(1.0, False), BestScore(0.5, False), BestScore(math.nan, True),
+        BestScore(math.nan, False), BestScore(0.5, True),
+    ]
+    controlled_scores(monkeypatch, BestScore(1.0, False), permuted)
+    run_test(monkeypatch, patched, wandering_bars(), _config(permutations=len(permuted)))
+
+    figure = histogram((patched / PAGE).read_text(encoding="utf-8"), "test", "TEST")
+    counts = [int(count) for count in re.findall(r"<title>(\d+) permutations? from", figure)]
+    assert sum(counts) == 4
+    assert re.search(r"<title>Real best Return / DD 1\.0000</title>", figure)
+    assert "4 of 7 permutations drawn, 3 without a score" in text_of(figure)
+    assert not re.search(r"#[0-9a-fA-F]{3,6}\b|rgb", figure)
+
+
+def test_an_undefined_real_best_score_draws_no_real_score_line(monkeypatch, patched):
+    controlled_scores(monkeypatch, None, [BestScore(2.0, False)] * 3)
+    run_test(monkeypatch, patched, wandering_bars(), _config(permutations=3))
+
+    figure = histogram((patched / PAGE).read_text(encoding="utf-8"), "test", "TEST")
+
+    assert "Real best" not in figure
+    assert sum(int(count) for count in re.findall(r"<title>(\d+) permutations? from", figure)) == 3
+
+
+def page_text(folder) -> str:
+    return text_of((folder / PAGE).read_text(encoding="utf-8"))
+
+
+def test_the_page_lists_the_variants_covered(monkeypatch, patched):
+    run_test(monkeypatch, patched, wandering_bars(), _config(permutations=3, min_trades=5, exit_mode="fixed,trailing"))
+
+    assert "test TEST: High TF 1h | Low TF 1h | RR 1R, 2R, 3R | Exit Mode fixed, trailing" in page_text(patched)
+
+
+@pytest.mark.parametrize("bias", [None, "close_ema50"])
+def test_the_page_notes_that_earlier_searches_and_the_selected_bias_are_not_covered(monkeypatch, patched, bias):
+    monkeypatch.setattr(cli, "load_bias", lambda *_args: {})
+    monkeypatch.setattr(cli, "write_bias_html", lambda *_args, **_kwargs: None)
+    run_test(monkeypatch, patched, wandering_bars(), _config(permutations=3, min_trades=5, bias=bias))
+
+    text = page_text(patched)
+    assert "Earlier searches are not included" in text
+    assert ("The selected bias is not covered" in text) == (bias is not None)
