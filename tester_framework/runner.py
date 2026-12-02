@@ -82,6 +82,7 @@ def _backtest(
     stop_distance_limits: StopDistanceLimits | None,
     *,
     with_quarters: bool = False,
+    with_walk_forward: bool = False,
 ) -> tuple[dict, list[dict]]:
     return run_backtest(
         data,
@@ -107,6 +108,7 @@ def _backtest(
         stop_distance_limits=stop_distance_limits,
         financing=task["financing"],
         with_quarters=with_quarters,
+        walk_forward=task.get("walk_forward", ()) if with_walk_forward else (),
     )
 
 
@@ -153,7 +155,9 @@ def _run_variant(
     hook_params: dict[str, object],
 ) -> dict[str, object]:
     session = session_label(task["session"])
-    metrics, trades = _backtest(task, data, signals, risk_reward_ratio, exit_mode, stop_distance_limits, with_quarters=True)
+    metrics, trades = _backtest(
+        task, data, signals, risk_reward_ratio, exit_mode, stop_distance_limits, with_quarters=True, with_walk_forward=True
+    )
     params = {
         **hook_params,
         "risk_reward_ratio": risk_reward_ratio,
@@ -212,6 +216,8 @@ def _run_variant(
         row["_oos_quarters"] = row.pop("OOS Quarters")
         oos_scores = row.pop("OOS Scores")[basis]
         row["_scores"].update({column: oos_scores[source] for column, source in OOS_FINANCIAL_COLUMNS.items()})
+    if "Walk-forward" in row:
+        row["_walk_forward"] = row.pop("Walk-forward")
     row["_analytics"] = encode_analytics({"trades": trades})
     row["_strategy_metrics"] = custom_metrics
     row["_strategy_params"] = task["strategy_params"]

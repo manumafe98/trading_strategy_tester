@@ -40,6 +40,8 @@ from .settings import (
 from .strategy_loader import load_strategy
 from .types import VariantBatchTask
 from .utils import csv_items, variant_count
+from .walk_forward import WalkForwardWindow, walk_forward_windows, window_bars
+from .walk_forward_page import write_walk_forward_html
 
 __all__ = ["main", "parser", "run"]
 
@@ -288,6 +290,8 @@ def run(config: RunConfig) -> None:
     split_mode, bias_methods, task_count = sweep.split_mode, sweep.bias_methods, sweep.task_count
     permutations = config.permutations or 0
     oos_permutations = config.oos_permutations or 0
+    walk_forward = sweep.walk_forward
+    windows: dict[str, tuple[WalkForwardWindow, ...]] = {}
     workers = worker_count(config.workers, max(sweep.batch_count, permutations + 1, oos_permutations + 1))
     print(variant_count(task_count), file=sys.stderr)
     if permutations:
@@ -319,7 +323,7 @@ def run(config: RunConfig) -> None:
                 tasks: list[VariantBatchTask] = []
                 asset_cfg = asset_configs[asset]
                 split_point: dict[str, object] = {"oos_start": config.oos_start, "oos_fraction": config.oos_fraction}
-                if permutations or oos_permutations:
+                if permutations or oos_permutations or walk_forward:
                     low_timeframes = tuple(sweep.strategies_by_low_timeframe())
                     timeframe = permuted_timeframe(low_timeframes)
                     status.update(phase="Loading data", detail=f"{asset} {timeframe}", total=task_count)
@@ -329,6 +333,8 @@ def run(config: RunConfig) -> None:
                         in_sample.append(keep_in_sample(bars, bars_cutoff, asset, timeframe, low_timeframes, cache_dir))
                     if oos_permutations:
                         out_of_sample.append(keep_out_of_sample(bars, bars_cutoff, asset, timeframe, cache_dir))
+                    if walk_forward:
+                        windows[asset] = walk_forward_windows(bars.index, asset_cfg, bars_cutoff, walk_forward)
                     if bars_cutoff is not None:
                         split_point = cutoff_session(bars.index, bars_cutoff, asset_cfg)
                     del bars
@@ -349,7 +355,8 @@ def run(config: RunConfig) -> None:
                     data_cache = cache_data(data, cache_dir, cache_id)
                     cache_id += 1
                     tasks += sweep_tasks(
-                        sweep, asset, asset_cfg, data_timeframe, data_cache=data_cache, financing=financing, cutoff=cutoff, bias=bias
+                        sweep, asset, asset_cfg, data_timeframe, data_cache=data_cache, financing=financing, cutoff=cutoff, bias=bias,
+                        walk_forward=window_bars(data.index, asset_cfg, windows[asset]) if walk_forward else (),
                     )
                     del data
 
@@ -429,6 +436,8 @@ def run(config: RunConfig) -> None:
             write_permutation_html(result_path.parent, config, tuple(in_sample), table, permutation_results)
         if oos_permutations:
             write_out_of_sample_permutation_html(result_path.parent, config, tuple(out_of_sample), table, out_of_sample_results)
+        if walk_forward:
+            write_walk_forward_html(result_path.parent, config, walk_forward, table, windows)
     finally:
         status.close()
 
@@ -577,6 +586,14 @@ def parser() -> argparse.ArgumentParser:
         help=f"--permutations or --oos_permutations: seed that makes the permutations repeatable (default {DEFAULT_PERMUTATION_SEED})",
     )
     p.add_argument(
+        "--walk_forward",
+        metavar="TRAIN,STEP",
+        help=(
+            "repeat the choice of variant through the out-of-sample period: choose on the TRAIN months before each "
+            "walk-forward window of STEP months; needs --oos_start or --oos_fraction (off by default)"
+        ),
+    )
+    p.add_argument(
         "--trade_html",
         type=trade_html_count,
         metavar="N",
@@ -625,6 +642,7 @@ def main() -> None:
             permutation_scheme=args.permutation_scheme,
             permutation_seed=args.permutation_seed,
             oos_permutations=args.oos_permutations,
+            walk_forward=args.walk_forward,
         )
         run(config)
     except (FileNotFoundError, RuntimeError, ValueError) as exc:

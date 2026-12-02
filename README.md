@@ -428,6 +428,23 @@ A good out-of-sample result can also be luck. `--oos_permutations N` runs an out
 
 **Reuse.** The out-of-sample period is worn out by every change made after seeing it: a strategy, sweep or setting changed because of its result is no longer tested out of sample, and its p-value is too good. Finish in-sample work first, then look at the out-of-sample period. The normal split tables still show out-of-sample results, so the same applies to them.
 
+### Walk-forward
+
+A split chooses a variant once. `--walk_forward TRAIN,STEP` repeats the choice through the out-of-sample period, as a user who re-optimises on a schedule would: choose a variant on a training window of TRAIN months, trade it in the next walk-forward window of STEP months, move forward and repeat. It needs `--oos_start` or `--oos_fraction`, has no defaults, is off by default and changes no normal result. See `docs/adr/0009-permutation-tests-repeat-the-search.md`.
+
+```bash
+"$PY" -m tester_framework --strategies orb_candle --asset MNQ --high_timeframe 15m --sessions ny --time_period 2020-2023 --oos_start 2022-01-01 --walk_forward 12,3 --with_costs
+```
+
+- Both lengths are positive whole months; a malformed value fails before data loads.
+- **Windows.** The first walk-forward window starts at the cutoff. Each later one starts at the first market session starting on or after the cutoff's date plus a whole number of steps, and the last one ends with the data; when the data ends before its full length it is kept and marked partial, the same way as the last out-of-sample quarter. Each training window starts at the first market session on or after its walk-forward window's start minus TRAIN months and ends just before it, so a later one can include out-of-sample bars already traded. A training length longer than the in-sample period is rejected. One cutoff and one set of windows are taken per asset, on the timeframe a permutation test would shuffle, and every low timeframe uses them.
+- **Choice.** Each variant is still backtested once over the whole period, and its equity curve is cut at the windows. The training score is the `--select_by` metric (Net with `--with_costs`, Gross without, unrounded) of the training window's slice of the curve, which marks open trades at its last close. Profit factor counts only the training window's trades that also closed in it, so a choice never reads a later bar. `--min_trades` counts the trades entered in the training window. Each walk-forward window trades the variant with the highest training score among all variants of its strategy and asset, every low timeframe included, that reach the floor; a missing score ranks last and equal scores go to the variant ranked first in the results table. A window where no variant reaches the floor has no choice and no trades.
+- `--bias` is allowed and never changes the choices: they use the variants' normal results only.
+
+`walk_forward.html`, linked from the results page, has a row per strategy, asset and walk-forward window: its market session dates, the training window's dates, the chosen variant or why there is none, and the chosen variant's return and Max DD in the window, from its curve slice, and the trades it entered there.
+
+**Overfitting.** The training and step lengths are a choice too: trying several and keeping the best walk-forward overfits them, as a sweep overfits its variants. Set them before seeing results and keep them.
+
 ## Strategy API
 
 Put local strategies in `strategy/<name>.py`:

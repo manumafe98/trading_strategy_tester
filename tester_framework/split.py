@@ -19,6 +19,7 @@ __all__ = [
     "SELECT_BY",
     "WHOLE_PERIOD",
     "Split",
+    "ends_before",
     "entered_in_sample",
     "oos_cutoff",
     "out_of_sample_quarters",
@@ -96,11 +97,14 @@ def entered_in_sample(trade: dict, cutoff: int) -> bool:
     return trade["entry_i"] < cutoff
 
 
-def _ends_before_quarter_end(market_sessions: pd.DatetimeIndex) -> bool:
+def ends_before(market_sessions: pd.DatetimeIndex, last_day: pd.Timestamp) -> bool:
     last = market_sessions[-1]
-    quarter_end = last + pd.offsets.QuarterEnd(0)
     market_session_weekdays = set(market_sessions.dayofweek)
-    return any(day.dayofweek in market_session_weekdays for day in pd.date_range(last + pd.Timedelta(days=1), quarter_end))
+    return any(day.dayofweek in market_session_weekdays for day in pd.date_range(last + pd.Timedelta(days=1), last_day))
+
+
+def _ends_before_quarter_end(market_sessions: pd.DatetimeIndex) -> bool:
+    return ends_before(market_sessions, market_sessions[-1] + pd.offsets.QuarterEnd(0))
 
 
 def out_of_sample_quarters(
