@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+from dataclasses import replace
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from tester_framework.permutation import permuted_bars
+
+
+BAR_COUNT = 60
+
+
+def real_bars(tick_size: float) -> pd.DataFrame:
+    rng = np.random.default_rng(7)
+    closes = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, BAR_COUNT)))
+    opens = np.r_[100.0, closes[:-1]] * np.exp(rng.normal(0, 0.002, BAR_COUNT))
+    highs = np.maximum(opens, closes) * np.exp(rng.uniform(0, 0.005, BAR_COUNT))
+    lows = np.minimum(opens, closes) * np.exp(-rng.uniform(0, 0.005, BAR_COUNT))
+    places = len(f"{tick_size:.10f}".rstrip("0").split(".")[1])
+    prices = {
+        name: np.round(np.round(values / tick_size) * tick_size, places)
+        for name, values in {"open": opens, "high": highs, "low": lows, "close": closes}.items()
+    }
+    return pd.DataFrame(
+        {**prices, "volume": np.arange(1, BAR_COUNT + 1, dtype="float64") * 10},
+        index=pd.date_range("2025-01-06", periods=BAR_COUNT, freq="h"),
+    )
+
+
+@pytest.fixture
+def fine_tick_cfg(test_asset_cfg):
+    return replace(test_asset_cfg, tick_size=1e-9)
+
+
+def bar_moves(bars: pd.DataFrame) -> np.ndarray:
+    logs = np.log(bars[["open", "high", "low", "close"]].to_numpy())
+    return logs[:, 1:] - logs[:, :1]
+
+
+def gaps(bars: pd.DataFrame) -> np.ndarray:
+    return np.log(bars["open"].to_numpy()[1:]) - np.log(bars["close"].to_numpy()[:-1])
+
+
+def permute(bars, asset_cfg, *, start=0, end=BAR_COUNT, scheme="free", seed=0, asset="ES", number=1):
+    return permuted_bars(bars, asset_cfg, start=start, end=end, scheme=scheme, seed=seed, asset=asset, number=number)
+
+
+def sorted_rows(values: np.ndarray) -> np.ndarray:
+    return values[np.lexsort(values.T[::-1])] if values.ndim == 2 else np.sort(values)
+
+
+def test_permutation_keeps_the_multiset_of_bar_moves_and_gaps_and_the_first_and_last_price(fine_tick_cfg):
+    bars = real_bars(0.01)
+
+    permuted = permute(bars, fine_tick_cfg)
+
+    assert not np.allclose(permuted["close"], bars["close"])
+    np.testing.assert_allclose(sorted_rows(bar_moves(permuted)), sorted_rows(bar_moves(bars)), atol=1e-7)
+    np.testing.assert_allclose(sorted_rows(gaps(permuted)), sorted_rows(gaps(bars)), atol=1e-7)
+    assert permuted["open"].iloc[0] == bars["open"].iloc[0]
+    assert permuted["close"].iloc[-1] == pytest.approx(bars["close"].iloc[-1], rel=1e-9)
+
+
+def test_permuted_prices_are_on_the_tick_and_high_and_low_bound_open_and_close(test_asset_cfg):
+    cfg = replace(test_asset_cfg, tick_size=0.25)
+    bars = real_bars(0.25)
+
+    permuted = permute(bars, cfg)
+
+    prices = permuted[["open", "high", "low", "close"]].to_numpy()
+    np.testing.assert_array_equal(prices / 0.25, np.round(prices / 0.25))
+    assert (permuted["high"] >= permuted[["open", "close"]].max(axis=1)).all()
+    assert (permuted["low"] <= permuted[["open", "close"]].min(axis=1)).all()
+
+
+def test_volume_moves_with_its_bar_prices(fine_tick_cfg):
+    bars = real_bars(0.01)
+
+    permuted = permute(bars, fine_tick_cfg)
+
+    real_move_by_volume = dict(zip(bars["volume"], bar_moves(bars)))
+    assert not permuted["volume"].equals(bars["volume"])
+    assert sorted(permuted["volume"]) == sorted(bars["volume"])
+    for volume, move in zip(permuted["volume"], bar_moves(permuted)):
+        np.testing.assert_allclose(move, real_move_by_volume[volume], atol=1e-7)
+
+
+def test_bars_outside_the_span_and_its_first_bar_are_the_real_ones(test_asset_cfg):
+    bars = real_bars(0.1)
+
+    permuted = permute(bars, test_asset_cfg, start=10, end=40)
+
+    pd.testing.assert_frame_equal(permuted.iloc[:11], bars.iloc[:11])
+    pd.testing.assert_frame_equal(permuted.iloc[40:], bars.iloc[40:])
+    assert not permuted.iloc[11:40].equals(bars.iloc[11:40])
+
+
+def test_same_seed_asset_and_number_give_the_same_bars_and_any_other_gives_different_bars(test_asset_cfg):
+    bars = real_bars(0.1)
+    chosen = {"seed": 3, "asset": "ES", "number": 5}
+
+    first = permute(bars, test_asset_cfg, **chosen)
+
+    pd.testing.assert_frame_equal(permute(bars, test_asset_cfg, **chosen), first)
+    for other in ({"seed": 4}, {"asset": "NQ"}, {"number": 6}):
+        assert not permute(bars, test_asset_cfg, **{**chosen, **other}).equals(first)
+
+
+def test_unknown_permutation_scheme_is_rejected(test_asset_cfg):
+    with pytest.raises(ValueError, match="free"):
+        permute(real_bars(0.1), test_asset_cfg, scheme="day_blocks")
