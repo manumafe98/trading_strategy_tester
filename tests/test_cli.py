@@ -910,11 +910,11 @@ def test_selection_flags_default_off_and_map_to_config(monkeypatch):
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        ({"select_by": "sharpe"}, "--select_by and --select_top need --oos_start or --oos_fraction"),
-        ({"select_top": 3}, "--select_by and --select_top need --oos_start or --oos_fraction"),
+        ({"select_by": "sharpe"}, "--select_by needs --oos_start, --oos_fraction or --permutations"),
+        ({"select_top": 3}, "--select_top needs --oos_start or --oos_fraction"),
         ({"oos_fraction": 0.5, "select_top": 0}, "--select_top must be a positive integer"),
         ({"oos_fraction": 0.5, "select_top": -2}, "--select_top must be a positive integer"),
-        ({"min_trades": 30}, "--min_trades needs --oos_start, --oos_fraction or --bias"),
+        ({"min_trades": 30}, "--min_trades needs --oos_start, --oos_fraction, --bias or --permutations"),
         ({"min_trades": 0, "bias": "rsi50"}, "--min_trades must be a positive integer"),
         ({"min_trades": 2.5, "bias": "rsi50"}, "--min_trades must be a positive integer"),
         ({"oos_fraction": 0.5, "min_trades": 0}, "--min_trades must be a positive integer"),

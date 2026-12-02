@@ -13,9 +13,13 @@ from .cli import RunConfig
 from .data import BAR_DURATIONS, load_financing, time_period_args
 from .financing import FinancingSchedule
 from .models import OPERATIONS, AssetConfig, StopDistanceLimits
+from .permutation import PERMUTATION_SCHEMES
 from .runner import engine_frame, search_variants
 from .sessions import SessionSpec, parse_sessions
-from .settings import DEFAULT_MIN_TRADES, DEFAULT_SELECT_BY, DEFAULT_SELECT_TOP, DEFAULT_TIMEFRAMES, TIMEFRAMES, load_assets
+from .settings import (
+    DEFAULT_MIN_TRADES, DEFAULT_PERMUTATION_SCHEME, DEFAULT_PERMUTATION_SEED, DEFAULT_SELECT_BY, DEFAULT_SELECT_TOP,
+    DEFAULT_TIMEFRAMES, TIMEFRAMES, load_assets,
+)
 from .split import SELECT_BY, validate_min_trades, validate_selection_args, validate_split_args
 from .strategy_loader import load_strategy
 from .strategy_params import combination_count, expand_strategy_params, params_label, strategy_param_values
@@ -24,8 +28,8 @@ from .utils import csv_items
 
 
 __all__ = [
-    "EXIT_MODES", "Sweep", "best_scores", "exit_mode_variants", "plan_sweep", "stop_distance_limits_by_asset", "sweep_tasks",
-    "validate_workers",
+    "EXIT_MODES", "BestScore", "BestScores", "Sweep", "best_scores", "exit_mode_variants", "plan_sweep", "stop_distance_limits_by_asset", "sweep_tasks",
+    "validate_permutation_args", "validate_workers",
 ]
 
 
@@ -114,6 +118,26 @@ def validate_workers(requested: int | None) -> None:
         raise ValueError("--workers must be at least 1")
 
 
+def _is_whole_number(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def validate_permutation_args(config: RunConfig) -> RunConfig:
+    if config.permutations is None:
+        if config.permutation_scheme is not None or config.permutation_seed is not None:
+            raise ValueError("--permutation_scheme and --permutation_seed need --permutations")
+        return config
+    if not _is_whole_number(config.permutations) or config.permutations < 1:
+        raise ValueError("--permutations must be a positive integer")
+    scheme = DEFAULT_PERMUTATION_SCHEME if config.permutation_scheme is None else config.permutation_scheme
+    if scheme not in PERMUTATION_SCHEMES:
+        raise ValueError(f"--permutation_scheme must be one of {', '.join(PERMUTATION_SCHEMES)}, got: {scheme}")
+    seed = DEFAULT_PERMUTATION_SEED if config.permutation_seed is None else config.permutation_seed
+    if not _is_whole_number(seed) or seed < 0:
+        raise ValueError("--permutation_seed must be a non-negative integer")
+    return replace(config, permutation_scheme=scheme, permutation_seed=seed)
+
+
 def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: Callable[[str], object]) -> Sweep:
     if not config.strategies:
         raise ValueError("--strategies is required")
@@ -146,8 +170,14 @@ def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: C
     split_mode = config.oos_start is not None or config.oos_fraction is not None
     if split_mode and config.max_trades is not None:
         raise ValueError("--max_trades cannot be combined with a split")
-    if not split_mode and (config.select_by is not None or config.select_top is not None):
-        raise ValueError("--select_by and --select_top need --oos_start or --oos_fraction")
+    config = validate_permutation_args(config)
+    permutation_test = config.permutations is not None
+    if not split_mode and config.select_top is not None:
+        raise ValueError("--select_top needs --oos_start or --oos_fraction")
+    if not split_mode and not permutation_test and config.select_by is not None:
+        raise ValueError("--select_by needs --oos_start, --oos_fraction or --permutations")
+    if not split_mode and config.select_by is not None:
+        validate_selection_args(config.select_by, DEFAULT_SELECT_TOP)
     if split_mode:
         config = replace(
             config,
@@ -157,8 +187,8 @@ def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: C
         validate_selection_args(config.select_by, config.select_top)
     bias_methods = parse_bias_methods(config.bias)
     if config.min_trades is not None:
-        if not split_mode and not bias_methods:
-            raise ValueError("--min_trades needs --oos_start, --oos_fraction or --bias")
+        if not split_mode and not bias_methods and not permutation_test:
+            raise ValueError("--min_trades needs --oos_start, --oos_fraction, --bias or --permutations")
         validate_min_trades(config.min_trades)
     elif split_mode:
         config = replace(config, min_trades=DEFAULT_MIN_TRADES)
@@ -196,6 +226,8 @@ def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: C
                 if high % low:
                     raise ValueError(f"{source}: low timeframe {low_timeframe} must divide high timeframe {timeframe} evenly")
                 strategy_high_low_timeframes.append((strategy_name, strategy, timeframe, low_timeframe))
+    if permutation_test and len({low_timeframe for *_, low_timeframe in strategy_high_low_timeframes}) > 1:
+        raise ValueError("--permutations supports one low timeframe per asset for now")
     combinations = {name: combination_count(values) for name, values in param_values.items()}
     asset_batch_count = sum(combinations[name] for name, *_ in strategy_high_low_timeframes) * len(session_specs or [None])
     task_count = sum(asset_batch_count * len(asset_variants[asset]) for asset in assets)
@@ -271,11 +303,24 @@ def sweep_tasks(
     return tasks
 
 
-def _ranks_higher(score: float, best: float | None) -> bool:
-    return best is None or (math.isnan(best) and not math.isnan(score)) or score > best
+@dataclass(frozen=True)
+class BestScore:
+    score: float
+    unscored_profit: bool
+
+    def including(self, score: float, total_return: float) -> BestScore:
+        unscored_profit = self.unscored_profit or (math.isnan(score) and total_return > 0)
+        return BestScore(score if _ranks_higher(score, self.score) else self.score, unscored_profit)
 
 
-def best_scores(config: RunConfig, bars: Mapping[str, Mapping[str, pd.DataFrame]]) -> dict[tuple[str, str], float | None]:
+def _ranks_higher(score: float, best: float) -> bool:
+    return (math.isnan(best) and not math.isnan(score)) or score > best
+
+
+BestScores = dict[tuple[str, str], BestScore | None]
+
+
+def best_scores(config: RunConfig, bars: Mapping[str, Mapping[str, pd.DataFrame]]) -> BestScores:
     asset_configs = load_assets()
     sweep = plan_sweep(config, asset_configs, load_strategy)
     select_by = DEFAULT_SELECT_BY if sweep.config.select_by is None else sweep.config.select_by
@@ -283,7 +328,7 @@ def best_scores(config: RunConfig, bars: Mapping[str, Mapping[str, pd.DataFrame]
     if select_by not in SELECT_BY:
         raise ValueError(f"--select_by must be one of {', '.join(SELECT_BY)}, got: {select_by}")
     validate_min_trades(min_trades)
-    scores: dict[tuple[str, str], float | None] = {(name, asset): None for name in sweep.strategies for asset in sweep.assets}
+    scores: BestScores = {(name, asset): None for name in sweep.strategies for asset in sweep.assets}
     for asset in sweep.assets:
         asset_cfg = asset_configs[asset]
         for low_timeframe in sweep.low_timeframes():
@@ -292,7 +337,9 @@ def best_scores(config: RunConfig, bars: Mapping[str, Mapping[str, pd.DataFrame]
             tasks = sweep_tasks(sweep, asset, asset_cfg, low_timeframe, data_cache=None, financing=financing, cutoff=None, bias={})
             for task in tasks:
                 key = task["strategy"], asset
-                for trades, score in search_variants(task, sweep.strategies[task["strategy"]], data, SELECT_BY[select_by]):
-                    if trades >= min_trades and _ranks_higher(score, scores[key]):
-                        scores[key] = score
+                strategy = sweep.strategies[task["strategy"]]
+                for trades, score, total_return in search_variants(task, strategy, data, SELECT_BY[select_by]):
+                    if trades >= min_trades:
+                        best = scores[key] or BestScore(math.nan, False)
+                        scores[key] = best.including(score, total_return)
     return scores

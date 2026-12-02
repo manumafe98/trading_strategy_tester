@@ -18,12 +18,19 @@ from .bias_page import write_bias_html
 from .bias_values import BIAS_TIMEFRAMES, bias_values, methods_with_rows
 from .cli import RunConfig, days_arg, months_arg
 from .data import bar_closes, load_data, load_financing, load_history, read_local_csv, require_ask_columns, time_period_args
+from .in_sample_permutation import (
+    COARSE_PERMUTATIONS, InSampleBars, PermutationJob, permutation_jobs, permutation_scores, write_permutation_html,
+)
 from .models import OPERATIONS, AssetConfig, IntrabarRule, TargetFill
+from .permutation import PERMUTATION_SCHEMES
 from .reports import fill_rule_tags, format_metric, reset_output_dirs, write_results_html
 from .runner import batch_label, cache_data, run_variants
-from .search import plan_sweep, sweep_tasks, validate_workers
+from .search import BestScores, plan_sweep, sweep_tasks, validate_workers
 from .split import SELECT_BY, Split, oos_cutoff, rank_variants, ranking_tags, selection_tags, split_tags
-from .settings import DEFAULT_MAX_VARIANTS, DEFAULT_MIN_TRADES, DEFAULT_SELECT_BY, DEFAULT_SELECT_TOP, ESTIMATED_ASK_COLUMN, load_assets
+from .settings import (
+    DEFAULT_MAX_VARIANTS, DEFAULT_MIN_TRADES, DEFAULT_PERMUTATION_SCHEME, DEFAULT_PERMUTATION_SEED, DEFAULT_SELECT_BY,
+    DEFAULT_SELECT_TOP, ESTIMATED_ASK_COLUMN, load_assets,
+)
 from .strategy_loader import load_strategy
 from .types import VariantBatchTask
 from .utils import csv_items, variant_count
@@ -205,6 +212,30 @@ def load_bias(
     }
 
 
+def keep_in_sample(data: pd.DataFrame, cutoff: int | None, asset: str, low_timeframe: str, cache_dir: str) -> InSampleBars:
+    bars = data if cutoff is None else data.iloc[:cutoff]
+    path = os.path.join(cache_dir, f"{asset}_{low_timeframe}_in_sample.pkl")
+    bars.to_pickle(path)
+    return InSampleBars(asset, low_timeframe, path, bars.index[0], bars.index[-1])
+
+
+def run_permutation_jobs(executor, jobs: list[PermutationJob], status: StatusDisplay) -> list[BestScores]:
+    futures = {executor.submit(permutation_scores, job): position for position, job in enumerate(jobs)}
+    results: list[BestScores] = [{} for _ in jobs]
+    pending = set(futures)
+    try:
+        while pending:
+            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            for future in done:
+                results[futures[future]] = future.result()
+            status.update(completed=len(jobs) - len(pending))
+    except BaseException:
+        for future in pending:
+            future.cancel()
+        raise
+    return results
+
+
 def run(config: RunConfig) -> None:
     started = perf_counter()
     asset_configs = load_assets()
@@ -212,8 +243,16 @@ def run(config: RunConfig) -> None:
     config = sweep.config
     strategies, session_specs, assets, timeframes = sweep.strategies, sweep.session_specs, sweep.assets, sweep.timeframes
     split_mode, bias_methods, task_count = sweep.split_mode, sweep.bias_methods, sweep.task_count
-    workers = worker_count(config.workers, sweep.batch_count)
+    permutations = config.permutations or 0
+    workers = worker_count(config.workers, max(sweep.batch_count, permutations + 1))
     print(variant_count(task_count), file=sys.stderr)
+    if permutations:
+        backtests = task_count * (permutations + 1)
+        print(f"in-sample permutation test: {permutations} permutations, {backtests} more backtests", file=sys.stderr)
+        if permutations < COARSE_PERMUTATIONS:
+            print(f"warning: fewer than {COARSE_PERMUTATIONS} permutations give a coarse p-value", file=sys.stderr)
+    in_sample: list[InSampleBars] = []
+    permutation_results: list[BestScores] = []
     rows = []
     splits: list[Split] = []
     outputs_reset = False
@@ -244,6 +283,8 @@ def run(config: RunConfig) -> None:
                             raise ValueError(f"{asset} {data_timeframe}: {exc}") from None
                         splits.append(Split.from_index(asset, data_timeframe, data.index, cutoff))
                     bias = load_bias(asset, asset_cfg, bias_methods, timeframes, data_timeframe, data) if bias_methods else {}
+                    if permutations:
+                        in_sample.append(keep_in_sample(data, cutoff, asset, data_timeframe, cache_dir))
                     if not outputs_reset:
                         reset_output_dirs()
                         outputs_reset = True
@@ -289,6 +330,12 @@ def run(config: RunConfig) -> None:
                     raise
                 rows.extend(row for batch in batches for row in batch)
 
+            if permutations:
+                status.clear_workers()
+                detail = f"{workers} workers | {permutations} permutations"
+                status.update(phase="Permuting", detail=detail, completed=0, total=permutations + 1)
+                permutation_results = run_permutation_jobs(executor, permutation_jobs(config, tuple(in_sample)), status)
+
         status.clear_workers()
         status.update(phase="Writing results", detail="console + html", completed=len(rows), total=task_count)
         status.start()
@@ -319,6 +366,9 @@ def run(config: RunConfig) -> None:
         result_path = write_results_html(table, config, columns, splits)
         if bias_methods:
             write_bias_html(table, result_path.parent, split=split_mode, with_costs=config.with_costs, min_trades=config.min_trades)
+        if permutations:
+            variants_tried = table.groupby(["Strategy", "Asset"]).size().to_dict() if not table.empty else {}
+            write_permutation_html(result_path.parent, config, tuple(in_sample), variants_tried, permutation_results)
     finally:
         status.close()
 
@@ -420,7 +470,10 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--select_by",
         choices=tuple(SELECT_BY),
-        help=f"split mode: in-sample metric that ranks variants per strategy and asset (default {DEFAULT_SELECT_BY})",
+        help=(
+            "split mode: in-sample metric that ranks variants per strategy and asset; --permutations: the test's score "
+            f"(default {DEFAULT_SELECT_BY})"
+        ),
     )
     p.add_argument(
         "--select_top",
@@ -432,7 +485,27 @@ def parser() -> argparse.ArgumentParser:
         "--min_trades",
         type=int,
         metavar="N",
-        help=f"split mode or --bias: in-sample trades a variant needs to rank with the others and be selected, and a bias row needs to be selected (default {DEFAULT_MIN_TRADES})",
+        help=(
+            "split mode, --bias or --permutations: in-sample trades a variant needs to rank with the others, be selected "
+            f"and count in the permutation test, and a bias row needs to be selected (default {DEFAULT_MIN_TRADES})"
+        ),
+    )
+    p.add_argument(
+        "--permutations",
+        type=int,
+        metavar="N",
+        help="run an in-sample permutation test: N permutations of the in-sample period each repeat the whole sweep (off by default)",
+    )
+    p.add_argument(
+        "--permutation_scheme",
+        choices=tuple(PERMUTATION_SCHEMES),
+        help=f"--permutations: which bars a permutation may swap (default {DEFAULT_PERMUTATION_SCHEME})",
+    )
+    p.add_argument(
+        "--permutation_seed",
+        type=int,
+        metavar="SEED",
+        help=f"--permutations: seed that makes the permutations repeatable (default {DEFAULT_PERMUTATION_SEED})",
     )
     p.add_argument(
         "--trade_html",
@@ -479,6 +552,9 @@ def main() -> None:
             max_variants=args.max_variants,
             stop_distance=args.stop_distance,
             bias=args.bias,
+            permutations=args.permutations,
+            permutation_scheme=args.permutation_scheme,
+            permutation_seed=args.permutation_seed,
         )
         run(config)
     except (FileNotFoundError, RuntimeError, ValueError) as exc:
