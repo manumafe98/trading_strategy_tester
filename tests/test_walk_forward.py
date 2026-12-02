@@ -16,7 +16,7 @@ import tester_framework.search as search
 from tester_framework.cli import RunConfig
 from tester_framework.data import resample_data
 from tester_framework.settings import TIMEFRAMES
-from tests.bundle_pages import table_rows
+from tests.bundle_pages import table_rows, text_of
 from tests.test_in_sample_permutation import _InlineExecutor
 
 PAGE = "walk_forward.html"
@@ -113,6 +113,15 @@ def run_walk_forward(monkeypatch, folder, bars, config) -> list[dict[str, str]]:
     monkeypatch.setattr(cli, "load_data", lambda *_args: bars)
     cli.run(config)
     return table_rows((folder / PAGE).read_text(encoding="utf-8"), "windows")
+
+
+def walk_forward_scores(folder) -> list[dict[str, str]]:
+    return table_rows((folder / PAGE).read_text(encoding="utf-8"), "scores")
+
+
+def curve_point_counts(folder) -> list[int]:
+    lines = re.findall(r'<polyline class="line" points="([^"]*)"', (folder / PAGE).read_text(encoding="utf-8"))
+    return [len(points.split()) for points in lines]
 
 
 def chosen_sides(rows: list[dict[str, str]]) -> list[str]:
@@ -240,6 +249,10 @@ def test_variants_on_different_low_timeframes_compete_in_one_choice_with_the_sam
     ]
     assert ["Low TF 1h" in row["Chosen variant"] for row in rows[:3]] == [True, False, False]
     assert ["Low TF 30m" in row["Chosen variant"] for row in rows[:3]] == [False, True, True]
+    (scores,) = walk_forward_scores(patched)
+    compounded = np.prod([1 + float(row["Return"].rstrip("%")) / 100 for row in rows if row["Return"]]) - 1
+    assert float(scores["Return"].rstrip("%")) == pytest.approx(compounded * 100, abs=0.02)
+    assert curve_point_counts(patched) == [31 + 30 + 31 + 20 + 1]
 
 
 def test_each_variant_is_backtested_once_with_or_without_the_walk_forward(monkeypatch, patched):
@@ -312,3 +325,97 @@ def test_an_equal_finite_training_score_goes_to_the_variant_the_ranking_puts_fir
     (table,) = tables
     assert table.loc[table["IS Rank"] == 1, "Params"].item() == ""
     assert "side=long" in rows[3]["Chosen variant"]
+
+
+SCORE_COLUMNS = ("Return", "Max DD", "Sharpe Ratio", "Return / DD", "Profit Factor")
+OOS_SCORE_COLUMNS = ("OOS Return", "OOS Max DD", "OOS Sharpe", "OOS Return / DD", "OOS Profit Factor")
+
+
+def _shown(column: str, value: float) -> str:
+    if np.isnan(value):
+        return "N/A"
+    return f"{value:.2f}%" if column in ("Return", "Max DD") else f"{value:.2f}"
+
+
+@pytest.mark.parametrize("with_costs", [False, True])
+def test_a_variant_chosen_in_every_window_scores_its_out_of_sample_curve(monkeypatch, patched, cost_asset_cfg, with_costs):
+    tables = []
+
+    def results_page(table, *_args):
+        tables.append(table)
+        return patched / "index.html"
+
+    monkeypatch.setattr(cli, "write_results_html", results_page)
+    if with_costs:
+        for module in (cli, search):
+            monkeypatch.setattr(module, "load_assets", lambda: {"TEST": cost_asset_cfg})
+    config = _walk_forward_config(strategy_params=None, min_trades=1, with_costs=with_costs)
+
+    rows = run_walk_forward(monkeypatch, patched, trending_bars(MONTHLY_DRIFT | {5: UP}), config)
+
+    (scores,) = walk_forward_scores(patched)
+    ((_, variant),) = tables[0].iterrows()
+    assert all("no choice" not in row["Chosen variant"] for row in rows)
+    assert [scores[column] for column in SCORE_COLUMNS] == [
+        _shown(column, variant["_scores"][oos]) for column, oos in zip(SCORE_COLUMNS, OOS_SCORE_COLUMNS, strict=True)
+    ]
+    assert scores["Trades"] == str(variant["OOS Trades"])
+
+
+PRICE_STEPS = {
+    "2025-02-12": 105.0, "2025-02-13": 100.0, "2025-03-08": 103.0, "2025-03-09": 100.0, "2025-03-22": 99.8, "2025-03-25": 101.5,
+    "2025-03-28": 101.0, "2025-04-03": 101.9, "2025-04-05": 97.0, "2025-04-10": 91.0,
+}
+HAND_SIGNALS = {
+    "a": [("2025-02-10", "long", 99.0), ("2025-03-20", "long", 99.0)],
+    "b": [("2025-03-05", "long", 99.5), ("2025-03-20", "short", 102.0)],
+}
+
+
+def stepped_bars(steps: dict[str, float]) -> pd.DataFrame:
+    index = pd.date_range("2025-01-01", "2025-06-01", freq="1h", inclusive="left")
+    prices = pd.Series(np.nan, index=index)
+    prices.iloc[0] = 100.0
+    for time, price in sorted(steps.items()):
+        prices[pd.Timestamp(time)] = price
+    prices = prices.ffill()
+    return pd.DataFrame({"open": prices, "high": prices, "low": prices, "close": prices, "volume": 1}, index=index)
+
+
+def hand_signals(_df, *, params, **_kwargs) -> pd.DataFrame:
+    rows = HAND_SIGNALS[params["side"]]
+    return pd.DataFrame(
+        {"time": [pd.Timestamp(day) for day, _, _ in rows], "side": [side for _, side, _ in rows], "stop": [stop for _, _, stop in rows]}
+    )
+
+
+@pytest.mark.parametrize(
+    ("spike", "max_dd", "return_dd"),
+    [({}, "0.94%", "5.91"), ({"2025-03-26 06:00": 101.9, "2025-03-26 12:00": 99.5, "2025-03-26 18:00": 101.0}, "2.36%", "2.36")],
+    ids=["drawdown across a window boundary", "drawdown inside one market session"],
+)
+def test_the_walk_forward_curve_matches_a_hand_calculation(monkeypatch, patched, spike, max_dd, return_dd):
+    strategy = SimpleNamespace(generate_signals=hand_signals, PARAMS={"side": "a"})
+    for module in (cli, runner, search):
+        monkeypatch.setattr(module, "load_strategy", lambda _name: strategy)
+    config = _walk_forward_config(strategy_params="side=a,b", min_trades=1, select_by="return", risk_reward_ratio="4")
+
+    rows = run_walk_forward(monkeypatch, patched, stepped_bars(PRICE_STEPS | spike), config)
+
+    assert [(row["Window"], row["Return"], row["Trades"]) for row in rows] == [
+        ("2025-03-01 to 2025-03-31", "1.00%", "1"),
+        ("2025-04-01 to 2025-04-30", "4.52%", "0"),
+        ("2025-05-01 to 2025-05-31", "", "0"),
+    ]
+    assert chosen_sides(rows)[2].startswith("no choice")
+    assert ["side=a" in rows[0]["Chosen variant"], "side=b" in rows[1]["Chosen variant"]] == [True, True]
+    (scores,) = walk_forward_scores(patched)
+    del scores["Strategy"], scores["Asset"], scores["Sharpe Ratio"]
+    assert scores == {
+        "Score": "5.57", "Return": "5.57%", "Max DD": max_dd, "Return / DD": return_dd, "Profit Factor": "0.00", "Trades": "1",
+        "Open at a boundary": "2",
+    }
+    page = text_of((patched / PAGE).read_text(encoding="utf-8"))
+    assert "no handoff cost is charged" in page
+    assert "Position sizes are those of the variant's whole-period backtest" in page
+    assert curve_point_counts(patched) == [31 + 30 + 31 + 1]
