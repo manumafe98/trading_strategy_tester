@@ -4,10 +4,11 @@ import argparse
 import itertools
 import os
 import sys
-from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, Executor, ProcessPoolExecutor, wait
 from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
 from time import perf_counter
+from typing import Callable, TypeVar
 
 import pandas as pd
 
@@ -23,7 +24,9 @@ from .data import (
 from .in_sample_permutation import COARSE_PERMUTATIONS, InSampleBars, permutation_jobs, permutation_scores
 from .in_sample_permutation_page import write_permutation_html
 from .models import OPERATIONS, AssetConfig, IntrabarRule, TargetFill
-from .out_of_sample_permutation import OutOfSampleBars, OutOfSampleScores, out_of_sample_jobs, out_of_sample_scores, rank_one_variants
+from .out_of_sample_permutation import (
+    OutOfSampleBars, OutOfSampleScores, attach_variant_tasks, out_of_sample_jobs, out_of_sample_scores, rank_one_tasks,
+)
 from .out_of_sample_permutation_page import write_out_of_sample_permutation_html
 from .permutation import PERMUTATION_SCHEMES
 from .reports import fill_rule_tags, format_metric, reset_output_dirs, write_results_html
@@ -42,6 +45,8 @@ __all__ = ["main", "parser", "run"]
 
 
 WorkerState = tuple[str, float] | None
+Job = TypeVar("Job")
+Scores = TypeVar("Scores")
 
 
 def variant_label(task: VariantBatchTask) -> str:
@@ -241,9 +246,11 @@ def keep_out_of_sample(data: pd.DataFrame, cutoff: int, asset: str, timeframe: s
     return OutOfSampleBars(asset, timeframe, path, cutoff, data.index[cutoff], data.index[-1])
 
 
-def run_permutation_jobs(executor, score, jobs: list, status: StatusDisplay) -> list:
+def run_permutation_jobs(
+    executor: Executor, score: Callable[[Job], Scores], jobs: list[Job], status: StatusDisplay
+) -> list[Scores]:
     futures = {executor.submit(score, job): position for position, job in enumerate(jobs)}
-    results: list = [{} for _ in jobs]
+    results: dict[int, Scores] = {}
     pending = set(futures)
     try:
         while pending:
@@ -255,7 +262,7 @@ def run_permutation_jobs(executor, score, jobs: list, status: StatusDisplay) -> 
         for future in pending:
             future.cancel()
         raise
-    return results
+    return [results[position] for position in range(len(jobs))]
 
 
 def results_table(rows: list[dict[str, object]], config: RunConfig, strategies, assets: list[str], split_mode: bool) -> pd.DataFrame:
@@ -290,14 +297,13 @@ def run(config: RunConfig) -> None:
             print(f"warning: fewer than {COARSE_PERMUTATIONS} permutations give a coarse p-value", file=sys.stderr)
     if oos_permutations:
         backtests = len(strategies) * len(assets) * (oos_permutations + 1)
-        print(f"out-of-sample permutation test: {oos_permutations} permutations, {backtests} more backtests", file=sys.stderr)
+        print(f"out-of-sample permutation test: {oos_permutations} permutations, up to {backtests} more backtests", file=sys.stderr)
         if oos_permutations < COARSE_PERMUTATIONS:
             print(f"warning: fewer than {COARSE_PERMUTATIONS} out-of-sample permutations give a coarse p-value", file=sys.stderr)
     in_sample: list[InSampleBars] = []
     out_of_sample: list[OutOfSampleBars] = []
     permutation_results: list[BestScores] = []
     out_of_sample_results: list[OutOfSampleScores] = []
-    variant_tasks: list[VariantBatchTask] = []
     rows = []
     splits: list[Split] = []
     outputs_reset = False
@@ -380,12 +386,9 @@ def run(config: RunConfig) -> None:
                     for future in active:
                         future.cancel()
                     raise
+                if oos_permutations:
+                    attach_variant_tasks(tasks, batches)
                 rows.extend(row for batch in batches for row in batch)
-                variant_tasks.extend(
-                    {**task, "variants": (variant,), "data_cache": None, "financing": None, "bias": {}}
-                    for task in tasks
-                    for variant in task["variants"]
-                )
 
             if permutations:
                 status.clear_workers()
@@ -398,8 +401,7 @@ def run(config: RunConfig) -> None:
                 status.clear_workers()
                 detail = f"{workers} workers | {oos_permutations} out-of-sample permutations"
                 status.update(phase="Permuting", detail=detail, completed=0, total=oos_permutations + 1)
-                variants = tuple(variant_tasks[position] for position in rank_one_variants(table, config.min_trades).index)
-                jobs = out_of_sample_jobs(config, tuple(out_of_sample), variants)
+                jobs = out_of_sample_jobs(config, tuple(out_of_sample), rank_one_tasks(table, config))
                 out_of_sample_results = run_permutation_jobs(executor, out_of_sample_scores, jobs, status)
 
         status.clear_workers()

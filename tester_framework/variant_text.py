@@ -61,6 +61,10 @@ class Variant:
     def full_text(self) -> str:
         return " ".join([self.asset, self.strategy, *(item.text for item in self._items)])
 
+    def labelled_text(self) -> str:
+        fields = [f"{field.name} {field.text}" for field in self.fields if field.value]
+        return " | ".join([*fields, *(param.text for param in self.params)])
+
     @property
     def _items(self) -> list[VariantField]:
         return [item for item in (*self.fields, *self.params) if item.text]

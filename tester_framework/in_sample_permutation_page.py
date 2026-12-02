@@ -8,8 +8,10 @@ import pandas as pd
 
 from .cli import RunConfig
 from .in_sample_permutation import InSampleBars, permutation_p_value
-from .permutation_page import histogram_html, period_text, score_name, scorecard_headers, scorecard_row, write_permutation_page
-from .search import BestScore, BestScores, trade_floor
+from .permutation_page import (
+    drawn_score, histogram_html, no_p_value_reason, period_text, score_name, scorecard_headers, scorecard_row, write_permutation_page,
+)
+from .search import BestScores
 from .strategy_params import format_param_value
 from .variant_text import FIELD_COLUMNS, TIMEFRAME_ORDER
 
@@ -21,16 +23,6 @@ REAL_BEST_SCORE = "Real best score"
 SCORECARD_COLUMNS = (
     "Strategy", "Asset", "Variants tried", REAL_BEST_SCORE, "p-value", "N", "Scheme", "Seed", "In-sample period", "Permuted TF",
 )
-
-
-def _no_p_value_reason(real: BestScore | None, config: RunConfig) -> str:
-    if real is None:
-        return f"no p-value: no variant has {trade_floor(config)} in-sample trades"
-    return f"no p-value: the real best {score_name(config)} is undefined"
-
-
-def _best_score(result: BestScore | None) -> float | None:
-    return None if result is None else result.score
 
 
 def _value_order(value: str) -> tuple[int, float, str]:
@@ -85,14 +77,14 @@ def write_permutation_html(
             values = (
                 strategy, item.asset, len(variants),
                 "" if p_value is None else f"{real[key].score:.4f}",
-                _no_p_value_reason(real[key], config) if p_value is None else f"{p_value:.4f}",
+                no_p_value_reason(real[key], config, f"best {score_name(config)}") if p_value is None else f"{p_value:.4f}",
                 config.permutations, config.permutation_scheme, config.permutation_seed, period_text(item.start, item.end),
                 item.permuted_timeframe,
             )
             rows.append(scorecard_row(values))
             variants_covered.append(_variants_covered_html(strategy, item.asset, variants))
             histograms.append(histogram_html(
-                strategy, item.asset, _best_score(real[key]), [_best_score(result) for result in permuted_scores],
+                strategy, item.asset, drawn_score(real[key]), [drawn_score(result) for result in permuted_scores],
                 f"best {score_name(config)}",
             ))
     return write_permutation_page(

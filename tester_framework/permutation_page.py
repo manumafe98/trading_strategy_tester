@@ -10,11 +10,15 @@ import numpy as np
 
 from .cli import RunConfig
 from .reports import table_assets
-from .search import selection_metric
+from .search import BestScore, selection_metric, trade_floor
 from .split import SELECT_BY
+from .types import OutOfSampleScore
 
 
-__all__ = ["histogram_html", "period_text", "score_name", "scorecard_headers", "scorecard_row", "write_permutation_page"]
+__all__ = [
+    "drawn_score", "histogram_html", "no_p_value_reason", "period_text", "score_name", "scorecard_headers", "scorecard_row",
+    "write_permutation_page",
+]
 
 HISTOGRAM_STYLES = Path(__file__).resolve().parent / "templates" / "permutation_histogram.css"
 HISTOGRAM_BINS = 20
@@ -25,6 +29,16 @@ HISTOGRAM_BASELINE = 140
 
 def score_name(config: RunConfig) -> str:
     return SELECT_BY[selection_metric(config)]
+
+
+def no_p_value_reason(real: BestScore | OutOfSampleScore | None, config: RunConfig, real_score_name: str) -> str:
+    if real is None:
+        return f"no p-value: no variant has {trade_floor(config)} in-sample trades"
+    return f"no p-value: the real {real_score_name} is undefined"
+
+
+def drawn_score(result: BestScore | None) -> float | None:
+    return None if result is None else result.score
 
 
 def period_text(start: object, end: object) -> str:

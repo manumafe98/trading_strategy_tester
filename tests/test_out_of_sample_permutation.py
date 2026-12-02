@@ -261,7 +261,7 @@ def test_the_run_prints_the_backtests_it_adds_and_warns_below_100_permutations(m
     run_test(monkeypatch, patched, wandering_bars(), _split_config(strategies=("test", "other"), oos_permutations=count))
 
     errors = capsys.readouterr().err
-    assert f"out-of-sample permutation test: {count} permutations, {2 * (count + 1)} more backtests" in errors
+    assert f"out-of-sample permutation test: {count} permutations, up to {2 * (count + 1)} more backtests" in errors
     assert ("warning: fewer than 100 out-of-sample permutations give a coarse p-value" in errors) == warned
 
 
