@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import argparse
 import itertools
-import math
 import os
 import sys
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
-from dataclasses import replace
 from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
 from time import perf_counter
@@ -14,33 +12,25 @@ from time import perf_counter
 import pandas as pd
 
 from .analytics import format_duration
-from .backtest import INTRABAR_RULES, TARGET_FILLS, result_columns, risk_for, risk_reward_ratios, validate_calendar_filters
-from .bias_methods import BIAS_METHODS, parse_bias_methods
+from .backtest import INTRABAR_RULES, TARGET_FILLS, result_columns
+from .bias_methods import BIAS_METHODS
 from .bias_page import write_bias_html
 from .bias_values import BIAS_TIMEFRAMES, bias_values, methods_with_rows
 from .cli import RunConfig, days_arg, months_arg
-from .data import BAR_DURATIONS, bar_closes, load_data, load_financing, load_history, read_local_csv, require_ask_columns, time_period_args
-from .models import OPERATIONS, AssetConfig, IntrabarRule, StopDistanceLimits, TargetFill
+from .data import bar_closes, load_data, load_financing, load_history, read_local_csv, require_ask_columns, time_period_args
+from .models import OPERATIONS, AssetConfig, IntrabarRule, TargetFill
 from .reports import fill_rule_tags, format_metric, reset_output_dirs, write_results_html
 from .runner import batch_label, cache_data, run_variants
-from .sessions import SessionSpec, parse_sessions
-from .split import (
-    SELECT_BY, Split, oos_cutoff, rank_variants, ranking_tags, selection_tags, split_tags, validate_min_trades,
-    validate_selection_args, validate_split_args,
-)
-from .settings import (
-    DEFAULT_MAX_VARIANTS, DEFAULT_MIN_TRADES, DEFAULT_SELECT_BY, DEFAULT_SELECT_TOP, DEFAULT_TIMEFRAMES, ESTIMATED_ASK_COLUMN, TIMEFRAMES, load_assets,
-)
+from .search import plan_sweep, sweep_tasks, validate_workers
+from .split import SELECT_BY, Split, oos_cutoff, rank_variants, ranking_tags, selection_tags, split_tags
+from .settings import DEFAULT_MAX_VARIANTS, DEFAULT_MIN_TRADES, DEFAULT_SELECT_BY, DEFAULT_SELECT_TOP, ESTIMATED_ASK_COLUMN, load_assets
 from .strategy_loader import load_strategy
-from .strategy_params import combination_count, expand_strategy_params, params_label, strategy_param_values
 from .types import VariantBatchTask
 from .utils import csv_items, variant_count
-
 
 __all__ = ["main", "parser", "run"]
 
 
-EXIT_MODES = ("fixed", "trailing", "partial")
 WorkerState = tuple[str, float] | None
 
 
@@ -173,41 +163,8 @@ class StatusDisplay:
             self.render()
 
 
-def exit_mode_variants(value: str | None, risk_reward_ratio: float) -> list[str]:
-    modes = []
-    for mode in csv_items(value) or ["fixed"]:
-        expanded = EXIT_MODES if mode == "all" else (mode,)
-        for item in expanded:
-            if item not in EXIT_MODES:
-                raise ValueError(f"--exit_mode must use fixed, trailing, partial, or all; got: {item}")
-            if item not in modes:
-                modes.append(item)
-    if risk_reward_ratio < 2:
-        modes = [mode for mode in modes if mode != "partial"]
-    if risk_reward_ratio <= 1:
-        modes = [mode for mode in modes if mode != "trailing"]
-    return modes
-
-
-def stop_distance_limits_by_asset(value: str | None, assets: list[str]) -> dict[str, tuple[StopDistanceLimits | None, ...]]:
-    untagged: dict[StopDistanceLimits, None] = {}
-    tagged: dict[str, dict[StopDistanceLimits, None]] = {}
-    for item in csv_items(value):
-        asset, separator, text = item.rpartition("=")
-        limits = StopDistanceLimits.parse(text)
-        if not separator:
-            untagged[limits] = None
-            continue
-        asset = asset.strip().upper()
-        if asset not in assets:
-            raise ValueError(f"--stop_distance tag for unknown asset: {asset or '(empty)'}")
-        tagged.setdefault(asset, {})[limits] = None
-    return {asset: tuple(tagged.get(asset, untagged)) or (None,) for asset in assets}
-
-
 def worker_count(requested: int | None, task_count: int) -> int:
-    if requested is not None and requested < 1:
-        raise ValueError("--workers must be at least 1")
+    validate_workers(requested)
     cpus = os.cpu_count() or 1
     return min(requested or cpus, cpus, task_count)
 
@@ -228,24 +185,6 @@ def time_period_value(value: str) -> str:
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc)) from None
     return str(value).strip().lower()
-
-
-def validate_required_flags(strategies: dict[str, object], sessions: list[SessionSpec]) -> None:
-    errors = []
-    available = {"sessions": sessions}
-    for name, strategy in strategies.items():
-        required = getattr(strategy, "REQUIRED_FLAGS", {})
-        if not required:
-            continue
-        if not isinstance(required, dict):
-            raise ValueError(f"{name} REQUIRED_FLAGS must be a dict of flag -> message")
-        for flag, message in required.items():
-            if flag not in available:
-                raise ValueError(f"{name} declares unknown required flag: {flag}")
-            if not available[flag]:
-                errors.append(f"{name}: {message}")
-    if errors:
-        raise ValueError("\n".join(errors))
 
 
 def load_bias(
@@ -269,99 +208,11 @@ def load_bias(
 def run(config: RunConfig) -> None:
     started = perf_counter()
     asset_configs = load_assets()
-    if not config.strategies:
-        raise ValueError("--strategies is required")
-    time_period_args(config.time_period)
-    if config.operation not in OPERATIONS:
-        raise ValueError(f"--operation must be one of {', '.join(OPERATIONS)}; got: {config.operation}")
-    if config.target_fill not in TARGET_FILLS:
-        raise ValueError(f"--target_fill must be one of {', '.join(TARGET_FILLS)}; got: {config.target_fill}")
-    if config.intrabar not in INTRABAR_RULES:
-        raise ValueError(f"--intrabar must be one of {', '.join(INTRABAR_RULES)}; got: {config.intrabar}")
-    validate_calendar_filters(config.days, config.months)
-    strategies = {name: load_strategy(name) for name in config.strategies}
-    session_specs = parse_sessions(config.sessions)
-    if config.session_exit and not session_specs:
-        raise ValueError("--session_exit requires --sessions with a session window")
-    session_variants = session_specs or [None]
-    validate_required_flags(strategies, session_specs)
-    param_values = strategy_param_values(strategies, config.strategy_params)
-    assets = list(dict.fromkeys(x.upper() for x in (csv_items(config.asset) or asset_configs.keys())))
-    timeframes = list(dict.fromkeys(csv_items(config.high_timeframe) or DEFAULT_TIMEFRAMES))
-    ratios = list(dict.fromkeys(risk_reward_ratios(config.risk_reward_ratio)))
-    variants = {ratio: exit_mode_variants(config.exit_mode, ratio) for ratio in ratios}
-    if not any(variants.values()):
-        raise ValueError("No exit modes are compatible with the requested risk/reward ratios")
-    variant_pairs = tuple((ratio, mode) for ratio in ratios for mode in variants[ratio])
-    if not math.isfinite(config.capital) or config.capital <= 0:
-        raise ValueError("--capital must be finite and positive")
-    if config.max_trades is not None and config.max_trades < 1:
-        raise ValueError("--max_trades must be a positive integer")
-    validate_split_args(config.oos_start, config.oos_fraction)
-    split_mode = config.oos_start is not None or config.oos_fraction is not None
-    if split_mode and config.max_trades is not None:
-        raise ValueError("--max_trades cannot be combined with a split")
-    if not split_mode and (config.select_by is not None or config.select_top is not None):
-        raise ValueError("--select_by and --select_top need --oos_start or --oos_fraction")
-    if split_mode:
-        config = replace(
-            config,
-            select_by=DEFAULT_SELECT_BY if config.select_by is None else config.select_by,
-            select_top=DEFAULT_SELECT_TOP if config.select_top is None else config.select_top,
-        )
-        validate_selection_args(config.select_by, config.select_top)
-    bias_methods = parse_bias_methods(config.bias)
-    if config.min_trades is not None:
-        if not split_mode and not bias_methods:
-            raise ValueError("--min_trades needs --oos_start, --oos_fraction or --bias")
-        validate_min_trades(config.min_trades)
-    elif split_mode:
-        config = replace(config, min_trades=DEFAULT_MIN_TRADES)
-    if config.trade_html is not None and (
-        isinstance(config.trade_html, bool) or not isinstance(config.trade_html, int) or config.trade_html < 0
-    ):
-        raise ValueError("--trade_html must be a non-negative integer")
-    for asset in assets:
-        if asset not in asset_configs:
-            raise ValueError(f"Unknown asset {asset}. Add it to config/assets.json")
-    stop_distance_limits = stop_distance_limits_by_asset(config.stop_distance, assets)
-    asset_variants = {
-        asset: tuple((ratio, mode, limits) for ratio, mode in variant_pairs for limits in stop_distance_limits[asset]) for asset in assets
-    }
-    for timeframe in timeframes:
-        if timeframe not in TIMEFRAMES:
-            raise ValueError(f"Unknown timeframe {timeframe}. Add it to TIMEFRAMES in tester_framework/settings.py")
-    low_timeframe_flags = list(dict.fromkeys(csv_items(config.low_timeframe)))
-    strategy_high_low_timeframes = []
-    for strategy_name, strategy in strategies.items():
-        declared = getattr(strategy, "LOW_TIMEFRAME", None)
-        if low_timeframe_flags and declared is None:
-            raise ValueError(f"--low_timeframe: {strategy_name} does not declare LOW_TIMEFRAME")
-        for timeframe in timeframes:
-            for low_timeframe in low_timeframe_flags or [declared or timeframe]:
-                if low_timeframe not in TIMEFRAMES:
-                    raise ValueError(f"Unknown low timeframe {low_timeframe}. Add it to TIMEFRAMES in tester_framework/settings.py")
-                for asset in assets:
-                    if low_timeframe not in asset_configs[asset].bars_per_year:
-                        raise ValueError(f"Missing bars_per_year for {asset} {low_timeframe}")
-                source = "--low_timeframe" if low_timeframe_flags else f"{strategy_name} LOW_TIMEFRAME"
-                low, high = BAR_DURATIONS[low_timeframe], BAR_DURATIONS[timeframe]
-                if low > high:
-                    raise ValueError(f"{source}: low timeframe {low_timeframe} must not exceed high timeframe {timeframe}")
-                if high % low:
-                    raise ValueError(f"{source}: low timeframe {low_timeframe} must divide high timeframe {timeframe} evenly")
-                strategy_high_low_timeframes.append((strategy_name, strategy, timeframe, low_timeframe))
-    combinations = {name: combination_count(values) for name, values in param_values.items()}
-    asset_batch_count = sum(combinations[name] for name, *_ in strategy_high_low_timeframes) * len(session_variants)
-    batch_count = asset_batch_count * len(assets)
-    task_count = sum(asset_batch_count * len(asset_variants[asset]) for asset in assets)
-    workers = worker_count(config.workers, batch_count)
-    risks = {asset: risk_for(asset, config.risk, assets) for asset in assets}
-    if config.max_variants < 1:
-        raise ValueError("--max_variants must be a positive integer")
-    if task_count > config.max_variants:
-        raise ValueError(f"{task_count} variants exceed --max_variants {config.max_variants}; pass a larger --max_variants to run them")
-    strategy_params = expand_strategy_params(strategies, param_values)
+    sweep = plan_sweep(config, asset_configs, load_strategy)
+    config = sweep.config
+    strategies, session_specs, assets, timeframes = sweep.strategies, sweep.session_specs, sweep.assets, sweep.timeframes
+    split_mode, bias_methods, task_count = sweep.split_mode, sweep.bias_methods, sweep.task_count
+    workers = worker_count(config.workers, sweep.batch_count)
     print(variant_count(task_count), file=sys.stderr)
     rows = []
     splits: list[Split] = []
@@ -377,11 +228,7 @@ def run(config: RunConfig) -> None:
             for asset in assets:
                 tasks: list[VariantBatchTask] = []
                 asset_cfg = asset_configs[asset]
-                risk_pct = risks[asset]
-                timeframe_groups = {}
-                for strategy_name, strategy, timeframe, low_timeframe in strategy_high_low_timeframes:
-                    timeframe_groups.setdefault(low_timeframe, []).append((strategy_name, strategy, timeframe))
-                for data_timeframe, strategy_timeframes in timeframe_groups.items():
+                for data_timeframe in sweep.low_timeframes():
                     status.update(phase="Loading data", detail=f"{asset} {data_timeframe}", total=task_count)
                     data = load_data(asset, asset_cfg, data_timeframe, config.time_period)
                     if config.with_costs and asset_cfg.costs.uses_bid_ask:
@@ -402,39 +249,9 @@ def run(config: RunConfig) -> None:
                         outputs_reset = True
                     data_cache = cache_data(data, cache_dir, cache_id)
                     cache_id += 1
-                    for strategy_name, strategy, timeframe in strategy_timeframes:
-                        defaults = getattr(strategy, "PARAMS", {})
-                        for session, params in itertools.product(session_variants, strategy_params[strategy_name]):
-                            tasks.append(
-                                VariantBatchTask(
-                                    strategy=strategy_name,
-                                    data_cache=data_cache,
-                                    variants=asset_variants[asset],
-                                    asset=asset,
-                                    asset_cfg=asset_cfg,
-                                    financing=financing,
-                                    timeframe=timeframe,
-                                    low_timeframe=data_timeframe,
-                                    operation=config.operation,
-                                    risk_pct=risk_pct,
-                                    capital=config.capital,
-                                    with_costs=config.with_costs,
-                                    time_period=config.time_period,
-                                    max_trades=config.max_trades,
-                                    trade_html=config.trade_html,
-                                    session=session,
-                                    days=config.days,
-                                    months=config.months,
-                                    session_exit=config.session_exit,
-                                    oos_cutoff=cutoff,
-                                    target_fill=config.target_fill,
-                                    intrabar=config.intrabar,
-                                    strategy_params=params,
-                                    params_label=params_label(defaults, params),
-                                    bias=bias.get(timeframe, {}),
-                                    min_trades=config.min_trades,
-                                )
-                            )
+                    tasks += sweep_tasks(
+                        sweep, asset, asset_cfg, data_timeframe, data_cache=data_cache, financing=financing, cutoff=cutoff, bias=bias
+                    )
                     del data
 
                 read_local_csv.cache_clear()

@@ -13,9 +13,10 @@ import pytest
 import tester_framework.__main__ as cli
 import tester_framework.reports as reports
 import tester_framework.runner as runner
-from tester_framework.__main__ import EXIT_MODES, exit_mode_variants, status_lines, worker_count
+from tester_framework.__main__ import status_lines, worker_count
 from tester_framework.cli import RunConfig
 from tester_framework.costs import DataSpread, Financing
+from tester_framework.search import EXIT_MODES, exit_mode_variants
 
 
 def test_exit_mode_variants():
