@@ -379,6 +379,35 @@ The rows share one boxed table like the results table, with Method, Bias TF and 
 
 **Run time.** Each method and bias timeframe adds up to four simulations per variant, and each bias timeframe one more for its baseline when some signals are unavailable. Rows with the same signals share one simulation, and rows with every signal reuse the normal result. `--bias all` therefore adds at most 44 simulations per variant for an intraday high timeframe and 48 for 1d, plus up to two baselines. Signals are generated once. One full-history MNQ simulation took about 52 s for `choch_sr`, 2.5 s for `orb_candle` and 1.4 s for `ema50`, so `--bias all` needs up to roughly 38 minutes per `choch_sr` variant on one worker.
 
+### In-sample permutation test
+
+The best of many variants scores well even when nothing works. `--permutations N` runs an in-sample permutation test of the search: each of N permutations of the in-sample period repeats the whole sweep, and its best score per strategy and asset is compared with the real best score. It is off by default and changes no normal result. See `docs/adr/0009-permutation-tests-repeat-the-search.md`.
+
+```bash
+"$PY" -m tester_framework --strategies orb_candle --asset MNQ --high_timeframe 15m --sessions ny --time_period 2020-2023 --oos_start 2023-01-01 --permutations 1000 --with_costs
+```
+
+- `--permutations N` sets the number of permutations; fewer than 100 print a warning, since the p-value is then coarse.
+- `--permutation_scheme time_of_day|free` (default `time_of_day`) sets which bars a permutation may swap: only bars at the same local time of the market session, or any bars. The gap into a market session's first bar swaps only with gaps after a break of similar length in market sessions.
+- `--permutation_seed S` (default 0) makes the test repeatable. A permutation depends only on the seed, the asset and its number, so any `--workers` gives the same p-values. Both flags need `--permutations`.
+- With a split only the bars before the cutoff are shuffled and scored; without one the whole loaded period is the in-sample period. `--select_by` and `--min_trades` choose the score with or without a split; without a split `--select_by` leaves the results table as it is.
+- `--max_variants` caps the sweep, not the permutations. `--bias` is allowed, but permutations score every variant without a bias.
+
+The score is the `--select_by` metric (Net with `--with_costs`, Gross without), unrounded, over the variants with at least `--min_trades` in-sample trades. The real best score comes from the same search on the real in-sample bars, so it can differ slightly from the results table when a spanning trade exists. The permutation p-value is `(k + 1) / (N + 1)`, where k counts the permutations whose best score reaches the real one, so it is never 0. A permutation without an eligible variant stays in N and is not in k; one whose best eligible variant made money with an undefined score is in k. When no variant reaches the floor, or the real best score is undefined, there is no p-value and the scorecard says why.
+
+A permutation works on log prices: each bar keeps its own high, low and close relative to its open, the gaps between bars are swapped separately, and the bars are joined again from the real first price, so the overall drift stays. Volume and the ask spread move with their bar, futures contracts and roll gaps stay at their real bars, and prices are rounded to the tick without breaking the high and low. Permuted runs keep only scores and write no files.
+
+`in_sample_permutation.html`, linked from the results page, has a scorecard row per strategy and asset (variants tried, real best score, p-value, N, scheme, seed, in-sample period and permuted timeframe), the variants covered, what is not covered, and a histogram of the permuted best scores with a line at the real one. It gives no verdict and marks no winner.
+
+**Limits.** P-values can be too good:
+
+- Both schemes lose volatility clustering, and `time_of_day` mixes bars of different days.
+- A p-value covers only the variants of its own run. Earlier searches are not included, so narrowing a sweep after seeing results makes its p-value too good.
+- A sweep with a smaller low timeframe shuffles smaller bars, so p-values of sweeps with different low timeframes are not comparable.
+- The selected bias is not covered.
+
+**Cost.** The run prints the backtests the test adds before it starts: the sweep's variants times N. Measured on 2020-2023 with one variant and ideal scaling over 6 workers, 1,000 permutations take about 2 minutes for `ema50` at 1h, 7 for `orb_candle` and 2.3 hours for `choch_sr`. A sweep multiplies that by its variants.
+
 ## Strategy API
 
 Put local strategies in `strategy/<name>.py`:
