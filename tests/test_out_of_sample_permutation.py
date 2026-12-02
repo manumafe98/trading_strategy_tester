@@ -18,7 +18,9 @@ import tester_framework.search as search
 from tester_framework.cli import RunConfig
 from tester_framework.out_of_sample_permutation import OutOfSampleScore
 from tests.bundle_pages import table_rows
-from tests.test_in_sample_permutation import _InlineExecutor, longs_every_six_hours, wandering_bars
+from tester_framework.data import resample_data
+from tester_framework.settings import TIMEFRAMES
+from tests.test_in_sample_permutation import _InlineExecutor, half_hour_history, longs_every_six_hours, wandering_bars
 
 CUTOFF = "2025-01-08"
 PAGE = "out_of_sample_permutation.html"
@@ -171,6 +173,33 @@ def test_only_the_in_sample_rank_one_variant_is_backtested_even_when_another_doe
     assert {task["variants"] for task, _data in runs} == {((float(in_sample_best), "fixed", None),)}
     assert len(runs) == 4
     assert rows[0]["Variant"] == f"High TF 1h | Low TF 1h | RR {in_sample_best}R | Exit Mode fixed"
+    rank_one = table[table["IS Rank"] == 1].iloc[0]
+    assert (rows[0]["OOS Trades"], rows[0]["Real Return / DD"]) == (
+        str(rank_one["OOS Trades"]), f"{rank_one['_scores']['OOS Return / DD']:.4f}",
+    )
+
+
+def test_each_low_timeframe_is_built_from_one_permutation_with_its_cutoff_at_the_out_of_sample_start(
+    monkeypatch, patched, test_asset_cfg
+):
+    strategy = SimpleNamespace(generate_signals=longs_every_six_hours, LOW_TIMEFRAME="1h")
+    asset_cfg = replace(test_asset_cfg, bars_per_year={"30m": 3_432, "1h": 1_716, "1d": 252})
+    for module in (cli, runner, search, out_of_sample_permutation):
+        monkeypatch.setattr(module, "load_strategy", lambda _name: strategy)
+    for module in (cli, search, out_of_sample_permutation):
+        monkeypatch.setattr(module, "load_assets", lambda: {"TEST": asset_cfg})
+    history = half_hour_history()
+    monkeypatch.setattr(cli, "load_data", lambda _asset, cfg, timeframe, _period: resample_data(history, TIMEFRAMES[timeframe], cfg))
+    runs = recorded_runs(monkeypatch)
+
+    cli.run(_config(oos_permutations=3, low_timeframe="30m,1h", oos_fraction=0.5, min_trades=1))
+
+    assert [task["low_timeframe"] for task, _data in runs] == ["1h"] * 4
+    for task, data in runs:
+        real = resample_data(history, TIMEFRAMES[task["low_timeframe"]], asset_cfg)
+        assert data.index[task["oos_cutoff"]] == pd.Timestamp("2025-01-08")
+        prices = ["open", "high", "low", "close"]
+        assert data.iloc[: task["oos_cutoff"]][prices].equals(real[real.index < "2025-01-08"][prices])
 
 
 def test_the_out_of_sample_test_adds_only_its_page_and_link_and_both_tests_can_run_together(

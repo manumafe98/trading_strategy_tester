@@ -35,7 +35,8 @@ def _no_p_value_reason(real: OutOfSampleScore | None, config: RunConfig) -> str:
 
 
 def _variant_text(row: pd.Series) -> str:
-    fields = [f"{column} {row[column]}{'R' if column == 'RR' else ''}" for column in FIELD_COLUMNS if column in row and row[column]]
+    values = {column: row.get(column) for column in FIELD_COLUMNS}
+    fields = [f"{column} {value}{'R' if column == 'RR' else ''}" for column, value in values.items() if not pd.isna(value) and value]
     params = [f"{name}={format_param_value(value)}" for name, value in (row.get("_strategy_params") or {}).items()]
     return " | ".join([*fields, *params])
 
