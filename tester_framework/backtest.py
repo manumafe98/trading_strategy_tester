@@ -761,7 +761,7 @@ def run_backtest(
     gross_wfe = walk_forward_efficiency(gross_curve, oos_cutoff, bars_per_year)
     metrics["WFE"] = (gross_wfe, walk_forward_efficiency(net_curve, oos_cutoff, bars_per_year)) if with_costs else gross_wfe
     metrics["OOS Trades"] = len(oos_trades)
-    metrics["Spanning"] = sum(1 for trade in trades if entered_in_sample(trade, oos_cutoff) and trade["exit_i"] >= oos_cutoff)
+    metrics["Spanning"] = sum(1 for trade in in_sample_trades if trade["exit_i"] >= oos_cutoff)
     return metrics, trades
 
 
@@ -817,16 +817,16 @@ def make_metrics(
     market_sessions_per_year: int,
     discarded_signals: int = 0,
 ) -> dict:
-    gross_scores = {
-        **_curve_scores(gross_equity_curve, market_session_closes, market_sessions_per_year),
-        "Profit Factor": _profit_factor(trades, "gross_pnl"),
-    }
+    def scores(equity_curve: np.ndarray, pnl: str) -> dict:
+        return {
+            **_curve_scores(equity_curve, market_session_closes, market_sessions_per_year),
+            "Profit Factor": _profit_factor(trades, pnl),
+        }
+
+    gross_scores = scores(gross_equity_curve, "gross_pnl")
     gross = _displayed(gross_scores)
     if with_costs:
-        net_scores = {
-            **_curve_scores(net_equity_curve, market_session_closes, market_sessions_per_year),
-            "Profit Factor": _profit_factor(trades, "net_pnl"),
-        }
+        net_scores = scores(net_equity_curve, "net_pnl")
         net = _displayed(net_scores)
     else:
         net_scores, net = gross_scores.copy(), gross.copy()

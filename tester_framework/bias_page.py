@@ -190,8 +190,10 @@ def _filters(rows: list[dict[str, object]], specs: tuple[tuple[str, str, str], .
 
 
 def write_bias_html(
-    table: pd.DataFrame, bundle_dir: Path, split: bool = False, with_costs: bool = False, min_trades: int | None = None
+    table: pd.DataFrame, bundle_dir: Path, *, split: bool = False, with_costs: bool = False, min_trades: int | None
 ) -> Path:
+    if split and min_trades is None:
+        raise ValueError("a split bias page needs a trade floor")
     selection_columns = SPLIT_PAGE_COLUMNS[:1] if min_trades is not None else ()
     columns = (*PINNED_COLUMNS, *selection_columns, *BIAS_COLUMNS, *(OOS_COLUMNS if split else ()))
     described = describe_variants(table)

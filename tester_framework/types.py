@@ -35,4 +35,4 @@ class VariantBatchTask(TypedDict):
     strategy_params: dict[str, object]
     params_label: str
     bias: NotRequired[dict[str, pd.DataFrame]]
-    min_trades: NotRequired[int | None]
+    min_trades: int | None

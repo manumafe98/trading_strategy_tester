@@ -18,7 +18,9 @@ from tests.bundle_pages import (
 def page(tmp_path):
     def write(*variants, split=False, with_costs=False, min_trades=None) -> str:
         floor = 30 if split and min_trades is None else min_trades
-        return write_bias_html(pd.DataFrame(variants), tmp_path, split, with_costs, floor).read_text(encoding="utf-8")
+        return write_bias_html(pd.DataFrame(variants), tmp_path, split=split, with_costs=with_costs, min_trades=floor).read_text(
+            encoding="utf-8"
+        )
 
     return write
 
@@ -431,3 +433,8 @@ def test_a_run_without_a_split_is_exploratory_and_selects_nothing(page):
 
 def test_a_split_run_without_variants_still_writes_the_page(page):
     assert top_count(page(split=True)) == "0 of 0 variants with a selected bias"
+
+
+def test_a_split_page_without_a_trade_floor_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="a split bias page needs a trade floor"):
+        write_bias_html(pd.DataFrame([variant(gaining_nothing())]), tmp_path, split=True, min_trades=None)

@@ -9,7 +9,7 @@ import pandas as pd
 
 from .data import session_labels
 from .models import AssetConfig
-from .settings import DEFAULT_MIN_TRADES, OOS_FINANCIAL_COLUMNS
+from .settings import OOS_FINANCIAL_COLUMNS
 from .utils import net_value
 
 
@@ -116,12 +116,11 @@ def _is_positive_integer(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
 
 
-def validate_selection_args(select_by: str, select_top: int, min_trades: int = DEFAULT_MIN_TRADES) -> None:
+def validate_selection_args(select_by: str, select_top: int) -> None:
     if select_by not in SELECT_BY:
         raise ValueError(f"--select_by must be one of {', '.join(SELECT_BY)}, got: {select_by}")
     if not _is_positive_integer(select_top):
         raise ValueError("--select_top must be a positive integer")
-    validate_min_trades(min_trades)
 
 
 def validate_min_trades(min_trades: int) -> None:
@@ -146,22 +145,25 @@ def walk_forward_efficiency(curve: np.ndarray, cutoff: int, bars_per_year: int) 
     return annualized(curve[cutoff], curve[-1], len(curve) - 1 - cutoff) / in_sample * 100
 
 
-def rank_variants(table: pd.DataFrame, select_by: str, select_top: int, min_trades: int = DEFAULT_MIN_TRADES) -> pd.DataFrame:
-    validate_selection_args(select_by, select_top, min_trades)
+def rank_variants(table: pd.DataFrame, select_by: str, select_top: int, min_trades: int) -> pd.DataFrame:
+    validate_selection_args(select_by, select_top)
+    validate_min_trades(min_trades)
     column = SELECT_BY[select_by]
     oos_column = next(oos for oos, source in OOS_FINANCIAL_COLUMNS.items() if source == column)
     table = table.copy()
     groups = ["Strategy", "Asset"]
     eligible = table["Trades"] >= min_trades
 
-    def rank(source: str, eligible: pd.Series) -> pd.Series:
+    def best_first(source: str) -> pd.Index:
         values = table["_scores"].map(lambda scores: float(scores[source]))
-        by_value = values.sort_values(ascending=False, na_position="last", kind="stable").index
-        ordered = eligible.loc[by_value].sort_values(ascending=False, kind="stable").index
+        return values.sort_values(ascending=False, na_position="last", kind="stable").index
+
+    def rank(ordered: pd.Index) -> pd.Series:
         return table.loc[ordered].groupby(groups, sort=False).cumcount().add(1).reindex(table.index)
 
-    table["IS Rank"] = rank(column, eligible)
-    table["OOS Rank"] = rank(oos_column, pd.Series(True, index=table.index))
+    eligible_first = eligible.loc[best_first(column)].sort_values(ascending=False, kind="stable").index
+    table["IS Rank"] = rank(eligible_first)
+    table["OOS Rank"] = rank(best_first(oos_column))
     table["Selected"] = eligible & (table["IS Rank"] <= select_top)
     group_order = table.groupby(groups, sort=False).ngroup()
     return table.assign(_group=group_order).sort_values(["_group", "IS Rank"], kind="stable").drop(columns="_group")

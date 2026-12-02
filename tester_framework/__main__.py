@@ -308,14 +308,15 @@ def run(config: RunConfig) -> None:
             config,
             select_by=DEFAULT_SELECT_BY if config.select_by is None else config.select_by,
             select_top=DEFAULT_SELECT_TOP if config.select_top is None else config.select_top,
-            min_trades=DEFAULT_MIN_TRADES if config.min_trades is None else config.min_trades,
         )
-        validate_selection_args(config.select_by, config.select_top, config.min_trades)
+        validate_selection_args(config.select_by, config.select_top)
     bias_methods = parse_bias_methods(config.bias)
-    if not split_mode and config.min_trades is not None:
-        if not bias_methods:
+    if config.min_trades is not None:
+        if not split_mode and not bias_methods:
             raise ValueError("--min_trades needs --oos_start, --oos_fraction or --bias")
         validate_min_trades(config.min_trades)
+    elif split_mode:
+        config = replace(config, min_trades=DEFAULT_MIN_TRADES)
     if config.trade_html is not None and (
         isinstance(config.trade_html, bool) or not isinstance(config.trade_html, int) or config.trade_html < 0
     ):

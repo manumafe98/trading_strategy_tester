@@ -14,7 +14,7 @@ from tests.bundle_pages import group, text_of, variant
 def bias_page(tmp_path):
     def write(*identities) -> str:
         table = pd.DataFrame([variant(group("15m", "rsi50", "close_ema50"), **{"Stop Distance": ""} | identity) for identity in identities])
-        return write_bias_html(table, tmp_path).read_text(encoding="utf-8")
+        return write_bias_html(table, tmp_path, min_trades=None).read_text(encoding="utf-8")
 
     return write
 

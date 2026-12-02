@@ -157,6 +157,9 @@ A setting a strategy declares with a default and the framework can sweep per var
 One of the top N variants of a strategy and asset, ranked on an in-sample metric (`--select_by`, `--select_top`) in split mode.
 _Avoid_: winner, best variant, optimized variant
 
+**Trade floor**:
+The minimum in-sample trades a variant needs to be ranked with the others and selected, and a bias row needs to be selected; set by `--min_trades`, default 30.
+
 **Bias row**:
 A variant backtested on only the signals that stand in one relation to a bias: with it, with it or flat, against it, or flat.
 _Avoid_: bias variant, bias filter
