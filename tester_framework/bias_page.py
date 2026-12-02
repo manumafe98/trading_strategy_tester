@@ -90,23 +90,27 @@ def _methods(row: dict[str, object], variant_rows: list[dict[str, object]]) -> t
     return tuple(dict.fromkeys(group_methods))
 
 
-def _selection_mark(row: dict[str, object], selection: BiasSelection) -> str:
-    if row is selection.row:
+def _selection_mark(row: dict[str, object], selection: BiasSelection | None, min_trades: int) -> str:
+    if selection is not None and row is selection.row:
         return SELECTED
-    return TOO_FEW_TRADES if has_too_few_trades(row) else ""
+    return TOO_FEW_TRADES if has_too_few_trades(row, min_trades) else ""
 
 
-def _with_selection_marks(rows: list[dict[str, object]], selection: BiasSelection) -> list[dict[str, object]]:
+def _with_selection_marks(rows: list[dict[str, object]], selection: BiasSelection | None, min_trades: int | None) -> list[dict[str, object]]:
+    if min_trades is None:
+        return rows
     unset = dict.fromkeys(SPLIT_PAGE_COLUMNS)
-    return [{**unset, **row, "Selection": _selection_mark(row, selection)} for row in rows]
+    return [{**unset, **row, "Selection": _selection_mark(row, selection, min_trades)} for row in rows]
 
 
-def _page_rows(table: pd.DataFrame, selections: list[BiasSelection | None], filter_columns: list[str]) -> list[dict[str, object]]:
+def _page_rows(
+    table: pd.DataFrame, selections: list[BiasSelection | None], filter_columns: list[str], min_trades: int | None
+) -> list[dict[str, object]]:
     variant_columns = [column for column in table if column in filter_columns]
     page_rows = []
     for (_, variant), selection in zip(table.iterrows(), selections, strict=True):
         identity = variant[variant_columns].to_dict()
-        rows = compare_with_baseline(_with_selection_marks(variant["_bias"], selection) if selection else variant["_bias"])
+        rows = compare_with_baseline(_with_selection_marks(variant["_bias"], selection, min_trades))
         page_rows += [{**identity, **row, "_methods": _methods(row, variant["_bias"])} for row in rows]
     return page_rows
 
@@ -185,16 +189,18 @@ def _filters(rows: list[dict[str, object]], specs: tuple[tuple[str, str, str], .
     return render_filters(pd.DataFrame(rows), specs, orders, "rows")
 
 
-def write_bias_html(table: pd.DataFrame, bundle_dir: Path, split: bool = False, with_costs: bool = False) -> Path:
-    selection_columns, oos_columns = (SPLIT_PAGE_COLUMNS[:1], OOS_COLUMNS) if split else ((), ())
-    columns = (*PINNED_COLUMNS, *selection_columns, *BIAS_COLUMNS, *oos_columns)
+def write_bias_html(
+    table: pd.DataFrame, bundle_dir: Path, split: bool = False, with_costs: bool = False, min_trades: int | None = None
+) -> Path:
+    selection_columns = SPLIT_PAGE_COLUMNS[:1] if min_trades is not None else ()
+    columns = (*PINNED_COLUMNS, *selection_columns, *BIAS_COLUMNS, *(OOS_COLUMNS if split else ()))
     described = describe_variants(table)
-    selections = [select_bias(variant["_bias"]) if split else None for _, variant in table.iterrows()]
+    selections = [select_bias(variant["_bias"], min_trades) if split else None for _, variant in table.iterrows()]
     verdicts = [f" {_verdict(selection)}" if selection else "" for selection in selections]
     table, param_specs = add_param_filters(table, described.variants)
     variant_specs = (*FILTER_SPECS, *param_specs)
     filter_specs = (*variant_specs, *ROW_FILTER_SPECS)
-    rows = _page_rows(table, selections, [column for _, _, column in variant_specs])
+    rows = _page_rows(table, selections, [column for _, _, column in variant_specs], min_trades)
     remaining = iter(rows)
     bodies = [
         _variant_body(variant.html() + verdict, list(islice(remaining, len(row["_bias"]))), columns, filter_specs)

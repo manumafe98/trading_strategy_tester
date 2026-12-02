@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from .bias_rows import BiasRelation, baselines_by_bias_timeframe, gain
 
 
-MIN_TRADES = 30
 TOO_FEW_TRADES = "too few trades"
 NO_GAIN = "no gain over baseline"
 CANDIDATE_ROWS = (BiasRelation.WITH, BiasRelation.WITH_OR_FLAT)
@@ -18,13 +17,13 @@ class BiasSelection:
     reason: str
 
 
-def has_too_few_trades(row: dict[str, object]) -> bool:
-    return row["Trades"] < MIN_TRADES
+def has_too_few_trades(row: dict[str, object], min_trades: int) -> bool:
+    return row["Trades"] < min_trades
 
 
-def select_bias(rows: list[dict[str, object]]) -> BiasSelection:
+def select_bias(rows: list[dict[str, object]], min_trades: int) -> BiasSelection:
     baselines = baselines_by_bias_timeframe(rows)
-    candidates = [row for row in rows if row["Row"] in CANDIDATE_ROWS and not has_too_few_trades(row)]
+    candidates = [row for row in rows if row["Row"] in CANDIDATE_ROWS and not has_too_few_trades(row, min_trades)]
     if not candidates:
         return BiasSelection(None, None, TOO_FEW_TRADES)
 

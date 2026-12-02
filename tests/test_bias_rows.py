@@ -100,6 +100,7 @@ def run_batch(monkeypatch, tmp_path, five_minute_cfg):
             "strategy_params": {},
             "params_label": "",
             "bias": {"15m": near} if far is None else {"15m": near, "1h": far},
+            "min_trades": 30,
             **overrides,
         }
         return SimpleNamespace(rows=runner.run_variants(task), simulated=simulated, stops=stops, generated=generated)
