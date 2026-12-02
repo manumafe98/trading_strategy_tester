@@ -388,7 +388,7 @@ The best of many variants scores well even when nothing works. `--permutations N
 ```
 
 - `--permutations N` sets the number of permutations; fewer than 100 print a warning, since the p-value is then coarse.
-- `--permutation_scheme time_of_day|free` (default `time_of_day`) sets which bars a permutation may swap: only bars at the same local time of the market session, or any bars. The gap into a market session's first bar swaps only with gaps after a break of similar length in market sessions. With one bar per market session the two schemes are the same.
+- `--permutation_scheme time_of_day|free` (default `time_of_day`) sets which bars a permutation may swap: only bars at the same local time of the market session, or any bars. The gap into a market session's first bar swaps only with gaps after a break of similar length in market sessions.
 - `--permutation_seed S` (default 0) makes the test repeatable. A permutation depends only on the seed, the asset and its number, so any `--workers` gives the same p-values. Both flags need `--permutations`.
 - With a split only the bars before the cutoff are shuffled and scored; without one the whole loaded period is the in-sample period. `--select_by` and `--min_trades` choose the score with or without a split; without a split `--select_by` leaves the results table as it is.
 - `--max_variants` caps the sweep, not the permutations. `--bias` is allowed, but permutations score every variant without a bias.

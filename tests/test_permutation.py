@@ -218,7 +218,12 @@ def test_time_of_day_swaps_a_weekend_gap_only_with_gaps_after_a_similar_break(ne
     np.testing.assert_allclose(np.sort(gaps(permuted)[after_weekend]), np.sort(gaps(bars)[after_weekend]), atol=1e-7)
 
 
-def test_time_of_day_with_one_bar_per_market_session_equals_free(test_asset_cfg):
-    bars = real_bars(0.1).set_axis(pd.date_range("2025-01-01", periods=BAR_COUNT, freq="D"))
+def test_time_of_day_on_business_days_swaps_weekend_gaps_only_with_weekend_gaps(fine_tick_cfg):
+    bars = real_bars(0.1).set_axis(pd.bdate_range("2025-01-06", periods=BAR_COUNT))
+    after_weekend = bars.index[1:].dayofweek == 0
 
-    pd.testing.assert_frame_equal(permute(bars, test_asset_cfg, scheme="time_of_day"), permute(bars, test_asset_cfg, scheme="free"))
+    permuted = permute(bars, fine_tick_cfg, scheme="time_of_day")
+
+    assert not np.allclose(gaps(permuted)[after_weekend], gaps(bars)[after_weekend])
+    np.testing.assert_allclose(np.sort(gaps(permuted)[after_weekend]), np.sort(gaps(bars)[after_weekend]), atol=1e-7)
+    np.testing.assert_allclose(np.sort(gaps(permuted)[~after_weekend]), np.sort(gaps(bars)[~after_weekend]), atol=1e-7)
