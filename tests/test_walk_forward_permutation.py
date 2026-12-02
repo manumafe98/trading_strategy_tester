@@ -3,17 +3,22 @@ from __future__ import annotations
 import math
 import re
 import sys
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pandas as pd
 import pytest
 
 import tester_framework.__main__ as cli
+import tester_framework.in_sample_permutation as in_sample_permutation
+import tester_framework.out_of_sample_permutation as out_of_sample_permutation
 import tester_framework.reports as reports
 import tester_framework.runner as runner
 import tester_framework.search as search
 import tester_framework.walk_forward_permutation as walk_forward_permutation
 from tester_framework.cli import RunConfig
+from tester_framework.data import resample_data
+from tester_framework.settings import TIMEFRAMES
 from tests.bundle_pages import table_rows, text_of
 from tests.test_in_sample_permutation import _InlineExecutor, histogram
 from tests.test_walk_forward import daily_trend_signals, trending_bars
@@ -275,3 +280,37 @@ def test_the_walk_forward_permutation_test_adds_only_its_page_and_link(monkeypat
     assert "permutation" not in files["index.html"].lower()
     files_with_test["index.html"] = files_with_test["index.html"].replace(WALK_FORWARD_PERMUTATION_LINK, "")
     assert (files_with_test, console_with_test, charts_with_test) == (files, console, charts)
+
+
+def test_variants_on_different_low_timeframes_give_the_real_score_of_the_walk_forward_page(monkeypatch, patched, test_asset_cfg):
+    def short_on_half_hours(df, *, params, **kwargs):
+        half_hours = df.index[1] - df.index[0] == pd.Timedelta(minutes=30)
+        return daily_trend_signals(df, params={"side": "short" if half_hours else params["side"]}, **kwargs)
+
+    strategy = SimpleNamespace(generate_signals=short_on_half_hours, PARAMS={"side": "long"}, LOW_TIMEFRAME="1h")
+    asset_cfg = replace(test_asset_cfg, bars_per_year={"30m": 3_432, "1h": 1_716, "1d": 252})
+    for module in (cli, runner, search, walk_forward_permutation):
+        monkeypatch.setattr(module, "load_strategy", lambda _name: strategy)
+    for module in (cli, search, walk_forward_permutation):
+        monkeypatch.setattr(module, "load_assets", lambda: {"TEST": asset_cfg})
+    history = trending_bars(freq="30min")
+    monkeypatch.setattr(cli, "load_data", lambda _asset, cfg, timeframe, _period: resample_data(history, TIMEFRAMES[timeframe], cfg))
+    runs = recorded_runs(monkeypatch)
+
+    cli.run(_permutation_config(strategy_params=None, low_timeframe="30m,1h", walk_forward_permutations=2))
+
+    rows = table_rows((patched / PAGE).read_text(encoding="utf-8"), "scorecard")
+    (scores,) = table_rows((patched / "walk_forward.html").read_text(encoding="utf-8"), "scores")
+    assert sorted(task["low_timeframe"] for task, _data in runs) == ["1h"] * 3 + ["30m"] * 3
+    assert f"{float(rows[0]['Real Return / DD']):.2f}" == scores["Score"]
+    assert rows[0]["Walk-forward Trades"] == scores["Trades"]
+
+
+def test_the_walk_forward_permutation_test_runs_with_the_other_permutation_tests(monkeypatch, patched, test_asset_cfg):
+    for module in (in_sample_permutation, out_of_sample_permutation):
+        monkeypatch.setattr(module, "load_assets", lambda: {"TEST": test_asset_cfg})
+    monkeypatch.setattr(out_of_sample_permutation, "load_strategy", walk_forward_permutation.load_strategy)
+
+    run_test(monkeypatch, patched, _permutation_config(walk_forward_permutations=2, oos_permutations=2, permutations=2))
+
+    assert all((patched / page).exists() for page in (PAGE, "in_sample_permutation.html", "out_of_sample_permutation.html"))
