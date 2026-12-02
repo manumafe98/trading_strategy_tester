@@ -403,7 +403,7 @@ def test_results_page_shows_split_columns_and_period_ranges_only_in_split_mode(m
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
     config = RunConfig(
         ("ema50",), "MGC", "1h", None, "2021", "all", "1", "fixed", "1", 10_000, True, None,
-        oos_start="2021-07-01", select_by="return_dd", select_top=5,
+        oos_start="2021-07-01", select_by="return_dd", select_top=5, min_trades=30,
     )
     index = pd.DatetimeIndex(["2021-01-03 23:00", "2021-06-30 20:00", "2021-07-01 22:00", "2021-12-30 21:00"])
     split = Split.from_index("MGC", "1h", index, 2)
@@ -498,11 +498,11 @@ def test_results_page_shows_estimated_ask_trades_as_a_whole_number(monkeypatch, 
     assert "Estimated Ask Trades" not in result_columns("all", with_costs=True)
 
 
-def test_results_page_header_names_the_chosen_ranking_metric_and_top_n(monkeypatch, tmp_path):
+def test_results_page_header_names_the_chosen_ranking_metric_top_n_and_trade_floor(monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
     config = RunConfig(
         ("ema50",), "MGC", "1h", None, "2021", "all", "1", "fixed", "1", 10_000, True, None,
-        oos_start="2021-07-01", select_by="sharpe", select_top=2,
+        oos_start="2021-07-01", select_by="sharpe", select_top=2, min_trades=12,
     )
     index = pd.DatetimeIndex(["2021-01-03 23:00", "2021-06-30 20:00", "2021-07-01 22:00", "2021-12-30 21:00"])
     table = pd.concat([_split_table(), _split_table()], ignore_index=True)
@@ -512,6 +512,7 @@ def test_results_page_header_names_the_chosen_ranking_metric_and_top_n(monkeypat
     text = html.read_text(encoding="utf-8")
     assert "ranked by in-sample Sharpe Ratio" in text
     assert "top 2 selected per strategy and asset" in text
+    assert "trade floor 12 in-sample trades" in text
     assert "2 variants" in text
 
 

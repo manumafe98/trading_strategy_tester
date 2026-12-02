@@ -81,7 +81,8 @@ def _variants(rows):
     table = pd.DataFrame(
         [
             {"Strategy": strategy, "Asset": asset, "RR": rr, "Return": ret, "Return / DD": ret_dd, "Sharpe Ratio": sharpe,
-             "Profit Factor": ret_dd, "OOS Return": oos, "OOS Return / DD": oos, "OOS Sharpe": oos, "OOS Profit Factor": oos}
+             "Profit Factor": ret_dd, "OOS Return": oos, "OOS Return / DD": oos, "OOS Sharpe": oos, "OOS Profit Factor": oos,
+             "Trades": 30}
             for strategy, asset, rr, ret, ret_dd, sharpe, oos in rows
         ]
     )
@@ -158,9 +159,32 @@ def test_rank_variants_ranks_nan_last(select_by):
     ]
 
 
+def test_rank_variants_ranks_variants_below_the_trade_floor_after_every_eligible_one_and_never_selects_them():
+    table = _variants(
+        [
+            ("a", "MGC", "1", 9.0, 9.0, 9.0, 1.0),
+            ("a", "MGC", "2", 1.0, 1.0, 1.0, 9.0),
+            ("a", "MGC", "3", 5.0, 5.0, 5.0, 2.0),
+            ("a", "MGC", "4", 7.0, 7.0, 7.0, 3.0),
+            ("a", "MNQ", "1", 8.0, 8.0, 8.0, 4.0),
+        ]
+    )
+    table["Trades"] = [9, 10, 9, 10, 9]
+
+    ranked = rank_variants(table, "return_dd", 3, 10)
+
+    assert list(zip(ranked["Asset"], ranked["RR"], ranked["IS Rank"], ranked["Selected"])) == [
+        ("MGC", "4", 1, True), ("MGC", "2", 2, True), ("MGC", "1", 3, False), ("MGC", "3", 4, False), ("MNQ", "1", 1, False)
+    ]
+    assert list(ranked["OOS Rank"]) == [2, 1, 4, 3, 1]
+
+
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
+        ({"min_trades": 0}, "min_trades must be a positive integer"),
+        ({"min_trades": 1.5}, "min_trades must be a positive integer"),
+        ({"min_trades": True}, "min_trades must be a positive integer"),
         ({"select_by": "profit"}, "select_by must be one of return_dd, sharpe, return, profit_factor, got: profit"),
         ({"select_top": 0}, "select_top must be a positive integer"),
         ({"select_top": -1}, "select_top must be a positive integer"),
