@@ -169,3 +169,56 @@ def test_contracts_and_ask_prices_leave_the_bid_permutation_as_it_is_without_the
 
     pd.testing.assert_frame_equal(permute(one_contract, fine_tick_cfg)[ohlcv], permute(one_contract[ohlcv], fine_tick_cfg))
     pd.testing.assert_frame_equal(permute(fx, fine_tick_cfg)[ohlcv], permute(fx[ohlcv], fine_tick_cfg))
+
+
+SESSION_HOURS = (18, 19, 20, 21, 22, 23)
+
+
+@pytest.fixture
+def new_york_cfg(fine_tick_cfg):
+    return replace(fine_tick_cfg, session_timezone="America/New_York", session_start="18:00")
+
+
+def session_bars(first_day: str, last_day: str) -> pd.DataFrame:
+    days = pd.bdate_range(first_day, last_day) - pd.Timedelta(days=1)
+    local = pd.DatetimeIndex([day + pd.Timedelta(hours=hour) for day in days for hour in SESSION_HOURS]).tz_localize("America/New_York")
+    template = real_bars(0.01)
+    repeats = -(-len(local) // BAR_COUNT)
+    bars = pd.concat([template] * repeats).iloc[: len(local)]
+    bars.index = local.tz_convert("UTC").tz_localize(None)
+    return bars.assign(volume=np.arange(1, len(local) + 1, dtype="float64"))
+
+
+def local_hours(bars: pd.DataFrame) -> np.ndarray:
+    return bars.index.tz_localize("UTC").tz_convert("America/New_York").hour.to_numpy()
+
+
+def test_time_of_day_keeps_each_bar_at_its_session_local_time_across_a_daylight_saving_change(new_york_cfg):
+    bars = session_bars("2025-03-03", "2025-03-14")
+
+    permuted = permute(bars, new_york_cfg, end=len(bars), scheme="time_of_day")
+
+    real_hour_by_volume = dict(zip(bars["volume"], local_hours(bars)))
+    assert not permuted["volume"].equals(bars["volume"])
+    assert [real_hour_by_volume[volume] for volume in permuted["volume"]] == list(local_hours(bars))
+    for hour in SESSION_HOURS:
+        at_hour = local_hours(bars) == hour
+        np.testing.assert_allclose(
+            sorted_rows(bar_moves(permuted)[at_hour]), sorted_rows(bar_moves(bars)[at_hour]), atol=1e-7
+        )
+
+
+def test_time_of_day_swaps_a_weekend_gap_only_with_gaps_after_a_similar_break(new_york_cfg):
+    bars = session_bars("2025-01-06", "2025-02-28")
+    after_weekend = (local_hours(bars)[1:] == 18) & (bars.index[1:].tz_localize("UTC").tz_convert("America/New_York").dayofweek == 6)
+
+    permuted = permute(bars, new_york_cfg, end=len(bars), scheme="time_of_day")
+
+    assert not np.allclose(gaps(permuted)[after_weekend], gaps(bars)[after_weekend])
+    np.testing.assert_allclose(np.sort(gaps(permuted)[after_weekend]), np.sort(gaps(bars)[after_weekend]), atol=1e-7)
+
+
+def test_time_of_day_with_one_bar_per_market_session_equals_free(test_asset_cfg):
+    bars = real_bars(0.1).set_axis(pd.date_range("2025-01-01", periods=BAR_COUNT, freq="D"))
+
+    pd.testing.assert_frame_equal(permute(bars, test_asset_cfg, scheme="time_of_day"), permute(bars, test_asset_cfg, scheme="free"))

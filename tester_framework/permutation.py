@@ -5,8 +5,9 @@ import zlib
 import numpy as np
 import pandas as pd
 
-from .data import ASK_COLUMNS, ASK_ESTIMATED
+from .data import ASK_COLUMNS, ASK_ESTIMATED, session_labels, session_offset
 from .models import AssetConfig
+from .sessions import MINUTES_PER_DAY, local_index
 from .utils import decimal_places
 
 
@@ -15,12 +16,21 @@ __all__ = ["PERMUTATION_SCHEMES", "permuted_bars"]
 PRICES = ["open", "high", "low", "close"]
 
 
-def _free_swap_groups(bars: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
-    same_group = np.zeros(len(bars), dtype="int64")
+def _free_swap_groups(span: pd.DataFrame, _asset_cfg: AssetConfig) -> tuple[np.ndarray, np.ndarray]:
+    same_group = np.zeros(len(span) - 1, dtype="int64")
     return same_group, same_group
 
 
-PERMUTATION_SCHEMES = {"free": _free_swap_groups}
+def _time_of_day_swap_groups(span: pd.DataFrame, asset_cfg: AssetConfig) -> tuple[np.ndarray, np.ndarray]:
+    labels = session_labels(span.index, asset_cfg.session_timezone, asset_cfg.session_start)
+    local = local_index(span.index, asset_cfg.session_timezone).tz_localize(None)
+    market_session_minutes = ((local - session_offset(asset_cfg.session_start) - labels) // pd.Timedelta(minutes=1)).to_numpy()[1:]
+    break_market_sessions = (np.diff(labels.to_numpy()) // np.timedelta64(1, "D")).astype("int64")
+    gap_groups = np.where(break_market_sessions > 0, MINUTES_PER_DAY + break_market_sessions, market_session_minutes)
+    return market_session_minutes, gap_groups
+
+
+PERMUTATION_SCHEMES = {"time_of_day": _time_of_day_swap_groups, "free": _free_swap_groups}
 
 
 def _rng(seed: int, asset: str, number: int) -> np.random.Generator:
@@ -63,7 +73,7 @@ def permuted_bars(
     logs = np.log(span[PRICES].to_numpy())
     moves = logs[1:, 1:] - logs[1:, :1]
     gaps = logs[1:, 0] - logs[:-1, 3]
-    move_groups, gap_groups = swap_groups(span.iloc[1:])
+    move_groups, gap_groups = swap_groups(span, asset_cfg)
     gap_groups = _with_roll_gaps_fixed(gap_groups, span)
     rng = _rng(seed, asset, number)
     move_order = _order_within(move_groups, rng)

@@ -153,7 +153,7 @@ def test_permutation_flags_default_off_and_map_to_config(monkeypatch):
     ("overrides", "message"),
     [
         ({"permutations": 0}, "--permutations must be a positive integer"),
-        ({"permutations": 10, "permutation_scheme": "dice"}, "--permutation_scheme must be one of free"),
+        ({"permutations": 10, "permutation_scheme": "dice"}, "--permutation_scheme must be one of time_of_day, free"),
         ({"permutations": 10, "permutation_seed": -1}, "--permutation_seed must be a non-negative integer"),
         ({"permutation_scheme": "free"}, "--permutation_scheme and --permutation_seed need --permutations"),
         ({"permutation_seed": 3}, "--permutation_scheme and --permutation_seed need --permutations"),
@@ -187,8 +187,8 @@ def planted_bars() -> pd.DataFrame:
     ).round(1)
 
 
-def test_a_strategy_exploiting_a_planted_order_gets_a_low_p_value(monkeypatch, patched):
-    config = _config(permutations=19, select_by="return", min_trades=10, risk_reward_ratio="1")
+def test_a_strategy_exploiting_a_planted_order_gets_a_low_p_value_with_free(monkeypatch, patched):
+    config = _config(permutations=19, permutation_scheme="free", select_by="return", min_trades=10, risk_reward_ratio="1")
 
     rows = run_test(monkeypatch, patched, planted_bars(), config)
 
@@ -218,7 +218,7 @@ def test_the_scorecard_shows_the_test_context(monkeypatch, patched):
     rows = run_test(monkeypatch, patched, wandering_bars(), config)
 
     assert {key: rows[0][key] for key in ("Variants tried", "N", "Scheme", "Seed", "In-sample period", "Shuffled TF")} == {
-        "Variants tried": "3", "N": "4", "Scheme": "free", "Seed": "11", "In-sample period": "2025-01-01 00:00 to 2025-01-10 23:00 UTC",
+        "Variants tried": "3", "N": "4", "Scheme": "time_of_day", "Seed": "11", "In-sample period": "2025-01-01 00:00 to 2025-01-10 23:00 UTC",
         "Shuffled TF": "1h",
     }
 
