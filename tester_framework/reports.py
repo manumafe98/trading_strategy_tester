@@ -653,11 +653,7 @@ def _permutation_links(config: RunConfig) -> str:
         (config.permutations, "in_sample_permutation.html", "In-sample permutation test"),
         (config.oos_permutations, "out_of_sample_permutation.html", "Out-of-sample permutation test"),
     )
-    links = ""
-    for written, page, label in pages:
-        if written:
-            links += f'<a class="details-link" href="{page}">{label}</a>\n'
-    return links
+    return "".join(f'<a class="details-link" href="{page}">{label}</a>\n' for written, page, label in pages if written)
 
 
 def write_results_html(

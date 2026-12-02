@@ -81,9 +81,9 @@ def _whole_period(job: OutOfSamplePermutationJob, item: OutOfSampleBars, asset_c
     history = pd.read_pickle(item.path)
     if job.number is None:
         return history
-    last_in_sample_bar = item.cutoff - 1
+    anchored_on_last_in_sample_close = item.cutoff - 1
     return permuted_bars(
-        history, asset_cfg, start=last_in_sample_bar, end=len(history), scheme=job.config.permutation_scheme,
+        history, asset_cfg, start=anchored_on_last_in_sample_close, end=len(history), scheme=job.config.permutation_scheme,
         seed=job.config.permutation_seed, asset=item.asset, number=job.number,
     )
 
