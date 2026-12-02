@@ -80,6 +80,8 @@ def _backtest(
     risk_reward_ratio: float,
     exit_mode: str,
     stop_distance_limits: StopDistanceLimits | None,
+    *,
+    with_quarters: bool = False,
 ) -> tuple[dict, list[dict]]:
     return run_backtest(
         data,
@@ -104,6 +106,7 @@ def _backtest(
         intrabar=task["intrabar"],
         stop_distance_limits=stop_distance_limits,
         financing=task["financing"],
+        with_quarters=with_quarters,
     )
 
 
@@ -150,7 +153,7 @@ def _run_variant(
     hook_params: dict[str, object],
 ) -> dict[str, object]:
     session = session_label(task["session"])
-    metrics, trades = _backtest(task, data, signals, risk_reward_ratio, exit_mode, stop_distance_limits)
+    metrics, trades = _backtest(task, data, signals, risk_reward_ratio, exit_mode, stop_distance_limits, with_quarters=True)
     params = {
         **hook_params,
         "risk_reward_ratio": risk_reward_ratio,
