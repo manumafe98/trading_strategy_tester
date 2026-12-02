@@ -90,7 +90,7 @@ def patched(monkeypatch, tmp_path, test_asset_cfg):
     strategy = SimpleNamespace(generate_signals=daily_trend_signals, PARAMS={"side": "long"})
     for module in (cli, runner, search, walk_forward_permutation):
         monkeypatch.setattr(module, "load_strategy", lambda _name: strategy)
-    for module in (cli, search, walk_forward_permutation):
+    for module in (cli, search, out_of_sample_permutation):
         monkeypatch.setattr(module, "load_assets", lambda: {"TEST": test_asset_cfg})
     monkeypatch.setattr(cli, "reset_output_dirs", lambda: None)
     monkeypatch.setattr(cli, "ProcessPoolExecutor", _InlineExecutor)
@@ -218,8 +218,8 @@ def test_the_scorecard_shows_the_test_context(monkeypatch, patched):
 
     rows = run_test(monkeypatch, patched, config)
 
-    assert {key: rows[0][key] for key in ("N", "Scheme", "Seed", "Training and step", "Out-of-sample period")} == {
-        "N": "4", "Scheme": "free", "Seed": "11", "Training and step": "2 and 1 months",
+    assert {key: rows[0][key] for key in ("N", "Scheme", "Seed", "Training and walk-forward windows", "Out-of-sample period")} == {
+        "N": "4", "Scheme": "free", "Seed": "11", "Training and walk-forward windows": "2 and 1 months",
         "Out-of-sample period": "2025-03-01 00:00 to 2025-06-20 23:00 UTC",
     }
     assert int(rows[0]["Walk-forward Trades"]) > 0
@@ -291,7 +291,7 @@ def test_variants_on_different_low_timeframes_give_the_real_score_of_the_walk_fo
     asset_cfg = replace(test_asset_cfg, bars_per_year={"30m": 3_432, "1h": 1_716, "1d": 252})
     for module in (cli, runner, search, walk_forward_permutation):
         monkeypatch.setattr(module, "load_strategy", lambda _name: strategy)
-    for module in (cli, search, walk_forward_permutation):
+    for module in (cli, search, out_of_sample_permutation):
         monkeypatch.setattr(module, "load_assets", lambda: {"TEST": asset_cfg})
     history = trending_bars(freq="30min")
     monkeypatch.setattr(cli, "load_data", lambda _asset, cfg, timeframe, _period: resample_data(history, TIMEFRAMES[timeframe], cfg))

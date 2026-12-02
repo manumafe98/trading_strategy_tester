@@ -7,7 +7,7 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 import numpy as np
 import pandas as pd
 
-from .analytics import classify_outcome, trade_stats
+from .analytics import classify_outcome, daily_sharpe, profit_factor, return_over_drawdown, trade_stats
 from .costs import CostsPaid, Financing
 from .data import BAR_DURATIONS, bar_closes, market_session_starts, reject_ask_below_bid, require_ask_columns, session_labels
 from .financing import NO_FINANCING, BarFinancing, FinancingSchedule, OpenTradeFinancing
@@ -792,18 +792,12 @@ def _curve_scores(equity_curve: np.ndarray, market_session_closes: np.ndarray, m
     scratch -= 1
     max_dd = abs(float(np.nanmin(scratch)) * 100)
     total_return = (curve[-1] / curve[0] - 1) * 100
-    sharpe = float("nan")
     daily = curve[np.r_[0, market_session_closes]]
-    if curve.min() > 0 and len(daily) > 2:
-        returns = daily[1:] / daily[:-1] - 1
-        std = float(returns.std(ddof=1))
-        if math.isfinite(std) and std > 0:
-            sharpe = math.sqrt(market_sessions_per_year) * float(returns.mean() / std)
     return {
         "Return": float(total_return),
         "Max DD": max_dd,
-        "Sharpe Ratio": sharpe,
-        "Return / DD": float(total_return) / max_dd if max_dd else float("nan"),
+        "Sharpe Ratio": daily_sharpe(daily, market_sessions_per_year) if curve.min() > 0 else float("nan"),
+        "Return / DD": return_over_drawdown(float(total_return), max_dd),
     }
 
 
@@ -843,7 +837,7 @@ def _window_slice(
 def _profit_factor(trades: list[dict], pnl: str) -> float:
     won = sum(trade[pnl] for trade in trades if trade[pnl] > 0)
     lost = -sum(trade[pnl] for trade in trades if trade[pnl] < 0)
-    return won / lost if lost else float("nan")
+    return profit_factor(won, lost)
 
 
 def _displayed(scores: dict) -> dict:

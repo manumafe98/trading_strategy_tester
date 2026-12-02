@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from .analytics import daily_sharpe, profit_factor, return_over_drawdown
 from .cli import RunConfig
 from .data import session_labels
 from .models import AssetConfig
@@ -79,8 +80,8 @@ def walk_forward_months(config: RunConfig) -> tuple[int, int] | None:
     parts = str(config.walk_forward).split(",")
     if len(parts) != 2 or not all(part.strip().isdigit() and int(part) > 0 for part in parts):
         raise ValueError(MALFORMED)
-    training, step = (int(part) for part in parts)
-    return training, step
+    training_months, window_months = (int(part) for part in parts)
+    return training_months, window_months
 
 
 def _first_on_or_after(market_sessions: pd.DatetimeIndex, day: pd.Timestamp) -> int:
@@ -90,25 +91,23 @@ def _first_on_or_after(market_sessions: pd.DatetimeIndex, day: pd.Timestamp) -> 
 def walk_forward_windows(
     index: pd.DatetimeIndex, asset_cfg: AssetConfig, cutoff: int, months: tuple[int, int]
 ) -> tuple[WalkForwardWindow, ...]:
-    training, step = months
-    if training < 1 or step < 1:
-        raise ValueError(MALFORMED)
+    training_months, window_months = months
     labels = session_labels(index, asset_cfg.session_timezone, asset_cfg.session_start)
     market_sessions = labels.unique()
     first = labels[cutoff]
-    if first - pd.DateOffset(months=training) < market_sessions[0]:
-        raise ValueError(f"--walk_forward training length of {training} months is longer than the in-sample period")
+    if first - pd.DateOffset(months=training_months) < market_sessions[0]:
+        raise ValueError(f"--walk_forward training length of {training_months} months is longer than the in-sample period")
     starts: list[int] = []
     number = 0
-    while (position := _first_on_or_after(market_sessions, first + pd.DateOffset(months=number * step))) < len(market_sessions):
+    while (position := _first_on_or_after(market_sessions, first + pd.DateOffset(months=number * window_months))) < len(market_sessions):
         if not starts or starts[-1] != position:
             starts.append(position)
         number += 1
-    last_nominal_end = first + pd.DateOffset(months=number * step)
+    last_nominal_end = first + pd.DateOffset(months=number * window_months)
     windows = []
     for position, end in zip(starts, [*starts[1:], len(market_sessions)]):
         start = market_sessions[position]
-        training_start = _first_on_or_after(market_sessions, start - pd.DateOffset(months=training))
+        training_start = _first_on_or_after(market_sessions, start - pd.DateOffset(months=training_months))
         windows.append(WalkForwardWindow(
             training_start=market_sessions[training_start],
             training_last=market_sessions[position - 1],
@@ -157,12 +156,9 @@ def market_session_curve(curve: np.ndarray, market_session_closes: np.ndarray, s
     return MarketSessionCurve(*np.array(rows, dtype=float).reshape(-1, 5).T)
 
 
-def _daily_sharpe(closes: np.ndarray, market_sessions_per_year: int) -> float:
-    if len(closes) <= 2:
-        return float("nan")
-    returns = closes[1:] / closes[:-1] - 1
-    std = float(returns.std(ddof=1))
-    return math.sqrt(market_sessions_per_year) * float(returns.mean() / std) if math.isfinite(std) and std > 0 else float("nan")
+def _trades_open_at_boundary(outgoing: tuple[int | None, bool], choice: int | None, open_at_start: bool) -> int:
+    same_trade_kept_across = outgoing == (choice, True) and open_at_start
+    return outgoing[1] + open_at_start - same_trade_kept_across
 
 
 def walk_forward_curve(slices: Sequence[Sequence[WindowSlice]], score: str, min_trades: int) -> WalkForwardCurve:
@@ -175,11 +171,11 @@ def walk_forward_curve(slices: Sequence[Sequence[WindowSlice]], score: str, min_
     for number, choice in enumerate(choices):
         if choice is None:
             closes += [equity] * len(slices[0][number].traded_curve.end)
-            open_at_boundaries += outgoing[1]
+            open_at_boundaries += _trades_open_at_boundary(outgoing, None, False)
             outgoing = (None, False)
             continue
         item = slices[choice][number]
-        open_at_boundaries += outgoing[1] + item.open_at_start - (outgoing == (choice, True) and item.open_at_start)
+        open_at_boundaries += _trades_open_at_boundary(outgoing, choice, item.open_at_start)
         outgoing = (choice, item.open_at_end)
         session = item.traded_curve
         if len(session.end):
@@ -199,9 +195,9 @@ def walk_forward_curve(slices: Sequence[Sequence[WindowSlice]], score: str, min_
         scores={
             "Return": total_return,
             "Max DD": max_dd,
-            "Sharpe Ratio": _daily_sharpe(market_session_closes, slices[0][0].market_sessions_per_year) if lowest > 0 else float("nan"),
-            "Return / DD": total_return / max_dd if max_dd else float("nan"),
-            "Profit Factor": won / lost if lost else float("nan"),
+            "Sharpe Ratio": daily_sharpe(market_session_closes, slices[0][0].market_sessions_per_year) if lowest > 0 else float("nan"),
+            "Return / DD": return_over_drawdown(total_return, max_dd),
+            "Profit Factor": profit_factor(won, lost),
         },
         trades=trades,
         open_at_boundaries=open_at_boundaries,

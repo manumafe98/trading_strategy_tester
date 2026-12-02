@@ -5,11 +5,8 @@ from dataclasses import dataclass
 import pandas as pd
 
 from .cli import RunConfig
-from .out_of_sample_permutation import (
-    LowTimeframeBars, OutOfSampleBars, OutOfSampleScore, OutOfSampleScores, whole_period, whole_period_low_timeframe,
-)
+from .out_of_sample_permutation import OutOfSampleBars, OutOfSampleScore, OutOfSampleScores, variants_with_bars
 from .runner import walk_forward_slices
-from .settings import load_assets
 from .split import SELECT_BY
 from .strategy_loader import load_strategy
 from .types import VariantBatchTask
@@ -53,23 +50,14 @@ def walk_forward_jobs(
 
 
 def _variant_slices(job: WalkForwardPermutationJob) -> list[tuple[WindowSlice, ...]]:
-    asset_configs = load_assets()
     slices: list[tuple[WindowSlice, ...]] = []
-    for item in job.bars:
-        tasks = [task for task in job.tasks if task["asset"] == item.asset]
-        if not tasks:
-            continue
-        asset_cfg = asset_configs[item.asset]
-        history = whole_period(job.config, job.number, item, asset_cfg)
-        bars_by_low_timeframe: dict[str, tuple[LowTimeframeBars, tuple[WindowBars, ...]]] = {}
-        for task in tasks:
-            low_timeframe = task["low_timeframe"]
-            if low_timeframe not in bars_by_low_timeframe:
-                bars = whole_period_low_timeframe(job.config, item, asset_cfg, history, low_timeframe)
-                bars_by_low_timeframe[low_timeframe] = bars, window_bars(bars.data.index, asset_cfg, job.windows[item.asset])
-            bars, windows = bars_by_low_timeframe[low_timeframe]
-            task = {**task, "asset_cfg": asset_cfg, "financing": bars.financing, "oos_cutoff": bars.cutoff, "walk_forward": windows}
-            slices += walk_forward_slices(task, load_strategy(task["strategy"]), bars.data)
+    windows_by_low_timeframe: dict[tuple[str, str], tuple[WindowBars, ...]] = {}
+    for task, bars in variants_with_bars(job.config, job.number, job.bars, job.tasks):
+        key = task["asset"], task["low_timeframe"]
+        if key not in windows_by_low_timeframe:
+            windows_by_low_timeframe[key] = window_bars(bars.data.index, task["asset_cfg"], job.windows[task["asset"]])
+        task = {**task, "walk_forward": windows_by_low_timeframe[key]}
+        slices += walk_forward_slices(task, load_strategy(task["strategy"]), bars.data)
     return slices
 
 

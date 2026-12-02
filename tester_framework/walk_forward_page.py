@@ -107,13 +107,13 @@ def write_walk_forward_html(
             if curve is not None:
                 score_rows.append(_score_row(config, strategy, asset, curve))
                 figures.append(_curve_figure(strategy, asset, curve))
-    training, step = months
+    training_months, window_months = months
     basis = "Net" if config.with_costs else "Gross"
     html = Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
         strategy=html_escape(", ".join(config.strategies)),
         table_styles=table_assets()["table_styles"],
         rule=html_escape(
-            f"Training windows of {training} months, walk-forward windows of {step} months. Each window trades the variant "
+            f"Training windows of {training_months} months, walk-forward windows of {window_months} months. Each window trades the variant "
             f"with the highest training {metric} among those with at least {config.min_trades} training trades."
         ),
         score_rule=html_escape(f"The score is the {metric} of the walk-forward curve, {basis}. {SIMPLIFICATIONS}"),
