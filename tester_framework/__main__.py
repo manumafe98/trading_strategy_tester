@@ -470,7 +470,10 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--select_by",
         choices=tuple(SELECT_BY),
-        help=f"split mode: in-sample metric that ranks variants per strategy and asset (default {DEFAULT_SELECT_BY})",
+        help=(
+            "split mode: in-sample metric that ranks variants per strategy and asset; --permutations: the test's score "
+            f"(default {DEFAULT_SELECT_BY})"
+        ),
     )
     p.add_argument(
         "--select_top",
@@ -482,7 +485,10 @@ def parser() -> argparse.ArgumentParser:
         "--min_trades",
         type=int,
         metavar="N",
-        help=f"split mode or --bias: in-sample trades a variant needs to rank with the others and be selected, and a bias row needs to be selected (default {DEFAULT_MIN_TRADES})",
+        help=(
+            "split mode, --bias or --permutations: in-sample trades a variant needs to rank with the others, be selected "
+            f"and count in the permutation test, and a bias row needs to be selected (default {DEFAULT_MIN_TRADES})"
+        ),
     )
     p.add_argument(
         "--permutations",

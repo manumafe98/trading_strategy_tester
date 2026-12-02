@@ -112,7 +112,7 @@ def write_permutation_html(
             p_value = permutation_p_value(real[key], [result[key] for result in permuted])
             values = (
                 strategy, item.asset, variants_tried.get(key, 0),
-                "" if real[key] is None else f"{real[key].score:.4f}",
+                "" if p_value is None else f"{real[key].score:.4f}",
                 _no_p_value_reason(real[key], config) if p_value is None else f"{p_value:.4f}",
                 config.permutations, config.permutation_scheme, config.permutation_seed, _period(item), item.low_timeframe,
             )

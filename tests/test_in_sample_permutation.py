@@ -133,7 +133,7 @@ def test_an_undefined_real_best_score_gives_no_p_value_and_says_why(monkeypatch,
 
     rows = run_test(monkeypatch, patched, wandering_bars(), _config(permutations=3))
 
-    assert rows[0]["p-value"] == reason
+    assert (rows[0]["Real best Return / DD"], rows[0]["p-value"]) == ("", reason)
 
 
 def test_permutation_flags_default_off_and_map_to_config(monkeypatch):
