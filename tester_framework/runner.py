@@ -201,7 +201,7 @@ def _run_variant(
         row["Session"] = session
     row["Params"] = task["params_label"]
     row["_risk_pct"] = task["risk_pct"]
-    basis = "Net" if task["with_costs"] else "Gross"
+    basis = _basis(task)
     row["_scores"] = dict(row.pop("Scores")[basis])
     row["_sort_return"] = row["_scores"]["Return"]
     if task["oos_cutoff"] is not None:
@@ -218,6 +218,10 @@ def _run_variant(
     return row
 
 
+def _basis(task: VariantBatchTask) -> str:
+    return "Net" if task["with_costs"] else "Gross"
+
+
 def _signals(task: VariantBatchTask, strategy, strategy_data: pd.DataFrame, hook_params: dict[str, object]) -> pd.DataFrame:
     signals = strategy.generate_signals(strategy_data, asset=task["asset"], timeframe=task["timeframe"], params=hook_params)
     return filter_signals(signals, task["session"])
@@ -226,7 +230,7 @@ def _signals(task: VariantBatchTask, strategy, strategy_data: pd.DataFrame, hook
 def search_variants(task: VariantBatchTask, strategy, data: pd.DataFrame, score: str) -> list[tuple[int, float, float]]:
     strategy_data = data.iloc[:, : len(strategy_columns(data.columns))]
     signals = _signals(task, strategy, strategy_data, strategy_hook_params(task))
-    basis = "Net" if task["with_costs"] else "Gross"
+    basis = _basis(task)
     results = []
     for risk_reward_ratio, exit_mode, stop_distance_limits in task["variants"]:
         metrics, trades = _backtest(task, data, signals, risk_reward_ratio, exit_mode, stop_distance_limits)

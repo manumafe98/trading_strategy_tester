@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 
 import pandas as pd
@@ -28,8 +28,8 @@ from .utils import csv_items
 
 
 __all__ = [
-    "EXIT_MODES", "BestScore", "BestScores", "Sweep", "best_scores", "exit_mode_variants", "plan_sweep", "stop_distance_limits_by_asset", "sweep_tasks",
-    "validate_permutation_args", "validate_workers",
+    "EXIT_MODES", "BestScore", "BestScores", "Sweep", "best_scores", "exit_mode_variants", "permuted_timeframe", "plan_sweep",
+    "selection_metric", "stop_distance_limits_by_asset", "sweep_tasks", "trade_floor", "validate_permutation_args",
 ]
 
 
@@ -56,7 +56,7 @@ class Sweep:
     def session_variants(self) -> list[SessionSpec | None]:
         return self.session_specs or [None]
 
-    def low_timeframes(self) -> dict[str, list[tuple[str, object, str]]]:
+    def strategies_by_low_timeframe(self) -> dict[str, list[tuple[str, object, str]]]:
         groups: dict[str, list[tuple[str, object, str]]] = {}
         for strategy_name, strategy, timeframe, low_timeframe in self.strategy_high_low_timeframes:
             groups.setdefault(low_timeframe, []).append((strategy_name, strategy, timeframe))
@@ -138,6 +138,20 @@ def validate_permutation_args(config: RunConfig) -> RunConfig:
     return replace(config, permutation_scheme=scheme, permutation_seed=seed)
 
 
+def selection_metric(config: RunConfig) -> str:
+    return DEFAULT_SELECT_BY if config.select_by is None else config.select_by
+
+
+def trade_floor(config: RunConfig) -> int:
+    return DEFAULT_MIN_TRADES if config.min_trades is None else config.min_trades
+
+
+def permuted_timeframe(low_timeframes: Iterable[str]) -> str:
+    durations = [BAR_DURATIONS[low_timeframe] for low_timeframe in low_timeframes]
+    dividing = [timeframe for timeframe in TIMEFRAMES if not any(duration % BAR_DURATIONS[timeframe] for duration in durations)]
+    return max(dividing, key=BAR_DURATIONS.__getitem__)
+
+
 def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: Callable[[str], object]) -> Sweep:
     if not config.strategies:
         raise ValueError("--strategies is required")
@@ -181,7 +195,7 @@ def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: C
     if split_mode:
         config = replace(
             config,
-            select_by=DEFAULT_SELECT_BY if config.select_by is None else config.select_by,
+            select_by=selection_metric(config),
             select_top=DEFAULT_SELECT_TOP if config.select_top is None else config.select_top,
         )
         validate_selection_args(config.select_by, config.select_top)
@@ -191,7 +205,7 @@ def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: C
             raise ValueError("--min_trades needs --oos_start, --oos_fraction, --bias or --permutations")
         validate_min_trades(config.min_trades)
     elif split_mode:
-        config = replace(config, min_trades=DEFAULT_MIN_TRADES)
+        config = replace(config, min_trades=trade_floor(config))
     if config.trade_html is not None and (
         isinstance(config.trade_html, bool) or not isinstance(config.trade_html, int) or config.trade_html < 0
     ):
@@ -226,6 +240,11 @@ def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: C
                 if high % low:
                     raise ValueError(f"{source}: low timeframe {low_timeframe} must divide high timeframe {timeframe} evenly")
                 strategy_high_low_timeframes.append((strategy_name, strategy, timeframe, low_timeframe))
+    if permutation_test:
+        permuted = permuted_timeframe(low_timeframe for *_, low_timeframe in strategy_high_low_timeframes)
+        for asset in assets:
+            if permuted not in asset_configs[asset].bars_per_year:
+                raise ValueError(f"Missing bars_per_year for {asset} {permuted}, the permuted timeframe")
     combinations = {name: combination_count(values) for name, values in param_values.items()}
     asset_batch_count = sum(combinations[name] for name, *_ in strategy_high_low_timeframes) * len(session_specs or [None])
     task_count = sum(asset_batch_count * len(asset_variants[asset]) for asset in assets)
@@ -265,7 +284,7 @@ def sweep_tasks(
 ) -> list[VariantBatchTask]:
     config = sweep.config
     tasks = []
-    for strategy_name, strategy, timeframe in sweep.low_timeframes()[low_timeframe]:
+    for strategy_name, strategy, timeframe in sweep.strategies_by_low_timeframe()[low_timeframe]:
         defaults = getattr(strategy, "PARAMS", {})
         for session, params in itertools.product(sweep.session_variants, sweep.strategy_params[strategy_name]):
             tasks.append(
@@ -321,22 +340,19 @@ BestScores = dict[tuple[str, str], BestScore | None]
 def best_scores(config: RunConfig, bars: Mapping[str, Mapping[str, pd.DataFrame]]) -> BestScores:
     asset_configs = load_assets()
     sweep = plan_sweep(config, asset_configs, load_strategy)
-    select_by = DEFAULT_SELECT_BY if sweep.config.select_by is None else sweep.config.select_by
-    min_trades = DEFAULT_MIN_TRADES if sweep.config.min_trades is None else sweep.config.min_trades
-    if select_by not in SELECT_BY:
-        raise ValueError(f"--select_by must be one of {', '.join(SELECT_BY)}, got: {select_by}")
-    validate_min_trades(min_trades)
+    metric = SELECT_BY[selection_metric(sweep.config)]
+    min_trades = trade_floor(sweep.config)
     scores: BestScores = {(name, asset): None for name in sweep.strategies for asset in sweep.assets}
     for asset in sweep.assets:
         asset_cfg = asset_configs[asset]
-        for low_timeframe in sweep.low_timeframes():
+        for low_timeframe in sweep.strategies_by_low_timeframe():
             data = engine_frame(bars[asset][low_timeframe])
             financing = load_financing(asset, asset_cfg, low_timeframe, data) if config.with_costs else None
             tasks = sweep_tasks(sweep, asset, asset_cfg, low_timeframe, data_cache=None, financing=financing, cutoff=None, bias={})
             for task in tasks:
                 key = task["strategy"], asset
                 strategy = sweep.strategies[task["strategy"]]
-                for trades, score, total_return in search_variants(task, strategy, data, SELECT_BY[select_by]):
+                for trades, score, total_return in search_variants(task, strategy, data, metric):
                     if trades >= min_trades:
                         best = scores[key] or BestScore(math.nan, False)
                         scores[key] = best.including(score, total_return)
