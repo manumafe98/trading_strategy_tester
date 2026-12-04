@@ -295,7 +295,8 @@ def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
             raise RuntimeError(f"{label}: {detail}") from exc
         rows = []
         for risk_reward_ratio, exit_mode, stop_distance_limits in task["variants"]:
-            variant = f"{label} {risk_reward_ratio:g}R {exit_mode}" + ("" if stop_distance_limits is None else f" {stop_distance_limits}")
+            limits = "" if stop_distance_limits is None else f" {stop_distance_limits}"
+            variant = f"{label} {risk_reward_ratio:g}R {exit_mode}{limits} {task['sizing']}"
             try:
                 rows.append(
                     _run_variant(

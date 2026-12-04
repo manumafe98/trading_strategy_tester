@@ -197,8 +197,17 @@ def test_variant_error_names_its_stop_distance_limits(monkeypatch, tmp_path, tes
     monkeypatch.setattr(runner, "load_strategy", _strategy(pd.DataFrame()))
     monkeypatch.setattr(runner, "run_backtest", lambda *_args, **_kwargs: (_ for _ in ()).throw(ValueError("boom")))
 
-    with pytest.raises(RuntimeError, match=r"^ema50 TEST 1h 1h 1R fixed 0\.1-0\.5%: boom$"):
+    with pytest.raises(RuntimeError, match=r"^ema50 TEST 1h 1h 1R fixed 0\.1-0\.5% Risk 1%: boom$"):
         runner.run_variants(_task(data, tmp_path, test_asset_cfg, variants=((1, "fixed", StopDistanceLimits.parse("0.1-0.5%")),)))
+
+
+def test_variant_error_names_its_sizing(monkeypatch, tmp_path, test_asset_cfg):
+    data = _target_bars([100.0, 100.0, 100.0])
+    monkeypatch.setattr(runner, "load_strategy", _strategy(pd.DataFrame()))
+    monkeypatch.setattr(runner, "run_backtest", lambda *_args, **_kwargs: (_ for _ in ()).throw(ValueError("boom")))
+
+    with pytest.raises(RuntimeError, match=r"^ema50 TEST 1h 1h 1R fixed Risk 0\.5%: boom$"):
+        runner.run_variants(_task(data, tmp_path, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 0.5)))
 
 
 def test_run_variants_drops_signals_at_or_after_session_window_end(monkeypatch, tmp_path, test_asset_cfg):
