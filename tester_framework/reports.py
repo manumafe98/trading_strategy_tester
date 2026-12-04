@@ -658,6 +658,16 @@ def _detail_links(config: RunConfig) -> str:
     return "".join(f'<a class="details-link" href="{page}">{label}</a>\n' for written, page, label in pages if written)
 
 
+def _wipe_out_tags(table: pd.DataFrame, variants: tuple[Variant, ...]) -> list[str]:
+    if "_wiped_out" not in table:
+        return []
+    return [
+        f"{variant.full_text()} wiped out at {pd.Timestamp(wiped_out).strftime('%Y-%m-%d %H:%M')} UTC"
+        for wiped_out, variant in zip(table["_wiped_out"], variants)
+        if pd.notna(wiped_out)
+    ]
+
+
 def write_results_html(
     table: pd.DataFrame, config: RunConfig, columns: list[str] | None = None, splits: list[Split] | None = None
 ) -> Path:
@@ -720,6 +730,7 @@ def write_results_html(
             for tag in (*ranking_tags(config.select_by, config.select_top, config.min_trades), variant_count(len(table)))
         )
         tags.extend(f'<span class="tag">{html_escape(tag)}</span>' for tag in selection_tags(table))
+    tags.extend(f'<span class="tag">{html_escape(tag)}</span>' for tag in _wipe_out_tags(table, described.variants))
     if config.trade_html == 0:
         tags.append('<span class="tag">trade charts off</span>')
     elif config.trade_html is not None:

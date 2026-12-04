@@ -326,7 +326,7 @@ The variant page of IS Rank 1 of each strategy and asset, and no other, has an "
 "$PY" -m tester_framework --strategies ema50 --asset MGC --high_timeframe 1h --time_period 2021 --oos_start 2021-07-01 --with_costs
 ```
 
-A trade still open on the last bar of the loaded data closes at that bar's close with exit reason `end`, after any partial fills it already banked; costs apply as for any exit, and it counts like any other trade. Signals skipped due to invalid stops, bad entries, a close entry on the last bar, a stop entry whose bar never reaches its level, minimum risk, overlap, a setup time before the first high-timeframe bar after the previous exit, a fill in the 60 minutes before a roll or across one, R outside the stop distance limits, or minimum-quantity filters are reported in `Discarded`.
+A trade still open on the last bar of the loaded data closes at that bar's close with exit reason `end`, after any partial fills it already banked; costs apply as for any exit, and it counts like any other trade. Signals skipped due to invalid stops, bad entries, a close entry on the last bar, a stop entry whose bar never reaches its level, minimum risk, overlap, a setup time before the first high-timeframe bar after the previous exit, a fill in the 60 minutes before a roll or across one, R outside the stop distance limits, or minimum-quantity filters are reported in `Discarded`. Once a closed trade leaves net equity at or below zero, the account is wiped out: every later signal of that variant is discarded and counted in `Discarded`, and the run notes name the variant and that trade's exit time.
 
 ### Bias comparison
 
