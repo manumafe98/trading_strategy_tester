@@ -213,6 +213,7 @@ def _run_variant(
     row["_scores"] = dict(row.pop("Scores")[basis])
     row["_sort_return"] = row["_scores"]["Return"]
     row["_wiped_out"] = row.pop("Wiped Out")
+    row["_undersized"] = row.pop("Undersized")
     if task["oos_cutoff"] is not None:
         row["_oos_cutoff"] = task["oos_cutoff"]
         row["_oos_quarters"] = row.pop("OOS Quarters")

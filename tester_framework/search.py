@@ -7,12 +7,12 @@ from dataclasses import dataclass, replace
 
 import pandas as pd
 
-from .backtest import INTRABAR_RULES, TARGET_FILLS, risk_for, risk_reward_ratios, validate_calendar_filters
+from .backtest import INTRABAR_RULES, TARGET_FILLS, risk_reward_ratios, sizing_value_for, validate_calendar_filters
 from .bias_methods import parse_bias_methods
 from .cli import RunConfig
 from .data import BAR_DURATIONS, load_financing, time_period_args
 from .financing import FinancingSchedule
-from .models import OPERATIONS, AssetConfig, Sizing, SizingMode, StopDistanceLimits
+from .models import OPERATIONS, AssetConfig, Sizing, StopDistanceLimits
 from .permutation import PERMUTATION_SCHEMES
 from .runner import engine_frame, search_variants
 from .sessions import SessionSpec, parse_sessions
@@ -263,7 +263,8 @@ def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: C
     asset_batch_count = sum(combinations[name] for name, *_ in strategy_high_low_timeframes) * len(session_specs or [None])
     task_count = sum(asset_batch_count * len(asset_variants[asset]) for asset in assets)
     validate_workers(config.workers)
-    sizings = {asset: Sizing(SizingMode.RISK, risk_for(asset, config.risk, assets)) for asset in assets}
+    sizing_mode, sizing_text = config.sizing_flag()
+    sizings = {asset: Sizing(sizing_mode, sizing_value_for(asset, sizing_mode, sizing_text, assets)) for asset in assets}
     if config.max_variants < 1:
         raise ValueError("--max_variants must be a positive integer")
     if task_count > config.max_variants:

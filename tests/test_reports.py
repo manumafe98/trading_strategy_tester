@@ -120,6 +120,10 @@ def test_results_index_shows_quick_view_headers_sort_buttons_and_run_notes(monke
     assert "target fill touch" in fill_rules_html
     assert "intrabar stop first" in fill_rules_html
 
+    for risk, leverage, tag in ((None, None, "sizing Leverage 1x"), (None, "2,MNQ=5", "sizing Leverage 2,MNQ=5x")):
+        sizing_config = RunConfig(("ema50",), None, None, None, "60d", "all", "1", "all", risk, 10_000, False, None, leverage=leverage)
+        assert f'<span class="tag">{tag}</span>' in reports.write_results_html(table, sizing_config).read_text(encoding="utf-8")
+
 
 def test_gap_exits_are_marked_in_exit_cell_and_counted_per_variant(monkeypatch, tmp_path, test_asset_cfg):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path / "results")

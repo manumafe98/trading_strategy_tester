@@ -150,3 +150,20 @@ def test_a_variant_with_a_score_leaves_the_mark_off(patched):
 
     assert best.score > 0
     assert not best.unscored_profit
+
+
+def test_a_run_warns_once_per_variant_that_discards_signals_sized_below_min_qty(monkeypatch, patched, capsys):
+    config = _config(risk=None, leverage="0.005", risk_reward_ratio="1,2")
+    results_table(monkeypatch, patched, wandering_bars(), config)
+
+    warnings = [line for line in capsys.readouterr().err.splitlines() if "min_qty" in line]
+    assert warnings == [
+        f"warning: test TEST 1h {rr}R fixed: 20 signals discarded with a size below min_qty at Leverage 0.005x; raise --leverage or --capital"
+        for rr in (1, 2)
+    ]
+
+
+def test_a_run_whose_sizes_reach_min_qty_does_not_warn(monkeypatch, patched, capsys):
+    results_table(monkeypatch, patched, wandering_bars(), _config(risk=None, risk_reward_ratio="1"))
+
+    assert "min_qty" not in capsys.readouterr().err

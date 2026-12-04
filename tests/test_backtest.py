@@ -16,8 +16,8 @@ from tester_framework.backtest import (
     partial_targets,
     result_columns,
     risk_reward_ratios,
-    risk_for,
     run_backtest,
+    sizing_value_for,
 )
 from tester_framework.models import ExitReason, Margin, MarginForm, Side, Sizing, SizingMode, StopDistanceLimits
 from tester_framework.sessions import parse_sessions
@@ -34,28 +34,34 @@ def test_risk_reward_ratios_accepts_positive_numeric():
     assert risk_reward_ratios("1,2,3") == [1.0, 2.0, 3.0]
 
 
-def test_risk_for_global_and_overrides():
+@pytest.mark.parametrize("mode", [SizingMode.RISK, SizingMode.LEVERAGE])
+def test_sizing_value_for_global_and_overrides(mode):
     assets = ("MGC", "MNQ", "MES")
-    assert risk_for("MNQ", "1", assets) == 1.0
-    assert risk_for("MNQ", "MGC=1,MNQ=0.5", assets) == 0.5
-    assert risk_for("MES", "MGC=1,MNQ=0.5", assets) == 1.0
+    assert sizing_value_for("MNQ", mode, "1", assets) == 1.0
+    assert sizing_value_for("MNQ", mode, "MGC=1,MNQ=0.5", assets) == 0.5
+    assert sizing_value_for("MES", mode, "MGC=3,MNQ=0.5", assets) == 1.0
+    assert sizing_value_for("MES", mode, "2,MNQ=0.5", assets) == 2.0
+    assert sizing_value_for("MES", mode, "", assets) == 1.0
 
 
-@pytest.mark.parametrize("value", ["abc", "MGC=x", "0", "nan", "inf"])
-def test_risk_for_rejects_invalid_values(value):
-    with pytest.raises(ValueError, match="--risk"):
-        risk_for("MGC", value, ("MGC",))
+@pytest.mark.parametrize("mode", [SizingMode.RISK, SizingMode.LEVERAGE])
+@pytest.mark.parametrize("value", ["abc", "MGC=x", "0", "-1", "nan", "inf"])
+def test_sizing_value_for_rejects_invalid_values(mode, value):
+    with pytest.raises(ValueError, match=f"--{mode}"):
+        sizing_value_for("MGC", mode, value, ("MGC",))
 
 
-def test_risk_for_rejects_override_for_asset_not_in_run():
-    with pytest.raises(ValueError, match="--risk override for unknown asset: MCG"):
-        risk_for("MGC", "MCG=2", ("MGC",))
+@pytest.mark.parametrize("mode", [SizingMode.RISK, SizingMode.LEVERAGE])
+def test_sizing_value_for_rejects_override_for_asset_not_in_run(mode):
+    with pytest.raises(ValueError, match=f"--{mode} override for unknown asset: MCG"):
+        sizing_value_for("MGC", mode, "MCG=2", ("MGC",))
 
 
+@pytest.mark.parametrize("mode", [SizingMode.RISK, SizingMode.LEVERAGE])
 @pytest.mark.parametrize("value", [0, -1, math.nan, math.inf])
-def test_risk_sizing_rejects_non_positive_or_non_finite_values(value):
-    with pytest.raises(ValueError, match="--risk must be finite and positive"):
-        Sizing(SizingMode.RISK, value)
+def test_sizing_rejects_non_positive_or_non_finite_values(mode, value):
+    with pytest.raises(ValueError, match=f"--{mode} must be finite and positive"):
+        Sizing(mode, value)
 
 
 @pytest.mark.parametrize(("risk", "qty"), [(1, 100.0), (2.5, 250.0)])
@@ -66,6 +72,33 @@ def test_risk_sizing_loses_the_risk_percent_of_equity_at_the_stop(test_asset_cfg
     )
     assert trades[0]["qty"] == qty
     assert metrics["Return"] == -risk
+
+
+@pytest.mark.parametrize(("leverage", "qty"), [(1, 100.0), (5, 500.0)])
+def test_leverage_sizing_buys_a_position_worth_leverage_times_equity(test_asset_cfg, leverage, qty):
+    data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0])
+    metrics, trades = _run(
+        data, [{"time": data.index[0], "side": "long", "stop": 99.0}], test_asset_cfg, sizing=Sizing(SizingMode.LEVERAGE, leverage)
+    )
+    assert trades[0]["qty"] == qty
+    assert metrics["Return"] == -leverage
+
+
+def test_signals_sized_below_min_qty_are_discarded_and_counted_apart(test_asset_cfg):
+    data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 99.5, 100.0], [100.0, 100.5, 99.5, 100.0])
+    signals = [{"time": data.index[0], "side": "long", "stop": 99.0}, {"time": data.index[1], "side": "long", "stop": 101.0}]
+    metrics, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.LEVERAGE, 0.005))
+    assert trades == []
+    assert (metrics["Discarded"], metrics["Undersized"]) == (2, 1)
+
+
+def test_leverage_sizing_grows_with_net_equity(test_asset_cfg):
+    data = _bars(
+        [100.0, 100.0, 100.0, 100.0], [100.0, 101.5, 99.5, 101.0], [101.0, 101.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0]
+    )
+    signals = [{"time": data.index[0], "side": "long", "stop": 99.0}, {"time": data.index[2], "side": "long", "stop": 99.0}]
+    _, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.LEVERAGE, 1))
+    assert [trade["qty"] for trade in trades] == [100.0, 101.0]
 
 
 def _tight_stop_trade(cfg, **overrides):

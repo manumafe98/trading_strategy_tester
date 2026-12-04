@@ -11,7 +11,7 @@ from .analytics import classify_outcome, daily_sharpe, profit_factor, return_ove
 from .costs import CostsPaid, Financing
 from .data import BAR_DURATIONS, bar_closes, market_session_starts, reject_ask_below_bid, require_ask_columns, session_labels
 from .financing import NO_FINANCING, BarFinancing, FinancingSchedule, OpenTradeFinancing
-from .models import OPERATIONS, AssetConfig, ExitReason, IntrabarRule, Side, Sizing, StopDistanceLimits, TargetFill
+from .models import DEFAULT_SIZING_VALUE, OPERATIONS, AssetConfig, ExitReason, IntrabarRule, Side, Sizing, SizingMode, StopDistanceLimits, TargetFill
 from .sessions import SessionSpec, session_exit_bars
 from .split import entered_in_sample, out_of_sample_quarters, walk_forward_efficiency
 from .settings import BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, SPLIT_COLUMNS
@@ -19,14 +19,14 @@ from .utils import csv_items, decimal_places
 from .walk_forward import WindowBars, WindowSlice, market_session_curve
 
 
-DEFAULT_RISK = 1.0
 CORE_SIGNAL_COLUMNS = frozenset({"time", "side", "stop", "entry", "stop_entry", "setup_time"})
 ROLL_ENTRY_BLOCK = pd.Timedelta(minutes=60)
 TICK_UNIT_PRECISION = Decimal("1e-6")
+UNDERSIZED = "undersized"
 TARGET_FILLS = tuple(rule.value for rule in TargetFill)
 INTRABAR_RULES = tuple(rule.value for rule in IntrabarRule)
 
-__all__ = ["INTRABAR_RULES", "TARGET_FILLS", "add_trade_counts", "result_columns", "risk_for", "risk_reward_ratios", "run_backtest"]
+__all__ = ["INTRABAR_RULES", "TARGET_FILLS", "add_trade_counts", "result_columns", "risk_reward_ratios", "run_backtest", "sizing_value_for"]
 
 
 def risk_reward_ratios(value: str | None) -> list[float]:
@@ -42,29 +42,29 @@ def risk_reward_ratios(value: str | None) -> list[float]:
     return ratios
 
 
-def risk_for(asset: str, risk: str, assets: tuple[str, ...] | list[str]) -> float:
-    parts = csv_items(risk)
-    if not parts:
-        return DEFAULT_RISK
-    default = DEFAULT_RISK
+def sizing_value_for(
+    asset: str, mode: SizingMode, text: str, assets: tuple[str, ...] | list[str], fallback: float = DEFAULT_SIZING_VALUE
+) -> float:
+    flag = f"--{mode}"
+    default = fallback
     overrides = {}
-    for part in parts:
+    for part in csv_items(text):
         if "=" in part:
             key, value = part.split("=", 1)
             key = key.strip().upper()
             if not key:
-                raise ValueError("--risk asset override must have a name")
+                raise ValueError(f"{flag} asset override must have a name")
             if key not in {name.upper() for name in assets}:
-                raise ValueError(f"--risk override for unknown asset: {key}")
+                raise ValueError(f"{flag} override for unknown asset: {key}")
         else:
             value = part
             key = None
         try:
             parsed = float(value)
         except ValueError:
-            raise ValueError(f"--risk must be numeric, got: {value}") from None
+            raise ValueError(f"{flag} must be numeric, got: {value}") from None
         if not math.isfinite(parsed) or parsed <= 0:
-            raise ValueError("--risk must be finite and positive")
+            raise ValueError(f"{flag} must be finite and positive")
         if key is None:
             default = parsed
         else:
@@ -177,7 +177,7 @@ def _prepare_trade(
     strategy: str,
     entry_i: int,
     stop_distance_limits: StopDistanceLimits | None,
-) -> dict | None:
+) -> dict | str | None:
     side = Side(signal["side"])
     raw_entry = float(fill_price)
     stop = float(signal["stop"])
@@ -197,7 +197,7 @@ def _prepare_trade(
     sized_qty = rounded_qty(sizing.raw_qty(current_net, raw_entry, risk_points, asset_cfg.point_value), asset_cfg.qty_step)
     qty = margin_capped_qty(sized_qty, current_net, raw_entry, asset_cfg)
     if qty < asset_cfg.min_qty:
-        return None
+        return UNDERSIZED
 
     direction = 1 if side == Side.LONG else -1
     target_specs = partial_targets(qty, risk_reward_ratio, asset_cfg.qty_step, asset_cfg.min_qty) if exit_mode == "partial" else [(risk_reward_ratio, qty)]
@@ -568,6 +568,7 @@ def run_backtest(
     last_bar_idx = 0
     trades = []
     discarded_signals = 0
+    undersized_signals = 0
     wiped_out_at = None
     busy_until = -1
     fresh_from = None
@@ -655,7 +656,9 @@ def run_backtest(
             signal, signal["entry"] if close_entry else bid_at_fill, quoted_spread, data.index[entry_i], asset_cfg, current_net, sizing,
             risk_reward_ratio, exit_mode, asset, timeframe, strategy, entry_i, stop_distance_limits,
         )
-        if trade is None:
+        if trade is UNDERSIZED:
+            undersized_signals += 1
+        if trade is None or trade is UNDERSIZED:
             discarded_signals += 1
             continue
 
@@ -761,6 +764,7 @@ def run_backtest(
             asset, timeframe, strategy, gross_curve, net_curve, trades, with_costs, market_session_closes, market_sessions_per_year,
             discarded_signals,
         )
+        metrics["Undersized"] = undersized_signals
         metrics["Wiped Out"] = wiped_out_at
         return metrics, trades
     in_sample_trades = [trade for trade in trades if entered_in_sample(trade, oos_cutoff)]
@@ -769,6 +773,7 @@ def run_backtest(
         asset, timeframe, strategy, gross_curve[: oos_cutoff + 1], net_curve[: oos_cutoff + 1], in_sample_trades, with_costs,
         market_session_closes[market_session_closes <= oos_cutoff], market_sessions_per_year, discarded_signals,
     )
+    metrics["Undersized"] = undersized_signals
     metrics["Wiped Out"] = wiped_out_at
     oos = make_metrics(
         asset, timeframe, strategy, gross_curve[oos_cutoff:], net_curve[oos_cutoff:], oos_trades, with_costs,
