@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from dataclasses import asdict, dataclass, field, fields
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from enum import StrEnum
 
 import numpy as np
 import pandas as pd
@@ -22,11 +23,14 @@ from .walk_forward import WindowBars, WindowSlice, market_session_curve
 CORE_SIGNAL_COLUMNS = frozenset({"time", "side", "stop", "entry", "stop_entry", "setup_time"})
 ROLL_ENTRY_BLOCK = pd.Timedelta(minutes=60)
 TICK_UNIT_PRECISION = Decimal("1e-6")
-UNDERSIZED = "undersized"
-OVER_MARGIN = "over margin"
 QTY_STEP_TOLERANCE = 1e-9
 TARGET_FILLS = tuple(rule.value for rule in TargetFill)
 INTRABAR_RULES = tuple(rule.value for rule in IntrabarRule)
+
+class SizeDiscard(StrEnum):
+    UNDERSIZED = "undersized"
+    OVER_MARGIN = "over margin"
+
 
 __all__ = ["INTRABAR_RULES", "TARGET_FILLS", "add_trade_counts", "result_columns", "risk_reward_ratios", "run_backtest", "sizing_value_for", "validate_quantity"]
 
@@ -190,7 +194,7 @@ def _prepare_trade(
     strategy: str,
     entry_i: int,
     stop_distance_limits: StopDistanceLimits | None,
-) -> dict | str | None:
+) -> dict | SizeDiscard | None:
     side = Side(signal["side"])
     raw_entry = float(fill_price)
     stop = float(signal["stop"])
@@ -211,12 +215,12 @@ def _prepare_trade(
     sized_qty = raw_qty if sizing.mode == SizingMode.QUANTITY else rounded_qty(raw_qty, asset_cfg.qty_step)
     qty = margin_capped_qty(sized_qty, current_net, raw_entry, asset_cfg)
     if qty < asset_cfg.min_qty:
-        return UNDERSIZED if sized_qty < asset_cfg.min_qty else OVER_MARGIN
+        return SizeDiscard.UNDERSIZED if sized_qty < asset_cfg.min_qty else SizeDiscard.OVER_MARGIN
 
     direction = 1 if side == Side.LONG else -1
     target_specs = partial_targets(qty, risk_reward_ratio, asset_cfg.qty_step, asset_cfg.min_qty) if exit_mode == "partial" else [(risk_reward_ratio, qty)]
     if not target_specs:
-        return UNDERSIZED if risk_reward_ratio >= 2 else None
+        return SizeDiscard.UNDERSIZED if risk_reward_ratio >= 2 else None
     targets = [
         {
             "r": target_r,
@@ -584,7 +588,7 @@ def run_backtest(
     last_bar_idx = 0
     trades = []
     discarded_signals = 0
-    undersized_signals = 0
+    below_min_qty_signals = 0
     over_margin_signals = 0
     wiped_out_at = None
     busy_until = -1
@@ -673,11 +677,10 @@ def run_backtest(
             signal, signal["entry"] if close_entry else bid_at_fill, quoted_spread, data.index[entry_i], asset_cfg, current_net, sizing,
             risk_reward_ratio, exit_mode, asset, timeframe, strategy, entry_i, stop_distance_limits,
         )
-        if trade is UNDERSIZED or trade is OVER_MARGIN:
-            undersized_signals += 1
-        if trade is OVER_MARGIN:
-            over_margin_signals += 1
-        if trade is None or trade is UNDERSIZED or trade is OVER_MARGIN:
+        if isinstance(trade, SizeDiscard):
+            below_min_qty_signals += 1
+            over_margin_signals += trade == SizeDiscard.OVER_MARGIN
+        if not isinstance(trade, dict):
             discarded_signals += 1
             continue
 
@@ -789,7 +792,7 @@ def run_backtest(
             asset, timeframe, strategy, gross_curve[: oos_cutoff + 1], net_curve[: oos_cutoff + 1], in_sample_trades, with_costs,
             market_session_closes[market_session_closes <= oos_cutoff], market_sessions_per_year, discarded_signals,
         )
-    metrics.update({"Undersized": undersized_signals, "Over Margin": over_margin_signals, "Wiped Out": wiped_out_at})
+    metrics.update({"Undersized": below_min_qty_signals, "Over Margin": over_margin_signals, "Wiped Out": wiped_out_at})
     if oos_cutoff is None:
         return metrics, trades
     oos_trades = [trade for trade in trades if not entered_in_sample(trade, oos_cutoff)]
