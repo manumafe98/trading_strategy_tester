@@ -17,7 +17,11 @@ Sources and labels:
 - **"Own calculation"** marks numbers I computed, and **"own reasoning"** marks conclusions no source states.
 
 No backtest was run and no TradingView chart was driven for this note, so it makes no claim about any strategy's
-results.
+results. Prices in the worked examples are assumed round numbers, not read from `data/`.
+
+This note describes the engine before sizing modes. The decisions it led to (sizing modes, an optional per-asset
+margin that shrinks an over-margin trade at entry, no margin calls, leverage 1 by default) are in
+[ADR 0010](../adr/0010-margin-shrinks-at-entry-and-leverage-1-is-the-default.md) and the README's sizing section.
 
 Terms: "R", "trade", "discarded signal", "variant", "financing" and "Gross / Net" are used as `GLOSSARY.md` defines
 them. "Leverage", "margin", "notional" and "risk sizing" are not glossary terms. In this note:
@@ -208,15 +212,41 @@ following `docs/agents/pine-parity.md`.
 
 ### The repo's Pine references
 
-| Script | `margin_long/short` | Size rule | Effect |
-|---|---|---|---|
-| `orb_candle`, `orb_fvg`, `orb_combined`, `orb_strategies` | 5 / 5 (`orb_candle.pine:9-10`) | Fixed `i_accountSize × i_riskPercent` (10000 × 1%) over R, at least 1, then clamped to `floor(strategy.equity / (price × pointvalue × 0.05))` (`orb_candle.pine:279-290`, `orb_strategies.pine:173-183`) | In-script clamp at 20× plus TradingView's own entry check and margin call |
-| `choch_sr_mtf_strategy` | 5 / 5 (`choch_sr_mtf_strategy.pine:7`) | `strategy.equity × riskPercent` over R (`:511-518`) | No in-script clamp. The status text says "Orders sent; check margin" (`:595`) |
-| `asian_range_limit_strategy` | 0 / 0 (`asian_range_limit_strategy.pine:2`) | Fixed `accountSize × riskPercent` over R (`:119-121`) | No size limit at all |
+| Script | `margin_long/short` | Size rule | Below-minimum size | Effect |
+|---|---|---|---|---|
+| `orb_candle`, `orb_fvg`, `orb_combined`, `orb_strategies` | 5 / 5 (`orb_candle.pine:9-10`) | Fixed `i_accountSize × i_riskPercent` (10000 × 1%) over R, so risk **does not compound**; then clamped to `max(1, floor(strategy.equity / (price × pointvalue × 0.05)))` (`orb_candle.pine:279-290`, `orb_fvg.pine:614-624`, `orb_combined.pine:620-630`, `orb_strategies.pine:173-183`). The first three use the signal bar's `close`, `orb_strategies` the entry price | `max(1, floor(risk / R))`: at least one contract | In-script clamp at 20×, which still keeps one contract when equity can't margin it, plus TradingView's own entry check and margin call |
+| `choch_sr_mtf_strategy` | 5 / 5 (`choch_sr_mtf_strategy.pine:7`) | `strategy.equity × riskPercent` over R (`:511-518`), so it compounds | Dropped below `syminfo.mincontract` (`:510, :518-520`) | No in-script clamp; any limit is TradingView's entry check. The status text says "Orders sent; check margin" (`:595`) |
+| `asian_range_limit_strategy` | 0 / 0 (`asian_range_limit_strategy.pine:2`) | Fixed `accountSize × riskPercent` over R (`:119-121`) | `na` below `syminfo.mincontract` (`:117-122`) | No size limit at all |
 
 All six are `//@version=6`.
 
+Own calculation, not checked against TradingView: a 5% margin binds only when stop% < risk% / 20, below 0.05% at
+1% risk. `choch_sr`'s default 0.1-0.5% stop filter never reaches 20×, so the margin should not bind for it at 1% risk.
+
+`strategy.risk.max_position_size()` limits position size per the Strategies page, read through a summary. Its exact
+semantics were not verified.
+
 ## 3. Other engines
+
+### Default sizing and risk sizers
+
+| Engine | Default sizing | Stop-distance risk sizer built in |
+|---|---|---|
+| TradingView `strategy()` | `default_qty_type` and `default_qty_value` (section 2); a non-na `qty` on `strategy.entry` overrides them | No; scripts compute `qty` themselves |
+| backtrader | `FixedSize(stake=1)` on every strategy ([`strategy.py` L81](https://github.com/mementum/backtrader/blob/b853d7c90b6721476eb5a5ea3135224e33db1f14/backtrader/strategy.py#L81)) | No; [`sizers/`](https://github.com/mementum/backtrader/tree/b853d7c90b6721476eb5a5ea3135224e33db1f14/backtrader/sizers) holds only `FixedSize`, `PercentSizer` (20% of cash) and `AllInSizer` (100%) ([`percents_sizer.py` L29-90](https://github.com/mementum/backtrader/blob/b853d7c90b6721476eb5a5ea3135224e33db1f14/backtrader/sizers/percents_sizer.py#L29-L90)) |
+| vectorbt (open source) | `size=np.inf`, `size_type="amount"`, `init_cash=100`, `allow_partial=True`, `lock_cash=False` ([`_settings.py` L385-396](https://github.com/polakowo/vectorbt/blob/9ac1b697166b00911def494cf95937274218aa54/vectorbt/_settings.py#L385-L396)); size types `Amount`, `Value`, `Percent`, `TargetAmount`, `TargetValue`, `TargetPercent` ([`enums.py` L384-425](https://github.com/polakowo/vectorbt/blob/9ac1b697166b00911def494cf95937274218aa54/vectorbt/portfolio/enums.py#L384-L425)). Besides the cash limit, `max_size` clips (or rejects without partial fills) and `min_size` rejects | No |
+| NautilusTrader | None; the strategy submits a quantity | `FixedRiskSizer` takes entry, stop, equity and risk as a fraction of equity, less 2× commission, floors to `unit_batch_size` and clips only to `hard_limit` and the instrument's `max_quantity`. It ignores margin and leverage, which the `RiskEngine` checks separately ([`sizing.rs` L47-185](https://github.com/nautechsystems/nautilus_trader/blob/6702552d2e0653ced9581b0d86701594b165cbc0/crates/risk/src/sizing.rs#L47-L185)). Backtest margin accounts fall back to a **10×** `default_leverage`, others to 1× ([`exchange.rs` L244-250](https://github.com/nautechsystems/nautilus_trader/blob/6702552d2e0653ced9581b0d86701594b165cbc0/crates/backtest/src/exchange.rs#L244-L250)). An optional `max_notional_per_order` per instrument denies larger orders ([`engine/config.rs` L58-59](https://github.com/nautechsystems/nautilus_trader/blob/6702552d2e0653ced9581b0d86701594b165cbc0/crates/risk/src/engine/config.rs#L58-L59)) |
+| backtesting.py | `size=_FULL_EQUITY`, just under 1, all available liquidity; `0 < size < 1` is a fraction of equity, a whole number is units ([L215-240](https://github.com/kernc/backtesting.py/blob/ca2e2611621e472542ba90f7243a1fa06a7d7108/backtesting/backtesting.py#L215-L240)) | No |
+| QuantConnect LEAN | Not researched | Not researched. Buying power is per asset class: [`FutureMarginModel`](https://github.com/QuantConnect/Lean/blob/f696c556828e9b3ea6695cb4ac41ff233ba5f430/Common/Securities/Future/FutureMarginModel.cs#L32-L68) uses exchange margin tables, fixed per contract, and US equities get 2× by default. An order failing the check is invalidated with `InsufficientBuyingPower` ([`BrokerageTransactionHandler.cs` L1215-1260](https://github.com/QuantConnect/Lean/blob/f696c556828e9b3ea6695cb4ac41ff233ba5f430/Engine/TransactionHandlers/BrokerageTransactionHandler.cs#L1215-L1260)), and a maintenance breach gives a margin call ([QuantConnect, Buying power](https://www.quantconnect.com/docs/v2/writing-algorithms/reality-modeling/buying-power)) |
+
+So risk sizing and a margin limit are two layers: the strategy or a sizer picks a risk-based size, and the account
+model then rejects what it can't margin. Margin comes in two forms, a percentage of notional (TradingView
+`margin_long`, Nautilus `margin_init`, backtesting.py `margin`, backtrader `automargin`) or fixed cash per contract
+(backtrader `margin`, LEAN `FutureMarginModel`). Real CME micro margins are cash per contract; their values were not
+fetched. Defaults are 1:1 in TradingView v6, backtrader and backtesting.py, cash-only in open-source vectorbt, and
+10× on Nautilus margin accounts.
+
+### Margin checks and forced closes
 
 | Engine | Leverage / margin input | Entry check | Forced close | Source |
 |---|---|---|---|---|
@@ -260,6 +290,32 @@ value cancels out.
 | MNQ at its 4-tick minimum R (1 point) at an illustrative 20,000 | 1% | 0.005% | 200× (50 contracts on $10,000) |
 | EURUSD, 5-pip R at 1.10 | 1% | 0.045% | about 22× |
 | `test_sizing_discards_below_min_qty_and_has_no_margin_cap`: capital 10,000, 5%, R 0.1 at 100 | 5% | 0.1% | 50× (qty 5,000) |
+
+Worked examples at $10,000 net equity and 1% risk ($100), floored with the repo's `rounded_qty` and the
+`config/assets.json` values at `be57b1e`. Assumed prices: MNQ 21,000, MGC 4,000, EURUSD 1.10, BTCUSDT 95,000.
+
+| Asset | Stop | Stop points | Qty | Notional | Leverage |
+|---|---|---|---|---|---|
+| MNQ | min (4 ticks) | 1.0 | 50 | $2,100,000 | 210× |
+| MNQ | 0.1% | 21.0 | 2 | $84,000 | 8.4× |
+| MNQ | 0.5% | 105.0 | 0 (discarded, < `min_qty`) | - | - |
+| MGC | min (4 ticks) | 0.4 | 25 | $1,000,000 | 100× |
+| MGC | 0.1% | 4.0 | 2 | $80,000 | 8.0× |
+| EURUSD | min (1 tick) | 0.00001 | 10,000,000 | $11,000,000 | 1,100× |
+| EURUSD | 0.1% | 0.0011 | 90,000 | $99,000 | 9.9× |
+| EURUSD | 0.5% | 0.0055 | 18,000 | $19,800 | 2.0× |
+| BTCUSDT | min (1 tick) | 0.1 | 1,000 | $95,000,000 | 9,500× |
+| BTCUSDT | 0.1% | 95.0 | 1.052 | $99,940 | 10.0× |
+| BTCUSDT | 0.5% | 475.0 | 0.210 | $19,950 | 2.0× |
+
+From these:
+
+- The `min_risk_ticks` floor bounds the size but not the leverage: it still allows 100× to 9,500× on these assets.
+- A `--stop_distance` range with a `%` minimum is already a leverage cap of `risk% / min%`; `0.1-0.5%` at 1% risk
+  caps it at 10×. A `pips` minimum caps it only at a given price.
+- Costs charged as a percentage of notional scale with leverage. BTCUSDT's `taker_percent: 0.05` per side at 9,500×
+  costs about 4.75× equity on entry alone.
+- The same stop% gives the same leverage at any equity: compounding grows the notional, not the ratio.
 
 So `choch_sr` at its Pine stop distance limits stays under the 20× that `margin_long=5` allows, and TradingView's entry
 check never binds for it. An ORB trade with a few-tick stop is where the engine and Pine part: Pine clamps MNQ at
@@ -410,7 +466,8 @@ Read raw:
 - [TradingView Help Center, How to simulate trading with leverage](https://www.tradingview.com/support/solutions/43000717375-how-do-i-simulate-trading-with-leverage/)
 - [TradingView Help Center, strategy doesn't generate orders](https://www.tradingview.com/support/solutions/43000478450-i-ve-successfully-added-a-strategy-to-my-chart-but-it-doesn-t-generate-orders/)
 - [CME, Margin: Know What's Needed](https://www.cmegroup.com/education/courses/introduction-to-futures/margin-know-what-is-needed)
-- Source at the pinned commits linked in section 3.
+- Source at the pinned commits linked in section 3. The default sizing table pins backtrader `b853d7c`, vectorbt
+  `9ac1b69`, NautilusTrader `6702552`, backtesting.py `ca2e261` and LEAN `f696c55`.
 
 Read through a summary:
 
@@ -422,6 +479,7 @@ Read through a summary:
 - [Binance, Funding Rates](https://www.binance.com/en/support/faq/introduction-to-binance-futures-funding-rates-360033525031)
 - [OANDA, margin rules](https://help.oanda.com/uk/en/faqs/margin-terminology.htm)
 - [vectorbt PRO, Fees, slippage and leverage](https://vectorbt.pro/features/backtesting/fees-slippage-and-leverage/)
+- [QuantConnect, Buying power](https://www.quantconnect.com/docs/v2/writing-algorithms/reality-modeling/buying-power)
 
 Unverified:
 
@@ -432,4 +490,4 @@ Unverified:
 - A first-party definition of "buying power".
 - Current CME margins for MNQ, MES and MGC, and Binance's BTCUSDT tier table (published as images).
 - Interest on stock margin loans.
-- The MNQ price of 20,000 is illustrative, not read from data.
+- The MNQ prices of 20,000 and 21,000 are illustrative, not read from data.
