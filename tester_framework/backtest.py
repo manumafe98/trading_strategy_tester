@@ -216,7 +216,7 @@ def _prepare_trade(
     direction = 1 if side == Side.LONG else -1
     target_specs = partial_targets(qty, risk_reward_ratio, asset_cfg.qty_step, asset_cfg.min_qty) if exit_mode == "partial" else [(risk_reward_ratio, qty)]
     if not target_specs:
-        return None
+        return UNDERSIZED if risk_reward_ratio >= 2 else None
     targets = [
         {
             "r": target_r,

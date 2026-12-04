@@ -164,6 +164,11 @@ def test_partial_mode_splits_the_capped_size(test_asset_cfg):
     assert trades[0]["capped"]
 
 
+def test_a_partial_trade_whose_legs_fall_below_min_qty_is_counted_undersized(test_asset_cfg):
+    metrics, trades = _tight_stop_trade(test_asset_cfg, sizing=Sizing(SizingMode.QUANTITY, 1), exit_mode="partial", risk_reward_ratio=2)
+    assert (trades, metrics["Discarded"], metrics["Undersized"], metrics["Over Margin"]) == ([], 1, 1, 0)
+
+
 def test_normalize_signals_rejects_invalid_side():
     with pytest.raises(ValueError):
         normalize_signals(pd.DataFrame([{"time": pd.Timestamp("2025-01-01"), "side": "buy", "stop": 99}]))
