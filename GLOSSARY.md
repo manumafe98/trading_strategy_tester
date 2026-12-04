@@ -143,8 +143,16 @@ An exit filled at a bar's open because the price gapped through the stop or a ta
 _Avoid_: slippage exit
 
 **Discarded signal**:
-A signal that never became a trade, because of an invalid stop or entry, a short's stop at or below ask at its fill, R below the asset's minimum risk, R outside the stop distance limits, an open trade, a close entry on the last bar, a stop entry whose bar never reaches its level, a calendar filter, a fill in the 60 minutes before a roll or across one, a setup time before the first high-timeframe bar after the previous trade's exit, or a size below the minimum quantity.
+A signal that never became a trade, because of an invalid stop or entry, a short's stop at or below ask at its fill, R below the asset's minimum risk, R outside the stop distance limits, an open trade, a close entry on the last bar, a stop entry whose bar never reaches its level, a calendar filter, a fill in the 60 minutes before a roll or across one, a setup time before the first high-timeframe bar after the previous trade's exit, or a size below the minimum quantity after rounding to the quantity step (the size reason).
 _Avoid_: skipped signal, rejected signal
+
+**Sizing mode**:
+The rule a run uses to size every trade: risk (`--risk`, the stop loses a percent of net equity) or leverage (`--leverage`, the position is worth a multiple of net equity). Without a flag a run uses leverage 1.
+_Avoid_: position sizing method, risk mode (for the whole choice)
+
+**Leverage**:
+The position value of a trade divided by net equity at its fill. In leverage mode it is the value the run asks for; in risk mode it follows from the risk percent and R.
+_Avoid_: gearing, multiplier
 
 **Variant**:
 One combination of strategy, asset, high timeframe, low timeframe, RR, exit mode, stop distance limits, session window, and strategy parameter values, backtested independently.
