@@ -143,17 +143,14 @@ def entries_in_calendar(
 
 def rounded_qty(qty: float, step: float) -> float:
     places = decimal_places(step)
-    return round(math.floor(qty / step) * step, places)
+    return round(math.floor(qty / step + QTY_STEP_TOLERANCE) * step, places)
 
 
 def margin_capped_qty(qty: float, equity: float, fill_price: float, asset_cfg: AssetConfig) -> float:
     margin = asset_cfg.margin
     if margin is None or margin.needed(qty, fill_price, asset_cfg.point_value) <= equity:
         return qty
-    affordable = rounded_qty(equity / margin.needed(1.0, fill_price, asset_cfg.point_value), asset_cfg.qty_step)
-    while affordable > 0 and margin.needed(affordable, fill_price, asset_cfg.point_value) > equity:
-        affordable = rounded_qty(affordable - asset_cfg.qty_step, asset_cfg.qty_step)
-    return affordable
+    return rounded_qty(equity / margin.needed(1.0, fill_price, asset_cfg.point_value), asset_cfg.qty_step)
 
 
 def tick_price(price: float, tick_size: float, direction: int) -> float:

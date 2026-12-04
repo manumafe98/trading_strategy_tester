@@ -84,6 +84,13 @@ def test_leverage_sizing_buys_a_position_worth_leverage_times_equity(test_asset_
     assert metrics["Return"] == -leverage
 
 
+def test_a_size_on_a_quantity_step_keeps_that_step_despite_float_error(test_asset_cfg):
+    data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0])
+    cfg = replace(test_asset_cfg, qty_step=0.1, min_qty=0.1)
+    _, trades = _run(data, [{"time": data.index[0], "side": "long", "stop": 99.0}], cfg, sizing=Sizing(SizingMode.LEVERAGE, 0.003))
+    assert trades[0]["qty"] == 0.3
+
+
 def test_signals_sized_below_min_qty_are_discarded_and_counted_apart(test_asset_cfg):
     data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 99.5, 100.0], [100.0, 100.5, 99.5, 100.0])
     signals = [{"time": data.index[0], "side": "long", "stop": 99.0}, {"time": data.index[1], "side": "long", "stop": 101.0}]
