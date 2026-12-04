@@ -107,6 +107,25 @@ def test_trade_html_limit_charts_first_trades_and_keeps_all_trades(monkeypatch, 
     assert len(list(trades_dir.glob("*.html"))) == 2
 
 
+def test_a_wiped_out_variant_is_named_with_its_wipe_out_time_in_the_run_notes(monkeypatch, tmp_path, test_asset_cfg):
+    monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path / "results")
+    data = pd.DataFrame(
+        {"open": [100.0, 100.0, 98.0, 100.0], "high": [100.0, 100.0, 98.5, 100.0], "low": [100.0, 100.0, 97.5, 100.0],
+         "close": [100.0, 100.0, 98.0, 100.0], "volume": [0] * 4},
+        index=pd.date_range("2025-01-02 08:00", periods=4, freq="1h"),
+    )
+    signals = pd.DataFrame([{"time": data.index[i], "side": "long", "stop": 99.0} for i in (0, 3)])
+    monkeypatch.setattr(runner, "load_strategy", _strategy(signals))
+
+    (row,) = runner.run_variants(_task(data, tmp_path, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 100)))
+    config = RunConfig(("ema50",), "TEST", "1h", None, "1d", "all", "1", "fixed", "100", 10_000, False, None)
+    html = reports.write_results_html(pd.DataFrame([row]), config).read_text(encoding="utf-8")
+
+    assert row["Discarded"] == 1
+    assert "wiped out at 2025-01-02 10:00 UTC" in html
+    assert "Wiped Out" not in html
+
+
 def test_variant_row_and_trade_chart_name_both_timeframes(monkeypatch, tmp_path, test_asset_cfg):
     trades_dir = tmp_path / "trades"
     monkeypatch.setattr(reports, "TRADES_DIR", trades_dir)
