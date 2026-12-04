@@ -474,7 +474,7 @@ def run(config: RunConfig) -> None:
         for tag in selection_tags(table):
             print(tag)
     print(console.to_string(index=False))
-    for warning in size_warnings(table, asset_configs):
+    for warning in size_warnings(table, asset_configs, config.sizing_flag()[0]):
         print(warning, file=sys.stderr)
     print(f"results: {result_path}")
     elapsed = perf_counter() - started
