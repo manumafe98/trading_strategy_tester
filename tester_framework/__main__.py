@@ -515,7 +515,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--operation", default="all", choices=OPERATIONS)
     p.add_argument("--risk_reward_ratio", default="1", help="comma list of positive numeric RR targets, e.g. 1,2,3")
     p.add_argument("--exit_mode", default="fixed", help="comma list of fixed, trailing, partial; use all to run every mode")
-    p.add_argument("--risk", default="1", help="global percent or map, e.g. 1 or MGC=1,MNQ=0.5")
+    p.add_argument("--risk", help="size by risk: global percent or map, e.g. 1 or MGC=1,MNQ=0.5")
+    p.add_argument("--leverage", help="size by leverage, the default at 1: global multiple of equity or map, e.g. 2 or MNQ=1,EURUSD=10")
     p.add_argument(
         "--stop_distance",
         metavar="RANGE,...",
@@ -675,6 +676,7 @@ def main() -> None:
             oos_permutations=args.oos_permutations,
             walk_forward=args.walk_forward,
             walk_forward_permutations=args.walk_forward_permutations,
+            leverage=args.leverage,
         )
         run(config)
     except (FileNotFoundError, RuntimeError, ValueError) as exc:

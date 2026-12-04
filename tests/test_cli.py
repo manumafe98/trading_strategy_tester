@@ -16,7 +16,7 @@ import tester_framework.runner as runner
 from tester_framework.__main__ import status_lines, worker_count
 from tester_framework.cli import RunConfig
 from tester_framework.costs import DataSpread, Financing
-from tester_framework.search import EXIT_MODES, exit_mode_variants
+from tester_framework.search import EXIT_MODES, exit_mode_variants, plan_sweep
 
 
 def test_exit_mode_variants():
@@ -92,6 +92,19 @@ def test_main_maps_new_cli_flags(monkeypatch):
     assert configs[0].trade_html == 2
     assert configs[0].days == (0, 2)
     assert configs[0].months == (1, 9)
+
+
+@pytest.mark.parametrize(
+    ("flags", "risk", "leverage"),
+    [([], None, None), (["--risk", "1"], "1", None), (["--leverage", "MNQ=2"], None, "MNQ=2"), (["--risk", ""], "", None)],
+)
+def test_main_passes_sizing_flags_only_when_given(monkeypatch, flags, risk, leverage):
+    configs = []
+    monkeypatch.setattr(sys, "argv", ["tester_framework", "--strategies", "ema50", *flags])
+    monkeypatch.setattr(cli, "run", configs.append)
+    cli.main()
+
+    assert (configs[0].risk, configs[0].leverage) == (risk, leverage)
 
 
 def test_calendar_filters_default_empty_and_reject_unknown_values():
@@ -610,6 +623,56 @@ def test_run_rejects_risk_override_for_asset_not_in_run(monkeypatch, test_asset_
 
     with pytest.raises(ValueError, match="--risk override for unknown asset: MCG"):
         cli.run(_config(risk="MCG=2"))
+
+
+def _sizings(asset_cfg, **overrides) -> dict[str, str]:
+    strategy = SimpleNamespace(generate_signals=lambda *_args: None)
+    config = _config(asset="TEST,OTHER", **overrides)
+    sweep = plan_sweep(config, {"TEST": asset_cfg, "OTHER": asset_cfg}, lambda _name: strategy)
+    return {asset: str(sizing) for asset, sizing in sweep.sizings.items()}
+
+
+def test_a_run_without_a_sizing_flag_uses_leverage_1(test_asset_cfg):
+    assert _sizings(test_asset_cfg, risk=None) == {"TEST": "Leverage 1x", "OTHER": "Leverage 1x"}
+
+
+@pytest.mark.parametrize(
+    ("leverage", "expected"),
+    [
+        ("5", {"TEST": "Leverage 5x", "OTHER": "Leverage 5x"}),
+        ("2,OTHER=0.5", {"TEST": "Leverage 2x", "OTHER": "Leverage 0.5x"}),
+        ("OTHER=3", {"TEST": "Leverage 1x", "OTHER": "Leverage 3x"}),
+        ("", {"TEST": "Leverage 1x", "OTHER": "Leverage 1x"}),
+    ],
+)
+def test_leverage_flag_sizes_each_asset_from_its_tag_or_the_global_value(test_asset_cfg, leverage, expected):
+    assert _sizings(test_asset_cfg, risk=None, leverage=leverage) == expected
+
+
+def test_risk_flag_given_empty_is_still_risk_mode(test_asset_cfg):
+    assert _sizings(test_asset_cfg, risk="") == {"TEST": "Risk 1%", "OTHER": "Risk 1%"}
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"risk": "1", "leverage": "2"}, "--risk and --leverage"),
+        ({"risk": "", "leverage": "2"}, "--risk and --leverage"),
+        ({"risk": "1", "leverage": ""}, "--risk and --leverage"),
+        ({"risk": None, "leverage": "MCG=2"}, "--leverage override for unknown asset: MCG"),
+        ({"risk": None, "leverage": "0"}, "--leverage must be finite and positive"),
+        ({"risk": None, "leverage": "-1"}, "--leverage must be finite and positive"),
+        ({"risk": None, "leverage": "inf"}, "--leverage must be finite and positive"),
+    ],
+)
+def test_run_rejects_invalid_sizing_flags_before_loading_data(monkeypatch, test_asset_cfg, overrides, message):
+    monkeypatch.setattr(cli, "load_assets", lambda: {"TEST": test_asset_cfg})
+    monkeypatch.setattr(cli, "load_strategy", lambda _name: SimpleNamespace(generate_signals=lambda *_args: None))
+    monkeypatch.setattr(cli, "reset_output_dirs", lambda: pytest.fail("outputs must not be cleared"))
+    monkeypatch.setattr(cli, "load_data", lambda *_args: pytest.fail("load_data should not be called"))
+
+    with pytest.raises(ValueError, match=message):
+        cli.run(_config(**overrides))
 
 
 @pytest.mark.parametrize(

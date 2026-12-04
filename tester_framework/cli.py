@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 
-from .models import IntrabarRule, TargetFill
+from .models import DEFAULT_SIZING_VALUE, IntrabarRule, SizingMode, TargetFill
 from .settings import DEFAULT_MAX_VARIANTS
 
 
@@ -44,7 +44,7 @@ class RunConfig:
     operation: str
     risk_reward_ratio: str
     exit_mode: str
-    risk: str
+    risk: str | None
     capital: float
     with_costs: bool
     workers: int | None
@@ -71,3 +71,10 @@ class RunConfig:
     oos_permutations: int | None = None
     walk_forward: str | None = None
     walk_forward_permutations: int | None = None
+    leverage: str | None = None
+
+    def sizing_flag(self) -> tuple[SizingMode, str]:
+        given = [(mode, text) for mode in SizingMode if (text := getattr(self, mode.value)) is not None]
+        if len(given) > 1:
+            raise ValueError(f"Pass one sizing flag, got {' and '.join(f'--{mode}' for mode, _ in given)}")
+        return given[0] if given else (SizingMode.LEVERAGE, f"{DEFAULT_SIZING_VALUE:g}")

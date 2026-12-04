@@ -11,7 +11,7 @@ from .analytics import classify_outcome, daily_sharpe, profit_factor, return_ove
 from .costs import CostsPaid, Financing
 from .data import BAR_DURATIONS, bar_closes, market_session_starts, reject_ask_below_bid, require_ask_columns, session_labels
 from .financing import NO_FINANCING, BarFinancing, FinancingSchedule, OpenTradeFinancing
-from .models import OPERATIONS, AssetConfig, ExitReason, IntrabarRule, Side, Sizing, StopDistanceLimits, TargetFill
+from .models import DEFAULT_SIZING_VALUE, OPERATIONS, AssetConfig, ExitReason, IntrabarRule, Side, Sizing, SizingMode, StopDistanceLimits, TargetFill
 from .sessions import SessionSpec, session_exit_bars
 from .split import entered_in_sample, out_of_sample_quarters, walk_forward_efficiency
 from .settings import BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, SPLIT_COLUMNS
@@ -19,14 +19,13 @@ from .utils import csv_items, decimal_places
 from .walk_forward import WindowBars, WindowSlice, market_session_curve
 
 
-DEFAULT_RISK = 1.0
 CORE_SIGNAL_COLUMNS = frozenset({"time", "side", "stop", "entry", "stop_entry", "setup_time"})
 ROLL_ENTRY_BLOCK = pd.Timedelta(minutes=60)
 TICK_UNIT_PRECISION = Decimal("1e-6")
 TARGET_FILLS = tuple(rule.value for rule in TargetFill)
 INTRABAR_RULES = tuple(rule.value for rule in IntrabarRule)
 
-__all__ = ["INTRABAR_RULES", "TARGET_FILLS", "add_trade_counts", "result_columns", "risk_for", "risk_reward_ratios", "run_backtest"]
+__all__ = ["INTRABAR_RULES", "TARGET_FILLS", "add_trade_counts", "result_columns", "risk_reward_ratios", "run_backtest", "sizing_value_for"]
 
 
 def risk_reward_ratios(value: str | None) -> list[float]:
@@ -42,29 +41,29 @@ def risk_reward_ratios(value: str | None) -> list[float]:
     return ratios
 
 
-def risk_for(asset: str, risk: str, assets: tuple[str, ...] | list[str]) -> float:
-    parts = csv_items(risk)
-    if not parts:
-        return DEFAULT_RISK
-    default = DEFAULT_RISK
+def sizing_value_for(
+    asset: str, mode: SizingMode, text: str, assets: tuple[str, ...] | list[str], fallback: float = DEFAULT_SIZING_VALUE
+) -> float:
+    flag = f"--{mode}"
+    default = fallback
     overrides = {}
-    for part in parts:
+    for part in csv_items(text):
         if "=" in part:
             key, value = part.split("=", 1)
             key = key.strip().upper()
             if not key:
-                raise ValueError("--risk asset override must have a name")
+                raise ValueError(f"{flag} asset override must have a name")
             if key not in {name.upper() for name in assets}:
-                raise ValueError(f"--risk override for unknown asset: {key}")
+                raise ValueError(f"{flag} override for unknown asset: {key}")
         else:
             value = part
             key = None
         try:
             parsed = float(value)
         except ValueError:
-            raise ValueError(f"--risk must be numeric, got: {value}") from None
+            raise ValueError(f"{flag} must be numeric, got: {value}") from None
         if not math.isfinite(parsed) or parsed <= 0:
-            raise ValueError("--risk must be finite and positive")
+            raise ValueError(f"{flag} must be finite and positive")
         if key is None:
             default = parsed
         else:

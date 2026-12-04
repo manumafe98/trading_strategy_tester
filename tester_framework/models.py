@@ -80,6 +80,7 @@ class SizingMode(StrEnum):
     LEVERAGE = "leverage"
 
 
+DEFAULT_SIZING_VALUE = 1.0
 SIZING_UNITS = {SizingMode.RISK: "%", SizingMode.LEVERAGE: "x"}
 
 
@@ -171,6 +172,6 @@ class StopDistanceLimits:
 
 
 __all__ = [
-    "OPERATIONS", "AssetConfig", "ExitReason", "IntrabarRule", "Side", "Sizing", "SizingMode", "StopDistanceLimits", "TargetFill",
+    "DEFAULT_SIZING_VALUE", "OPERATIONS", "AssetConfig", "ExitReason", "IntrabarRule", "Side", "Sizing", "SizingMode", "StopDistanceLimits", "TargetFill",
     "distance_in_price",
 ]
