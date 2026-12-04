@@ -15,7 +15,7 @@ import pandas as pd
 
 from .analytics import analyze_trades, decode_analytics, period_stats
 from .cli import DAY_NAMES, MONTH_NAMES, RunConfig
-from .models import DEFAULT_SIZING_VALUE, SIZING_UNITS, AssetConfig, ExitReason, IntrabarRule, Side, TargetFill
+from .models import DEFAULT_SIZING_VALUE, AssetConfig, ExitReason, IntrabarRule, Side, Sizing, TargetFill
 from .settings import (
     BREAK_EVEN_COLUMN, COST_PAIR_COLUMNS, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, RESULTS_DIR, ROOT, TRADES_DIR,
 )
@@ -24,7 +24,7 @@ from .split import (
 )
 from .strategy_params import format_param_value
 from .sessions import SESSION_PRESETS
-from .utils import clean_exit_name, net_value, variant_count, variant_parts
+from .utils import clean_exit_name, csv_items, net_value, variant_count, variant_parts
 from .variant_text import TIMEFRAME_ORDER, Variant, describe_variants
 
 
@@ -506,7 +506,12 @@ def _size_warning(row: pd.Series, asset_cfg: AssetConfig) -> str:
 
 def _sizing_tag(config: RunConfig) -> str:
     mode, text = config.sizing_flag()
-    return f"sizing {mode.title()} {text or f'{DEFAULT_SIZING_VALUE:g}'}{SIZING_UNITS[mode]}"
+    amounts = []
+    for item in csv_items(text) or [f"{DEFAULT_SIZING_VALUE:g}"]:
+        asset, _, value = item.rpartition("=")
+        amount = Sizing(mode, float(value)).amount()
+        amounts.append(f"{asset.strip().upper()}={amount}" if asset else amount)
+    return f"sizing {mode.title()} {', '.join(amounts)}"
 
 
 def _filter_text(column: str, value) -> str:

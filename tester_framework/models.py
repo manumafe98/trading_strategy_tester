@@ -142,7 +142,10 @@ class Sizing:
             raise ValueError(f"--{self.mode} must be finite and positive")
 
     def __str__(self) -> str:
-        return f"{self.mode.title()} {self.value:.12g}{SIZING_UNITS[self.mode]}"
+        return f"{self.mode.title()} {self.amount()}"
+
+    def amount(self) -> str:
+        return f"{self.value:.12g}{SIZING_UNITS[self.mode]}"
 
     def qty(self, equity: float, fill_price: float, risk_points: float, asset_cfg: AssetConfig) -> float:
         if self.mode == SizingMode.QUANTITY:
