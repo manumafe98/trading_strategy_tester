@@ -101,6 +101,22 @@ def test_leverage_sizing_grows_with_net_equity(test_asset_cfg):
     assert [trade["qty"] for trade in trades] == [100.0, 101.0]
 
 
+def test_quantity_sizing_trades_the_same_quantity_whatever_the_equity(test_asset_cfg):
+    data = _bars(
+        [100.0, 100.0, 100.0, 100.0], [100.0, 101.5, 99.5, 101.0], [101.0, 101.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0]
+    )
+    signals = [{"time": data.index[0], "side": "long", "stop": 99.0}, {"time": data.index[2], "side": "long", "stop": 99.0}]
+    cfg = replace(test_asset_cfg, qty_step=0.001, min_qty=0.001)
+    _, trades = _run(data, signals, cfg, sizing=Sizing(SizingMode.QUANTITY, 0.043))
+    assert [trade["qty"] for trade in trades] == [0.043, 0.043]
+
+
+def test_a_quantity_over_the_margin_ceiling_is_capped(test_asset_cfg):
+    cfg = replace(test_asset_cfg, margin=Margin(MarginForm.PER_UNIT, 1000))
+    _, trades = _tight_stop_trade(cfg, sizing=Sizing(SizingMode.QUANTITY, 20))
+    assert (trades[0]["qty"], trades[0]["capped"]) == (10.0, True)
+
+
 def _tight_stop_trade(cfg, **overrides):
     data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0], [99.0, 99.5, 98.5, 99.0])
     return _run(data, [{"time": data.index[0], "side": "long", "stop": 99.9}], cfg, **overrides)

@@ -72,6 +72,7 @@ class RunConfig:
     walk_forward: str | None = None
     walk_forward_permutations: int | None = None
     leverage: str | None = None
+    quantity: str | None = None
 
     def sizing_flag(self) -> tuple[SizingMode, str]:
         given = [(mode, text) for mode in SizingMode if (text := getattr(self, mode.value)) is not None]

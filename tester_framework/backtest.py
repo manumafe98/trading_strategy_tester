@@ -23,10 +23,11 @@ CORE_SIGNAL_COLUMNS = frozenset({"time", "side", "stop", "entry", "stop_entry", 
 ROLL_ENTRY_BLOCK = pd.Timedelta(minutes=60)
 TICK_UNIT_PRECISION = Decimal("1e-6")
 UNDERSIZED = "undersized"
+QTY_STEP_TOLERANCE = 1e-9
 TARGET_FILLS = tuple(rule.value for rule in TargetFill)
 INTRABAR_RULES = tuple(rule.value for rule in IntrabarRule)
 
-__all__ = ["INTRABAR_RULES", "TARGET_FILLS", "add_trade_counts", "result_columns", "risk_reward_ratios", "run_backtest", "sizing_value_for"]
+__all__ = ["INTRABAR_RULES", "TARGET_FILLS", "add_trade_counts", "result_columns", "risk_reward_ratios", "run_backtest", "sizing_value_for", "validate_quantity"]
 
 
 def risk_reward_ratios(value: str | None) -> list[float]:
@@ -43,7 +44,7 @@ def risk_reward_ratios(value: str | None) -> list[float]:
 
 
 def sizing_value_for(
-    asset: str, mode: SizingMode, text: str, assets: tuple[str, ...] | list[str], fallback: float = DEFAULT_SIZING_VALUE
+    asset: str, mode: SizingMode, text: str, assets: tuple[str, ...] | list[str], fallback: float | None = DEFAULT_SIZING_VALUE
 ) -> float:
     flag = f"--{mode}"
     default = fallback
@@ -69,7 +70,18 @@ def sizing_value_for(
             default = parsed
         else:
             overrides[key] = parsed
-    return overrides.get(asset.upper(), default)
+    value = overrides.get(asset.upper(), default)
+    if value is None:
+        raise ValueError(f"{flag} has no value for {asset}")
+    return value
+
+
+def validate_quantity(asset: str, quantity: float, asset_cfg: AssetConfig) -> None:
+    if quantity < asset_cfg.min_qty:
+        raise ValueError(f"--quantity {quantity:g} for {asset} is below its min_qty {asset_cfg.min_qty:g}")
+    steps = quantity / asset_cfg.qty_step
+    if abs(steps - round(steps)) > QTY_STEP_TOLERANCE * steps:
+        raise ValueError(f"--quantity {quantity:g} for {asset} is not a multiple of its qty_step {asset_cfg.qty_step:g}")
 
 
 def normalize_signals(signals: pd.DataFrame) -> pd.DataFrame:
@@ -194,7 +206,8 @@ def _prepare_trade(
         return None
     if stop_distance_limits is not None and not stop_distance_limits.within(risk_points, raw_entry, asset_cfg.pip_size):
         return None
-    sized_qty = rounded_qty(sizing.raw_qty(current_net, raw_entry, risk_points, asset_cfg.point_value), asset_cfg.qty_step)
+    raw_qty = sizing.raw_qty(current_net, raw_entry, risk_points, asset_cfg.point_value)
+    sized_qty = raw_qty if sizing.mode == SizingMode.QUANTITY else rounded_qty(raw_qty, asset_cfg.qty_step)
     qty = margin_capped_qty(sized_qty, current_net, raw_entry, asset_cfg)
     if qty < asset_cfg.min_qty:
         return UNDERSIZED
