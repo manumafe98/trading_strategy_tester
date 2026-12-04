@@ -84,6 +84,14 @@ def test_leverage_sizing_buys_a_position_worth_leverage_times_equity(test_asset_
     assert metrics["Return"] == -leverage
 
 
+def test_signals_sized_below_min_qty_are_discarded_and_counted_apart(test_asset_cfg):
+    data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 99.5, 100.0], [100.0, 100.5, 99.5, 100.0])
+    signals = [{"time": data.index[0], "side": "long", "stop": 99.0}, {"time": data.index[1], "side": "long", "stop": 101.0}]
+    metrics, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.LEVERAGE, 0.005))
+    assert trades == []
+    assert (metrics["Discarded"], metrics["_undersized"]) == (2, 1)
+
+
 def test_leverage_sizing_grows_with_net_equity(test_asset_cfg):
     data = _bars(
         [100.0, 100.0, 100.0, 100.0], [100.0, 101.5, 99.5, 101.0], [101.0, 101.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0]

@@ -29,7 +29,7 @@ from .out_of_sample_permutation import (
 )
 from .out_of_sample_permutation_page import write_out_of_sample_permutation_html
 from .permutation import PERMUTATION_SCHEMES
-from .reports import fill_rule_tags, format_metric, reset_output_dirs, write_results_html
+from .reports import fill_rule_tags, format_metric, reset_output_dirs, size_warnings, write_results_html
 from .runner import batch_label, cache_data, run_variants
 from .search import BestScores, permuted_timeframe, plan_sweep, sweep_tasks
 from .split import SELECT_BY, Split, oos_cutoff, rank_variants, ranking_tags, selection_tags, split_tags
@@ -474,6 +474,8 @@ def run(config: RunConfig) -> None:
         for tag in selection_tags(table):
             print(tag)
     print(console.to_string(index=False))
+    for warning in size_warnings(table):
+        print(warning, file=sys.stderr)
     print(f"results: {result_path}")
     elapsed = perf_counter() - started
     print(f"elapsed: {format_duration(elapsed)} ({elapsed:.2f}s)")

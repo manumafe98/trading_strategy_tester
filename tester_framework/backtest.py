@@ -22,6 +22,7 @@ from .walk_forward import WindowBars, WindowSlice, market_session_curve
 CORE_SIGNAL_COLUMNS = frozenset({"time", "side", "stop", "entry", "stop_entry", "setup_time"})
 ROLL_ENTRY_BLOCK = pd.Timedelta(minutes=60)
 TICK_UNIT_PRECISION = Decimal("1e-6")
+UNDERSIZED = "undersized"
 TARGET_FILLS = tuple(rule.value for rule in TargetFill)
 INTRABAR_RULES = tuple(rule.value for rule in IntrabarRule)
 
@@ -166,7 +167,7 @@ def _prepare_trade(
     strategy: str,
     entry_i: int,
     stop_distance_limits: StopDistanceLimits | None,
-) -> dict | None:
+) -> dict | str | None:
     side = Side(signal["side"])
     raw_entry = float(fill_price)
     stop = float(signal["stop"])
@@ -185,7 +186,7 @@ def _prepare_trade(
         return None
     qty = rounded_qty(sizing.raw_qty(current_net, raw_entry, risk_points, asset_cfg.point_value), asset_cfg.qty_step)
     if qty < asset_cfg.min_qty:
-        return None
+        return UNDERSIZED
 
     direction = 1 if side == Side.LONG else -1
     target_specs = partial_targets(qty, risk_reward_ratio, asset_cfg.qty_step, asset_cfg.min_qty) if exit_mode == "partial" else [(risk_reward_ratio, qty)]
@@ -554,6 +555,7 @@ def run_backtest(
     last_bar_idx = 0
     trades = []
     discarded_signals = 0
+    undersized_signals = 0
     busy_until = -1
     fresh_from = None
     high_bar = BAR_DURATIONS.get(timeframe)
@@ -640,8 +642,9 @@ def run_backtest(
             signal, signal["entry"] if close_entry else bid_at_fill, quoted_spread, data.index[entry_i], asset_cfg, current_net, sizing,
             risk_reward_ratio, exit_mode, asset, timeframe, strategy, entry_i, stop_distance_limits,
         )
-        if trade is None:
+        if trade is None or trade is UNDERSIZED:
             discarded_signals += 1
+            undersized_signals += trade is UNDERSIZED
             continue
 
         filled_at = bar_closes(data.index[[entry_i]], annualization_timeframe, asset_cfg)[0] if close_entry else entry_time
@@ -740,10 +743,12 @@ def run_backtest(
     labels = session_labels(data.index, asset_cfg.session_timezone, asset_cfg.session_start)
     market_session_closes = np.flatnonzero(np.append(labels[1:] != labels[:-1], True)) + 1
     if oos_cutoff is None:
-        return make_metrics(
+        metrics = make_metrics(
             asset, timeframe, strategy, gross_curve, net_curve, trades, with_costs, market_session_closes, market_sessions_per_year,
             discarded_signals,
-        ), trades
+        )
+        metrics["_undersized"] = undersized_signals
+        return metrics, trades
     in_sample_trades = [trade for trade in trades if entered_in_sample(trade, oos_cutoff)]
     oos_trades = [trade for trade in trades if not entered_in_sample(trade, oos_cutoff)]
     metrics = make_metrics(
@@ -758,6 +763,7 @@ def run_backtest(
     metrics["OOS Gross"] = oos["Gross"]
     metrics["OOS Net"] = oos["Net"]
     metrics["OOS Scores"] = oos["Scores"]
+    metrics["_undersized"] = undersized_signals
     gross_wfe = walk_forward_efficiency(gross_curve, oos_cutoff, bars_per_year)
     metrics["WFE"] = (gross_wfe, walk_forward_efficiency(net_curve, oos_cutoff, bars_per_year)) if with_costs else gross_wfe
     metrics["OOS Trades"] = len(oos_trades)
