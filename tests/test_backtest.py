@@ -1118,6 +1118,14 @@ def test_signals_after_a_wipe_out_are_discarded(test_asset_cfg, stop_bar):
     assert metrics["Wiped Out"] == data.index[2]
 
 
+def test_a_split_run_reports_its_wipe_out(test_asset_cfg):
+    flat = [100.0, 100.0, 100.0, 100.0]
+    data = _bars(flat, flat, [100.0, 100.5, 98.5, 99.0], flat, flat, flat)
+    signals = [{"time": data.index[i], "side": "long", "stop": 99.0} for i in (0, 3)]
+    metrics, _ = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 100), oos_cutoff=4)
+    assert (metrics["Wiped Out"], metrics["Undersized"], metrics["Over Margin"]) == (data.index[2], 0, 0)
+
+
 def test_a_variant_that_keeps_positive_equity_is_not_wiped_out(test_asset_cfg):
     flat = [100.0, 100.0, 100.0, 100.0]
     data = _bars(flat, flat, [100.0, 100.5, 98.5, 99.0], flat, flat, flat)

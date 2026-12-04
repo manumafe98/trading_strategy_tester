@@ -783,19 +783,16 @@ def run_backtest(
             asset, timeframe, strategy, gross_curve, net_curve, trades, with_costs, market_session_closes, market_sessions_per_year,
             discarded_signals,
         )
-        metrics["Undersized"] = undersized_signals
-        metrics["Over Margin"] = over_margin_signals
-        metrics["Wiped Out"] = wiped_out_at
+    else:
+        in_sample_trades = [trade for trade in trades if entered_in_sample(trade, oos_cutoff)]
+        metrics = make_metrics(
+            asset, timeframe, strategy, gross_curve[: oos_cutoff + 1], net_curve[: oos_cutoff + 1], in_sample_trades, with_costs,
+            market_session_closes[market_session_closes <= oos_cutoff], market_sessions_per_year, discarded_signals,
+        )
+    metrics.update({"Undersized": undersized_signals, "Over Margin": over_margin_signals, "Wiped Out": wiped_out_at})
+    if oos_cutoff is None:
         return metrics, trades
-    in_sample_trades = [trade for trade in trades if entered_in_sample(trade, oos_cutoff)]
     oos_trades = [trade for trade in trades if not entered_in_sample(trade, oos_cutoff)]
-    metrics = make_metrics(
-        asset, timeframe, strategy, gross_curve[: oos_cutoff + 1], net_curve[: oos_cutoff + 1], in_sample_trades, with_costs,
-        market_session_closes[market_session_closes <= oos_cutoff], market_sessions_per_year, discarded_signals,
-    )
-    metrics["Undersized"] = undersized_signals
-    metrics["Over Margin"] = over_margin_signals
-    metrics["Wiped Out"] = wiped_out_at
     oos = make_metrics(
         asset, timeframe, strategy, gross_curve[oos_cutoff:], net_curve[oos_cutoff:], oos_trades, with_costs,
         market_session_closes[market_session_closes > oos_cutoff] - oos_cutoff, market_sessions_per_year,
