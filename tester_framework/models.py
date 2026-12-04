@@ -77,9 +77,10 @@ class AssetConfig:
 
 class SizingMode(StrEnum):
     RISK = "risk"
+    LEVERAGE = "leverage"
 
 
-SIZING_UNITS = {SizingMode.RISK: "%"}
+SIZING_UNITS = {SizingMode.RISK: "%", SizingMode.LEVERAGE: "x"}
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,8 @@ class Sizing:
         return f"{self.mode.title()} {self.value:g}{SIZING_UNITS[self.mode]}"
 
     def raw_qty(self, equity: float, fill_price: float, risk_points: float, point_value: float) -> float:
+        if self.mode == SizingMode.LEVERAGE:
+            return equity * self.value / (fill_price * point_value)
         return (equity * self.value / 100) / (risk_points * point_value)
 
     def hook_params(self) -> dict[str, object]:

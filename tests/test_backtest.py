@@ -68,6 +68,25 @@ def test_risk_sizing_loses_the_risk_percent_of_equity_at_the_stop(test_asset_cfg
     assert metrics["Return"] == -risk
 
 
+@pytest.mark.parametrize(("leverage", "qty"), [(1, 100.0), (5, 500.0)])
+def test_leverage_sizing_buys_a_position_worth_leverage_times_equity(test_asset_cfg, leverage, qty):
+    data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0])
+    metrics, trades = _run(
+        data, [{"time": data.index[0], "side": "long", "stop": 99.0}], test_asset_cfg, sizing=Sizing(SizingMode.LEVERAGE, leverage)
+    )
+    assert trades[0]["qty"] == qty
+    assert metrics["Return"] == -leverage
+
+
+def test_leverage_sizing_grows_with_net_equity(test_asset_cfg):
+    data = _bars(
+        [100.0, 100.0, 100.0, 100.0], [100.0, 101.5, 99.5, 101.0], [101.0, 101.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0]
+    )
+    signals = [{"time": data.index[0], "side": "long", "stop": 99.0}, {"time": data.index[2], "side": "long", "stop": 99.0}]
+    _, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.LEVERAGE, 1))
+    assert [trade["qty"] for trade in trades] == [100.0, 101.0]
+
+
 def test_normalize_signals_rejects_invalid_side():
     with pytest.raises(ValueError):
         normalize_signals(pd.DataFrame([{"time": pd.Timestamp("2025-01-01"), "side": "buy", "stop": 99}]))
