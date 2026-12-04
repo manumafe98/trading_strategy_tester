@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from tester_framework.backtest import run_backtest
-from tester_framework.models import AssetConfig
+from tester_framework.models import AssetConfig, Sizing, SizingMode
 from tester_framework.sessions import parse_sessions
 from tester_framework.settings import STRATEGY_DIR, TIMEFRAMES
 from tester_framework.strategy_loader import load_strategy
@@ -120,7 +120,7 @@ def backtest(signals: pd.DataFrame, data: pd.DataFrame):
         risk_reward_ratio=RR,
         exit_mode="fixed",
         operation="all",
-        risk_pct=0.1,
+        sizing=Sizing(SizingMode.RISK, 0.1),
         capital=100_000.0,
         with_costs=True,
         asset_cfg=SANITY_ASSET,

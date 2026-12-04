@@ -12,7 +12,7 @@ from .bias_methods import parse_bias_methods
 from .cli import RunConfig
 from .data import BAR_DURATIONS, load_financing, time_period_args
 from .financing import FinancingSchedule
-from .models import OPERATIONS, AssetConfig, StopDistanceLimits
+from .models import OPERATIONS, AssetConfig, Sizing, SizingMode, StopDistanceLimits
 from .permutation import PERMUTATION_SCHEMES
 from .runner import engine_frame, search_variants
 from .sessions import SessionSpec, parse_sessions
@@ -47,7 +47,7 @@ class Sweep:
     strategy_high_low_timeframes: list[tuple[str, object, str, str]]
     strategy_params: dict[str, list[dict[str, object]]]
     asset_variants: dict[str, tuple[tuple[float, str, StopDistanceLimits | None], ...]]
-    risks: dict[str, float]
+    sizings: dict[str, Sizing]
     split_mode: bool
     bias_methods: tuple[str, ...]
     batch_count: int
@@ -263,7 +263,7 @@ def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: C
     asset_batch_count = sum(combinations[name] for name, *_ in strategy_high_low_timeframes) * len(session_specs or [None])
     task_count = sum(asset_batch_count * len(asset_variants[asset]) for asset in assets)
     validate_workers(config.workers)
-    risks = {asset: risk_for(asset, config.risk, assets) for asset in assets}
+    sizings = {asset: Sizing(SizingMode.RISK, risk_for(asset, config.risk, assets)) for asset in assets}
     if config.max_variants < 1:
         raise ValueError("--max_variants must be a positive integer")
     if task_count > config.max_variants:
@@ -277,7 +277,7 @@ def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: C
         strategy_high_low_timeframes=strategy_high_low_timeframes,
         strategy_params=expand_strategy_params(strategies, param_values),
         asset_variants=asset_variants,
-        risks=risks,
+        sizings=sizings,
         split_mode=split_mode,
         bias_methods=bias_methods,
         batch_count=asset_batch_count * len(assets),
@@ -314,7 +314,7 @@ def sweep_tasks(
                     timeframe=timeframe,
                     low_timeframe=low_timeframe,
                     operation=config.operation,
-                    risk_pct=sweep.risks[asset],
+                    sizing=sweep.sizings[asset],
                     capital=config.capital,
                     with_costs=config.with_costs,
                     time_period=config.time_period,

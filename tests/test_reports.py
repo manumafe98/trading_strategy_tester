@@ -13,6 +13,7 @@ from tester_framework.backtest import result_columns
 from tester_framework.cli import RunConfig
 from tester_framework.reports import format_metric, metric_class
 from tester_framework.runner import cache_data
+from tester_framework.models import Sizing, SizingMode
 from tester_framework.split import Split
 from tests.bundle_pages import header_cells, menu_options, row_cells, text_of
 
@@ -139,7 +140,7 @@ def test_gap_exits_are_marked_in_exit_cell_and_counted_per_variant(monkeypatch, 
         {
             "strategy": "ema50", "data_cache": cache_data(data, str(tmp_path), 0),
             "variants": ((3, "fixed", None), (3, "trailing", None)), "asset": "TEST", "asset_cfg": test_asset_cfg, "financing": None,
-            "timeframe": "1h", "low_timeframe": "1h", "operation": "all", "risk_pct": 1, "capital": 10_000,
+            "timeframe": "1h", "low_timeframe": "1h", "operation": "all", "sizing": Sizing(SizingMode.RISK, 1), "capital": 10_000,
             "with_costs": False, "time_period": "1d", "max_trades": None, "trade_html": 0,
             "session": None, "days": (), "months": (), "session_exit": False, "oos_cutoff": None,
             "target_fill": "tick_through", "intrabar": "path", "strategy_params": {}, "params_label": "", "min_trades": None,
@@ -175,7 +176,7 @@ def test_trade_chart_marks_gap_exit(monkeypatch, tmp_path, test_asset_cfg):
         {
             "strategy": "ema50", "data_cache": cache_data(data, str(tmp_path), 0),
             "variants": ((3, "fixed", None),), "asset": "TEST", "asset_cfg": test_asset_cfg, "financing": None,
-            "timeframe": "1h", "low_timeframe": "1h", "operation": "all", "risk_pct": 1, "capital": 10_000,
+            "timeframe": "1h", "low_timeframe": "1h", "operation": "all", "sizing": Sizing(SizingMode.RISK, 1), "capital": 10_000,
             "with_costs": False, "time_period": "1d", "max_trades": None, "trade_html": 1,
             "session": None, "days": (), "months": (), "session_exit": False, "oos_cutoff": None,
             "target_fill": "tick_through", "intrabar": "path", "strategy_params": {}, "params_label": "", "min_trades": None,
@@ -190,8 +191,8 @@ def test_write_results_html_creates_filterable_static_bundle(monkeypatch, tmp_pa
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
     table = pd.DataFrame(
         [
-            {"Strategy": "ema50", "Asset": "MES", "High TF": "5m", "Low TF": "1m", "Session": "london", "RR": "1", "Exit Mode": "fixed", "Return": 1.0, "Max DD": 2.0, "Sharpe Ratio": 0.5, "Return / DD": 0.5, "_risk_pct": 0.5, "_analytics": {"trades": []}, "_strategy_metrics": {}},
-            {"Strategy": "orb_candle", "Asset": "MNQ", "High TF": "10m", "Low TF": "5m", "Session": "ny", "RR": "2", "Exit Mode": "trailing", "Return": 2.0, "Max DD": 1.0, "Sharpe Ratio": 1.5, "Return / DD": 2.0, "_risk_pct": 1.0, "_analytics": {"trades": []}, "_strategy_metrics": {}},
+            {"Strategy": "ema50", "Asset": "MES", "High TF": "5m", "Low TF": "1m", "Session": "london", "RR": "1", "Exit Mode": "fixed", "Return": 1.0, "Max DD": 2.0, "Sharpe Ratio": 0.5, "Return / DD": 0.5, "Sizing": "Risk 0.5%", "_analytics": {"trades": []}, "_strategy_metrics": {}},
+            {"Strategy": "orb_candle", "Asset": "MNQ", "High TF": "10m", "Low TF": "5m", "Session": "ny", "RR": "2", "Exit Mode": "trailing", "Return": 2.0, "Max DD": 1.0, "Sharpe Ratio": 1.5, "Return / DD": 2.0, "Sizing": "Risk 1%", "_analytics": {"trades": []}, "_strategy_metrics": {}},
         ]
     )
     config = RunConfig(
@@ -204,10 +205,11 @@ def test_write_results_html_creates_filterable_static_bundle(monkeypatch, tmp_pa
     trailing = (path.parent / "variants" / "000001.html").read_text(encoding="utf-8")
 
     assert path.name == "index.html"
-    for key in ("strategy", "asset", "high-timeframe", "low-timeframe", "session", "rr", "exit-mode", "risk"):
+    for key in ("strategy", "asset", "high-timeframe", "low-timeframe", "session", "rr", "exit-mode", "sizing"):
         assert f'data-filter-menu="{key}"' in html
     assert re.findall(r'data-variant-id="(\d+)"', html) == ["0", "1"]
-    assert 'data-risk="0.5%"' in html
+    assert 'data-sizing="Risk 0.5%"' in html
+    assert '<span class="tag">sizing Risk MES=0.5,MNQ=1%</span>' in html
     assert 'href="variants/000000.html" target="_blank" rel="noopener"' in html
     assert 'href="variants/000001.html" target="_blank" rel="noopener"' in html
     assert "variant-payload" not in html
@@ -219,7 +221,7 @@ def test_write_results_html_creates_filterable_static_bundle(monkeypatch, tmp_pa
     assert "Managed trades" not in fixed
     assert "Trailing summary" not in fixed
     assert "Fixed trades" in fixed
-    assert "<title>MES ema50 5m 1m london 1R fixed</title>" in fixed
+    assert "<title>MES ema50 5m 1m london 1R fixed Risk 0.5%</title>" in fixed
     assert "Trailing summary" in trailing
     summary_headers = [f"{name} completions" for name in ("Target", "Stop", "Session", "Roll", "End")] + ["Avg realized"]
     assert sorted(summary_headers, key=trailing.index) == summary_headers
@@ -328,7 +330,7 @@ def test_filter_options_use_domain_order():
             "Session": ["ny", "london", "asia", "ny", "sydney"],
             "RR": ["5", "4", "3", "1", "2"],
             "Exit Mode": ["partial", "trailing", "fixed", "fixed", "fixed"],
-            "_risk_pct": [2, 1, 0.5, 1, 1],
+            "Sizing": ["Risk 2%", "Risk 10%", "Risk 0.5%", "Risk 1%", "Risk 1%"],
         }
     )
 
@@ -341,7 +343,7 @@ def test_filter_options_use_domain_order():
     assert menu_options(html, "session") == ["sydney", "asia", "london", "ny"]
     assert menu_options(html, "rr") == ["1", "2", "3", "4", "5"]
     assert menu_options(html, "exit-mode") == ["fixed", "trailing", "partial"]
-    assert menu_options(html, "risk") == ["0.5%", "1%", "2%"]
+    assert menu_options(html, "sizing") == ["Risk 0.5%", "Risk 1%", "Risk 2%", "Risk 10%"]
 
 
 def test_results_index_shows_session_window_and_gross_net_pairs(monkeypatch, tmp_path):

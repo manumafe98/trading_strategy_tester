@@ -7,6 +7,7 @@ import pytest
 from strategy.orb_combined import generate_signals, plot_indicators
 from tests.orb_days import make_combined_day
 from tester_framework.backtest import run_backtest
+from tester_framework.models import Sizing, SizingMode
 from tester_framework.sessions import parse_sessions
 
 
@@ -101,7 +102,7 @@ def test_orb_and_fvg_columns_reach_the_trade_chart(test_asset_cfg, low_timeframe
     bars = df.assign(high=prices.max(axis=1), low=prices.min(axis=1))
     _, (trade,) = run_backtest(
         bars, signals, strategy="orb_combined", asset="TEST", timeframe="1h", risk_reward_ratio=1, exit_mode="fixed",
-        operation="all", risk_pct=1, capital=10_000, with_costs=False, asset_cfg=test_asset_cfg,
+        operation="all", sizing=Sizing(SizingMode.RISK, 1), capital=10_000, with_costs=False, asset_cfg=test_asset_cfg,
     )
     trade["low_timeframe"] = low_timeframe
     fig = go.Figure()

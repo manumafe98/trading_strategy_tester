@@ -9,7 +9,7 @@ from tester_framework.backtest import run_backtest
 from tester_framework.costs import DataSpread, Financing, Swap
 from tester_framework.data import load_financing
 from tester_framework.financing import FinancingSchedule
-from tester_framework.models import ExitReason
+from tester_framework.models import ExitReason, Sizing, SizingMode
 from tester_framework.sessions import parse_sessions
 from tests.asset_costs import fixed_costs
 
@@ -41,7 +41,7 @@ def _schedule(*events):
 def _run(data, signal, cfg, schedule, **overrides):
     kwargs = dict(
         strategy="test", asset="TEST", timeframe="1h", risk_reward_ratio=1, exit_mode="fixed", operation="all",
-        risk_pct=1, capital=10000, with_costs=True, asset_cfg=cfg, financing=schedule,
+        sizing=Sizing(SizingMode.RISK, 1), capital=10000, with_costs=True, asset_cfg=cfg, financing=schedule,
     )
     return run_backtest(data, pd.DataFrame([{"time": data.index[0], "side": "long", "stop": 99.0, **signal}]), **(kwargs | overrides))
 

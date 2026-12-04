@@ -12,7 +12,7 @@ from strategy.utils.sr_channels import build_channels
 from tests.choch_sr_bars import RECOVERY_CLOSES, append, long_setup, mirror, role_flip_setup, two_channel_setup
 from tester_framework.backtest import run_backtest
 from tester_framework.data import resample_data
-from tester_framework.models import ExitReason, StopDistanceLimits
+from tester_framework.models import ExitReason, Sizing, SizingMode, StopDistanceLimits
 from tester_framework.sessions import parse_sessions
 from tester_framework.settings import load_assets
 
@@ -24,7 +24,7 @@ NY_MORNING = parse_sessions("ny=09:30-12:00")[0]
 def _run(data, signals, cfg, **overrides):
     kwargs = dict(
         strategy="test", asset="TEST", timeframe="1h", risk_reward_ratio=2, exit_mode="fixed", operation="all",
-        risk_pct=1, capital=10000, with_costs=False, asset_cfg=cfg, target_fill="touch", intrabar="path",
+        sizing=Sizing(SizingMode.RISK, 1), capital=10000, with_costs=False, asset_cfg=cfg, target_fill="touch", intrabar="path",
     )
     kwargs.update(overrides)
     return run_backtest(data, pd.DataFrame(signals), **kwargs)
@@ -85,7 +85,7 @@ def test_sizing_discards_below_min_qty_and_has_no_margin_cap(test_asset_cfg):
 
     small, small_trades = _run(data, signals, test_asset_cfg, capital=50)
     _, big_trades = _run(
-        data, [{"time": data.index[0], "side": "long", "stop": 99.9}], test_asset_cfg, risk_pct=5, risk_reward_ratio=1,
+        data, [{"time": data.index[0], "side": "long", "stop": 99.9}], test_asset_cfg, sizing=Sizing(SizingMode.RISK, 5), risk_reward_ratio=1,
     )
 
     assert (small_trades, small["Discarded"]) == ([], 1)

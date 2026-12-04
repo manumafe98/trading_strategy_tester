@@ -11,7 +11,7 @@ from .analytics import classify_outcome, daily_sharpe, profit_factor, return_ove
 from .costs import CostsPaid, Financing
 from .data import BAR_DURATIONS, bar_closes, market_session_starts, reject_ask_below_bid, require_ask_columns, session_labels
 from .financing import NO_FINANCING, BarFinancing, FinancingSchedule, OpenTradeFinancing
-from .models import OPERATIONS, AssetConfig, ExitReason, IntrabarRule, Side, StopDistanceLimits, TargetFill
+from .models import OPERATIONS, AssetConfig, ExitReason, IntrabarRule, Side, Sizing, StopDistanceLimits, TargetFill
 from .sessions import SessionSpec, session_exit_bars
 from .split import entered_in_sample, out_of_sample_quarters, walk_forward_efficiency
 from .settings import BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, SPLIT_COLUMNS
@@ -159,7 +159,7 @@ def _prepare_trade(
     entry_time,
     asset_cfg: AssetConfig,
     current_net: float,
-    risk_pct: float,
+    sizing: Sizing,
     risk_reward_ratio: float,
     exit_mode: str,
     asset: str,
@@ -184,7 +184,7 @@ def _prepare_trade(
         return None
     if stop_distance_limits is not None and not stop_distance_limits.within(risk_points, raw_entry, asset_cfg.pip_size):
         return None
-    qty = rounded_qty((current_net * risk_pct / 100) / (risk_points * asset_cfg.point_value), asset_cfg.qty_step)
+    qty = rounded_qty(sizing.raw_qty(current_net, raw_entry, risk_points, asset_cfg.point_value), asset_cfg.qty_step)
     if qty < asset_cfg.min_qty:
         return None
 
@@ -477,7 +477,7 @@ def run_backtest(
     risk_reward_ratio: float,
     exit_mode: str,
     operation: str,
-    risk_pct: float,
+    sizing: Sizing,
     capital: float,
     with_costs: bool,
     asset_cfg: AssetConfig,
@@ -505,8 +505,6 @@ def run_backtest(
     if intrabar not in INTRABAR_RULES:
         raise ValueError(f"--intrabar must be one of {', '.join(INTRABAR_RULES)}; got: {intrabar}")
     target_fill, intrabar = TargetFill(target_fill), IntrabarRule(intrabar)
-    if not math.isfinite(risk_pct) or risk_pct <= 0:
-        raise ValueError("--risk must be finite and positive")
     if not math.isfinite(capital) or capital <= 0:
         raise ValueError("--capital must be finite and positive")
     if max_trades is not None and max_trades < 1:
@@ -640,7 +638,7 @@ def run_backtest(
             bid_at_fill, ask_at_fill = bid_path_after_entry[0], ask_path_after_entry[0]
         quoted_spread = float(ask_at_fill - bid_at_fill)
         trade = _prepare_trade(
-            signal, signal["entry"] if close_entry else bid_at_fill, quoted_spread, data.index[entry_i], asset_cfg, current_net, risk_pct,
+            signal, signal["entry"] if close_entry else bid_at_fill, quoted_spread, data.index[entry_i], asset_cfg, current_net, sizing,
             risk_reward_ratio, exit_mode, asset, timeframe, strategy, entry_i, stop_distance_limits,
         )
         if trade is None:

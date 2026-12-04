@@ -211,7 +211,7 @@ Risk can be global or per asset:
 "$PY" -m tester_framework --strategies ema50 --asset MGC,MNQ --risk MGC=1,MNQ=0.5
 ```
 
-Sizing is fixed-fractional: the risk percentage is applied to current net equity, so wins and losses compound. It measures entry-to-stop price risk; costs are recorded separately on each trade and can make the net loss exceed the configured percentage. Only one position can be open per asset/timeframe, so overlapping signals are discarded.
+Sizing is fixed-fractional: the risk percentage is applied to current net equity, so wins and losses compound. The variant label names it (`Risk 1%`), the results page shows it with each variant, or above the table when every variant has the same, with a Sizing filter, and the run notes list the `--risk` value. It measures entry-to-stop price risk; costs are recorded separately on each trade and can make the net loss exceed the configured percentage. Only one position can be open per asset/timeframe, so overlapping signals are discarded.
 
 Every asset in `config/assets.json` must define `min_risk_ticks` (4 for MNQ, MES and MGC; 1 for EURUSD, GBPUSD and BTCUSDT); a missing value fails at config load. For every strategy, a signal whose entry-to-stop distance, after the stop is rounded to the tick, is below `min_risk_ticks` × tick size is discarded and counted in `Discarded`. A distance exactly at the minimum is traded. This stops one-tick stops from producing huge positions and absurd R.
 
@@ -520,7 +520,7 @@ def validate_params(params):  # optional
         raise ValueError("swing_length must be at least 1")
 ```
 
-Defaults must be int, float, bool, str or `None`, and `PARAM_TYPES` types one of int, float, bool or str. The names the engine puts in `params` are reserved: `tick_size`, `pip_size`, `session`, `trade` and the `calculate_metrics` keys `risk_reward_ratio`, `exit_mode`, `operation`, `risk_pct`, `capital`, `with_costs` and `time_period`. Declaring one fails when the strategy loads.
+Defaults must be int, float, bool, str or `None`, and `PARAM_TYPES` types one of int, float, bool or str. The names the engine puts in `params` are reserved: `tick_size`, `pip_size`, `session`, `trade` and the `calculate_metrics` keys `risk_reward_ratio`, `exit_mode`, `operation`, `sizing_mode`, `sizing_value`, `risk_pct`, `capital`, `with_costs` and `time_period`. Declaring one fails when the strategy loads. `sizing_mode` is the run's sizing mode (`"risk"`), `sizing_value` its number for the asset, and `risk_pct` the risk percent in risk mode, `None` otherwise.
 
 `--strategy_params` sets parameter values as `;`-separated `name=value` items. A `,`-separated list runs every value:
 

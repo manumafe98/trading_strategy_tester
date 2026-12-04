@@ -9,10 +9,10 @@ MAIN_TABLE_IDS = "results-table|bias-table"
 VARIANT = {
     "Strategy": "ema50", "Asset": "MGC", "High TF": "1h", "Low TF": "5m", "Session": "ny", "RR": "2", "Exit Mode": "fixed",
     "Stop Distance": "", "Params": "", "Return": 1.0, "Max DD": 2.0, "Sharpe Ratio": 0.5, "Return / DD": 0.5, "Profit Factor": 1.5,
-    "_risk_pct": 1,
+    "Sizing": "Risk 1%",
     "_analytics": {"trades": []}, "_strategy_metrics": {}, "_strategy_params": {}, "_param_defaults": {},
 }
-VARIANT_WITH_BIAS_ROWS = {"Strategy": "ema50", "Asset": "MNQ", "High TF": "5m", "Low TF": "1m", "RR": "1", "Exit Mode": "fixed", "_risk_pct": 1.0}
+VARIANT_WITH_BIAS_ROWS = {"Strategy": "ema50", "Asset": "MNQ", "High TF": "5m", "Low TF": "1m", "RR": "1", "Exit Mode": "fixed", "Sizing": "Risk 1%"}
 
 
 def bias_row(method, bias_timeframe, row, **values) -> dict:
