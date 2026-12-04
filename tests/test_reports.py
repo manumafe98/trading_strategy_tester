@@ -209,6 +209,7 @@ def test_write_results_html_creates_filterable_static_bundle(monkeypatch, tmp_pa
         assert f'data-filter-menu="{key}"' in html
     assert re.findall(r'data-variant-id="(\d+)"', html) == ["0", "1"]
     assert 'data-sizing="Risk 0.5%"' in html
+    assert '<span class="tag">sizing Risk MES=0.5,MNQ=1%</span>' in html
     assert 'href="variants/000000.html" target="_blank" rel="noopener"' in html
     assert 'href="variants/000001.html" target="_blank" rel="noopener"' in html
     assert "variant-payload" not in html
@@ -220,7 +221,7 @@ def test_write_results_html_creates_filterable_static_bundle(monkeypatch, tmp_pa
     assert "Managed trades" not in fixed
     assert "Trailing summary" not in fixed
     assert "Fixed trades" in fixed
-    assert "<title>MES ema50 5m 1m london 1R fixed</title>" in fixed
+    assert "<title>MES ema50 5m 1m london 1R fixed Risk 0.5%</title>" in fixed
     assert "Trailing summary" in trailing
     summary_headers = [f"{name} completions" for name in ("Target", "Stop", "Session", "Roll", "End")] + ["Avg realized"]
     assert sorted(summary_headers, key=trailing.index) == summary_headers

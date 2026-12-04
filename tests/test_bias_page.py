@@ -87,7 +87,7 @@ def test_values_identical_across_the_run_are_listed_above_the_table(page):
     html = page(variant(group("15m", "rsi50")), variant(group("15m", "rsi50"), RR="2"))
 
     listed = re.search(r'<p class="shared-values">.*?</p>', html.partition('id="bias-table"')[0], re.S).group(0)
-    assert text_of(listed) == "Shared values: High TF 5m | Low TF 1m | Exit Mode fixed"
+    assert text_of(listed) == "Shared values: High TF 5m | Low TF 1m | Exit Mode fixed | Sizing Risk 1%"
 
 
 def test_method_bias_timeframe_and_row_are_the_first_columns_and_pinned(page):
@@ -241,8 +241,8 @@ def test_rows_filter_by_variant_method_bias_timeframe_and_row(page):
     }
     assert 'id="filter-match-count" aria-live="polite">36 of 36 rows' in html
     row = table_rows(html)[-1]
-    assert {key: row[key] for key in ("strategy", "asset", "rr", "risk", "method", "bias-timeframe", "row")} == {
-        "strategy": "ema50", "asset": "MES", "rr": "2", "risk": "1%", "method": "close_ema50", "bias-timeframe": "1h", "row": "Flat",
+    assert {key: row[key] for key in ("strategy", "asset", "rr", "sizing", "method", "bias-timeframe", "row")} == {
+        "strategy": "ema50", "asset": "MES", "rr": "2", "sizing": "Risk 1%", "method": "close_ema50", "bias-timeframe": "1h", "row": "Flat",
     }
 
 

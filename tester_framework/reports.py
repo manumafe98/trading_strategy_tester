@@ -692,7 +692,7 @@ def write_results_html(
             f"RR {config.risk_reward_ratio}",
             f"exit modes {config.exit_mode}",
             *([f"stop distance {config.stop_distance}"] if config.stop_distance else []),
-            f"{config.risk}% risk",
+            f"sizing Risk {config.risk}%",
             f"${config.capital:,.0f} capital",
             f"costs {'on' if config.with_costs else 'off'}",
         )

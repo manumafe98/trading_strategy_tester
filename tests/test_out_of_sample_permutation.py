@@ -177,7 +177,7 @@ def test_only_the_in_sample_rank_one_variant_is_backtested_even_when_another_doe
     assert table.loc[table["OOS Rank"] == 1, "RR"].item() != in_sample_best
     assert {task["variants"] for task, _data in runs} == {((float(in_sample_best), "fixed", None),)}
     assert len(runs) == 4
-    assert rows[0]["Variant"] == f"High TF 1h | Low TF 1h | RR {in_sample_best}R | Exit Mode fixed"
+    assert rows[0]["Variant"] == f"High TF 1h | Low TF 1h | RR {in_sample_best}R | Exit Mode fixed | Sizing Risk 1%"
     rank_one = table[table["IS Rank"] == 1].iloc[0]
     assert (rows[0]["OOS Trades"], rows[0]["Real Return / DD"]) == (
         str(rank_one["OOS Trades"]), f"{rank_one['_scores']['OOS Return / DD']:.4f}",
