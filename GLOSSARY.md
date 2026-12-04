@@ -143,7 +143,7 @@ An exit filled at a bar's open because the price gapped through the stop or a ta
 _Avoid_: slippage exit
 
 **Discarded signal**:
-A signal that never became a trade, because of an invalid stop or entry, a short's stop at or below ask at its fill, R below the asset's minimum risk, R outside the stop distance limits, an open trade, a close entry on the last bar, a stop entry whose bar never reaches its level, a calendar filter, a fill in the 60 minutes before a roll or across one, a setup time before the first high-timeframe bar after the previous trade's exit, or a size below the minimum quantity after rounding to the quantity step (the size reason).
+A signal that never became a trade, because of an invalid stop or entry, a short's stop at or below ask at its fill, R below the asset's minimum risk, R outside the stop distance limits, an open trade, a close entry on the last bar, a stop entry whose bar never reaches its level, a calendar filter, a fill in the 60 minutes before a roll or across one, a setup time before the first high-timeframe bar after the previous trade's exit, a size below the minimum quantity after rounding to the quantity step (the size reason), or an earlier closed trade that left net equity at or below zero (a wipe-out).
 _Avoid_: skipped signal, rejected signal
 
 **Sizing mode**:

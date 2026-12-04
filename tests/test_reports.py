@@ -234,6 +234,24 @@ def test_write_results_html_creates_filterable_static_bundle(monkeypatch, tmp_pa
     assert 'href="../index.html"' in fixed
 
 
+def test_run_notes_name_each_wiped_out_variant_and_its_wipe_out_time(monkeypatch, tmp_path):
+    monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
+    row = {"Strategy": "ema50", "Asset": "MES", "High TF": "5m", "Low TF": "1m", "RR": "1", "Exit Mode": "fixed", "Return": 1.0, "Max DD": 2.0, "Sharpe Ratio": 0.5, "Return / DD": 0.5, "Sizing": "Risk 50%", "_analytics": {"trades": []}, "_strategy_metrics": {}}
+    table = pd.DataFrame(
+        [
+            {**row, "_wiped_out": pd.Timestamp("2025-03-04 15:05")},
+            {**row, "RR": "2", "_wiped_out": None},
+        ]
+    )
+    config = RunConfig(("ema50",), "MES", "5m", None, "60d", "all", "1,2", "fixed", "50", 10_000, False, None)
+
+    html = reports.write_results_html(table, config).read_text(encoding="utf-8")
+
+    assert re.findall(r'<span class="tag">([^<]*wiped out[^<]*)</span>', html) == [
+        "MES ema50 5m 1m 1R fixed Risk 50% wiped out at 2025-03-04 15:05 UTC"
+    ]
+
+
 def test_variant_trade_history_is_paginated_without_data_loss(monkeypatch, tmp_path):
     monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path)
     start = pd.Timestamp("2025-01-01 00:00")

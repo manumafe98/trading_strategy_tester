@@ -556,6 +556,7 @@ def run_backtest(
     trades = []
     discarded_signals = 0
     undersized_signals = 0
+    wiped_out_at = None
     busy_until = -1
     fresh_from = None
     high_bar = BAR_DURATIONS.get(timeframe)
@@ -584,7 +585,7 @@ def run_backtest(
         close_entry = pd.notna(signal.get("entry"))
         stop_entry = pd.notna(signal.get("stop_entry"))
         fills_on_signal_bar = close_entry or stop_entry
-        if entry_i + int(close_entry) >= bar_count or entry_i <= busy_until:
+        if wiped_out_at is not None or entry_i + int(close_entry) >= bar_count or entry_i <= busy_until:
             discarded_signals += 1
             continue
         setup_time = signal.get("setup_time")
@@ -725,6 +726,8 @@ def run_backtest(
         bar_net_equity[trade["exit_i"]] = current_net
         last_bar_idx = trade["exit_i"] + 1
         busy_until = trade["exit_i"]
+        if current_net <= 0:
+            wiped_out_at = trade["exit_time"]
         if timeframe == "1d":
             label = session_labels(data.index[busy_until : busy_until + 1], asset_cfg.session_timezone, asset_cfg.session_start)
             fresh_from = market_session_starts(label + pd.Timedelta(days=1), asset_cfg)[0]
@@ -747,7 +750,8 @@ def run_backtest(
             asset, timeframe, strategy, gross_curve, net_curve, trades, with_costs, market_session_closes, market_sessions_per_year,
             discarded_signals,
         )
-        metrics["_undersized"] = undersized_signals
+        metrics["Undersized"] = undersized_signals
+        metrics["Wiped Out"] = wiped_out_at
         return metrics, trades
     in_sample_trades = [trade for trade in trades if entered_in_sample(trade, oos_cutoff)]
     oos_trades = [trade for trade in trades if not entered_in_sample(trade, oos_cutoff)]
@@ -755,6 +759,8 @@ def run_backtest(
         asset, timeframe, strategy, gross_curve[: oos_cutoff + 1], net_curve[: oos_cutoff + 1], in_sample_trades, with_costs,
         market_session_closes[market_session_closes <= oos_cutoff], market_sessions_per_year, discarded_signals,
     )
+    metrics["Undersized"] = undersized_signals
+    metrics["Wiped Out"] = wiped_out_at
     oos = make_metrics(
         asset, timeframe, strategy, gross_curve[oos_cutoff:], net_curve[oos_cutoff:], oos_trades, with_costs,
         market_session_closes[market_session_closes > oos_cutoff] - oos_cutoff, market_sessions_per_year,
@@ -763,7 +769,6 @@ def run_backtest(
     metrics["OOS Gross"] = oos["Gross"]
     metrics["OOS Net"] = oos["Net"]
     metrics["OOS Scores"] = oos["Scores"]
-    metrics["_undersized"] = undersized_signals
     gross_wfe = walk_forward_efficiency(gross_curve, oos_cutoff, bars_per_year)
     metrics["WFE"] = (gross_wfe, walk_forward_efficiency(net_curve, oos_cutoff, bars_per_year)) if with_costs else gross_wfe
     metrics["OOS Trades"] = len(oos_trades)

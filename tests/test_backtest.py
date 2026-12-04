@@ -89,7 +89,7 @@ def test_signals_sized_below_min_qty_are_discarded_and_counted_apart(test_asset_
     signals = [{"time": data.index[0], "side": "long", "stop": 99.0}, {"time": data.index[1], "side": "long", "stop": 101.0}]
     metrics, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.LEVERAGE, 0.005))
     assert trades == []
-    assert (metrics["Discarded"], metrics["_undersized"]) == (2, 1)
+    assert (metrics["Discarded"], metrics["Undersized"]) == (2, 1)
 
 
 def test_leverage_sizing_grows_with_net_equity(test_asset_cfg):
@@ -1036,6 +1036,26 @@ def test_quantity_below_minimum_is_discarded(test_asset_cfg):
     below, trades = _run(data, signals, replace(test_asset_cfg, min_qty=101.0))
     assert ([t["qty"] for t in traded], at_min["Discarded"]) == ([100.0], 0)
     assert (trades, below["Discarded"]) == ([], 1)
+
+
+@pytest.mark.parametrize("stop_bar", [[100.0, 100.5, 98.5, 99.0], [98.0, 98.5, 97.5, 98.0]], ids=["to_zero", "below_zero"])
+def test_signals_after_a_wipe_out_are_discarded(test_asset_cfg, stop_bar):
+    flat = [100.0, 100.0, 100.0, 100.0]
+    data = _bars(flat, flat, stop_bar, flat, flat, flat)
+    signals = [{"time": data.index[i], "side": "long", "stop": 99.0} for i in (0, 3, 4)]
+    metrics, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 100))
+    assert [t["exit_i"] for t in trades] == [2]
+    assert metrics["Discarded"] == 2
+    assert metrics["Wiped Out"] == data.index[2]
+
+
+def test_a_variant_that_keeps_positive_equity_is_not_wiped_out(test_asset_cfg):
+    flat = [100.0, 100.0, 100.0, 100.0]
+    data = _bars(flat, flat, [100.0, 100.5, 98.5, 99.0], flat, flat, flat)
+    signals = [{"time": data.index[i], "side": "long", "stop": 99.0} for i in (0, 3)]
+    metrics, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 99))
+    assert len(trades) == 2
+    assert metrics["Wiped Out"] is None
 
 
 def test_signal_while_trade_is_open_is_discarded(test_asset_cfg):
