@@ -474,7 +474,7 @@ def run(config: RunConfig) -> None:
         for tag in selection_tags(table):
             print(tag)
     print(console.to_string(index=False))
-    for warning in size_warnings(table):
+    for warning in size_warnings(table, asset_configs):
         print(warning, file=sys.stderr)
     print(f"results: {result_path}")
     elapsed = perf_counter() - started
@@ -519,6 +519,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--exit_mode", default="fixed", help="comma list of fixed, trailing, partial; use all to run every mode")
     p.add_argument("--risk", help="size by risk: global percent or map, e.g. 1 or MGC=1,MNQ=0.5")
     p.add_argument("--leverage", help="size by leverage, the default at 1: global multiple of equity or map, e.g. 2 or MNQ=1,EURUSD=10")
+    p.add_argument("--quantity", help="size by fixed quantity in each asset's unit: global quantity or map, e.g. MNQ=1,EURUSD=10000")
     p.add_argument(
         "--stop_distance",
         metavar="RANGE,...",
@@ -679,6 +680,7 @@ def main() -> None:
             walk_forward=args.walk_forward,
             walk_forward_permutations=args.walk_forward_permutations,
             leverage=args.leverage,
+            quantity=args.quantity,
         )
         run(config)
     except (FileNotFoundError, RuntimeError, ValueError) as exc:

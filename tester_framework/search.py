@@ -7,12 +7,12 @@ from dataclasses import dataclass, replace
 
 import pandas as pd
 
-from .backtest import INTRABAR_RULES, TARGET_FILLS, risk_reward_ratios, sizing_value_for, validate_calendar_filters
+from .backtest import INTRABAR_RULES, TARGET_FILLS, risk_reward_ratios, sizing_value_for, validate_calendar_filters, validate_quantity
 from .bias_methods import parse_bias_methods
 from .cli import RunConfig
 from .data import BAR_DURATIONS, load_financing, time_period_args
 from .financing import FinancingSchedule
-from .models import OPERATIONS, AssetConfig, Sizing, StopDistanceLimits
+from .models import DEFAULT_SIZING_VALUE, OPERATIONS, AssetConfig, Sizing, SizingMode, StopDistanceLimits
 from .permutation import PERMUTATION_SCHEMES
 from .runner import engine_frame, search_variants
 from .sessions import SessionSpec, parse_sessions
@@ -264,7 +264,11 @@ def plan_sweep(config: RunConfig, asset_configs: dict[str, AssetConfig], load: C
     task_count = sum(asset_batch_count * len(asset_variants[asset]) for asset in assets)
     validate_workers(config.workers)
     sizing_mode, sizing_text = config.sizing_flag()
-    sizings = {asset: Sizing(sizing_mode, sizing_value_for(asset, sizing_mode, sizing_text, assets)) for asset in assets}
+    fallback = None if sizing_mode == SizingMode.QUANTITY else DEFAULT_SIZING_VALUE
+    sizings = {asset: Sizing(sizing_mode, sizing_value_for(asset, sizing_mode, sizing_text, assets, fallback)) for asset in assets}
+    if sizing_mode == SizingMode.QUANTITY:
+        for asset, sizing in sizings.items():
+            validate_quantity(asset, sizing.value, asset_configs[asset])
     if config.max_variants < 1:
         raise ValueError("--max_variants must be a positive integer")
     if task_count > config.max_variants:

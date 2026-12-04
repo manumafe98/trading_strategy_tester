@@ -89,7 +89,7 @@ def test_signals_sized_below_min_qty_are_discarded_and_counted_apart(test_asset_
     signals = [{"time": data.index[0], "side": "long", "stop": 99.0}, {"time": data.index[1], "side": "long", "stop": 101.0}]
     metrics, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.LEVERAGE, 0.005))
     assert trades == []
-    assert (metrics["Discarded"], metrics["Undersized"]) == (2, 1)
+    assert (metrics["Discarded"], metrics["Undersized"], metrics["Over Margin"]) == (2, 1, 0)
 
 
 def test_leverage_sizing_grows_with_net_equity(test_asset_cfg):
@@ -99,6 +99,33 @@ def test_leverage_sizing_grows_with_net_equity(test_asset_cfg):
     signals = [{"time": data.index[0], "side": "long", "stop": 99.0}, {"time": data.index[2], "side": "long", "stop": 99.0}]
     _, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.LEVERAGE, 1))
     assert [trade["qty"] for trade in trades] == [100.0, 101.0]
+
+
+def test_quantity_sizing_trades_the_same_quantity_whatever_the_equity(test_asset_cfg):
+    data = _bars(
+        [100.0, 100.0, 100.0, 100.0], [100.0, 101.5, 99.5, 101.0], [101.0, 101.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0]
+    )
+    signals = [{"time": data.index[0], "side": "long", "stop": 99.0}, {"time": data.index[2], "side": "long", "stop": 99.0}]
+    cfg = replace(test_asset_cfg, qty_step=0.001, min_qty=0.001)
+    _, trades = _run(data, signals, cfg, sizing=Sizing(SizingMode.QUANTITY, 0.043))
+    assert [trade["qty"] for trade in trades] == [0.043, 0.043]
+
+
+def test_run_backtest_rejects_a_quantity_off_the_quantity_step(test_asset_cfg):
+    data = _bars([100.0, 100.0, 100.0, 100.0])
+    cfg = replace(test_asset_cfg, qty_step=0.001, min_qty=0.001)
+    with pytest.raises(ValueError, match="--quantity 0.0435 for TEST is not a multiple of its qty_step 0.001"):
+        _run(data, [], cfg, sizing=Sizing(SizingMode.QUANTITY, 0.0435))
+
+
+def test_a_large_quantity_reads_in_full():
+    assert str(Sizing(SizingMode.QUANTITY, 1_250_000)) == "Quantity 1250000"
+
+
+def test_a_quantity_over_the_margin_ceiling_is_capped(test_asset_cfg):
+    cfg = replace(test_asset_cfg, margin=Margin(MarginForm.PER_UNIT, 1000))
+    _, trades = _tight_stop_trade(cfg, sizing=Sizing(SizingMode.QUANTITY, 20))
+    assert (trades[0]["qty"], trades[0]["capped"]) == (10.0, True)
 
 
 def _tight_stop_trade(cfg, **overrides):
@@ -126,6 +153,7 @@ def test_a_trade_within_the_margin_ceiling_keeps_its_size(test_asset_cfg, margin
 def test_a_trade_capped_below_the_minimum_quantity_is_discarded_not_capped(test_asset_cfg):
     metrics, trades = _tight_stop_trade(replace(test_asset_cfg, margin=Margin(MarginForm.PERCENT, 50), min_qty=400.0))
     assert (trades, metrics["Discarded"], add_trade_counts(metrics, trades, "all")["Capped"]) == ([], 1, 0)
+    assert (metrics["Undersized"], metrics["Over Margin"]) == (1, 1)
 
 
 def test_partial_mode_splits_the_capped_size(test_asset_cfg):

@@ -113,10 +113,11 @@ class AssetConfig:
 class SizingMode(StrEnum):
     RISK = "risk"
     LEVERAGE = "leverage"
+    QUANTITY = "quantity"
 
 
 DEFAULT_SIZING_VALUE = 1.0
-SIZING_UNITS = {SizingMode.RISK: "%", SizingMode.LEVERAGE: "x"}
+SIZING_UNITS = {SizingMode.RISK: "%", SizingMode.LEVERAGE: "x", SizingMode.QUANTITY: ""}
 
 
 @dataclass(frozen=True)
@@ -130,9 +131,11 @@ class Sizing:
             raise ValueError(f"--{self.mode} must be finite and positive")
 
     def __str__(self) -> str:
-        return f"{self.mode.title()} {self.value:g}{SIZING_UNITS[self.mode]}"
+        return f"{self.mode.title()} {self.value:.12g}{SIZING_UNITS[self.mode]}"
 
     def raw_qty(self, equity: float, fill_price: float, risk_points: float, point_value: float) -> float:
+        if self.mode == SizingMode.QUANTITY:
+            return self.value
         if self.mode == SizingMode.LEVERAGE:
             return equity * self.value / (fill_price * point_value)
         return (equity * self.value / 100) / (risk_points * point_value)

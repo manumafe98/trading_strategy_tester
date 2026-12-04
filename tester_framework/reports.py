@@ -15,7 +15,7 @@ import pandas as pd
 
 from .analytics import analyze_trades, decode_analytics, period_stats
 from .cli import DAY_NAMES, MONTH_NAMES, RunConfig
-from .models import DEFAULT_SIZING_VALUE, SIZING_UNITS, ExitReason, IntrabarRule, Side, TargetFill
+from .models import DEFAULT_SIZING_VALUE, SIZING_UNITS, AssetConfig, ExitReason, IntrabarRule, Side, TargetFill
 from .settings import (
     BREAK_EVEN_COLUMN, COST_PAIR_COLUMNS, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, RESULTS_DIR, ROOT, TRADES_DIR,
 )
@@ -483,13 +483,25 @@ def _write_variant_pages(
         (variants_dir / _variant_filename(variant_id, page)).write_text(html, encoding="utf-8")
 
 
-def size_warnings(table: pd.DataFrame) -> list[str]:
+def size_warnings(table: pd.DataFrame, asset_configs: Mapping[str, AssetConfig]) -> list[str]:
+    if "_undersized" not in table:
+        return []
     return [
-        f"warning: {row['Strategy']} {row['Asset']} {row['High TF']} {row['RR']}R {row['Exit Mode']}: "
-        f"{row['_undersized']} signals discarded with a size below min_qty at {row['Sizing']}; raise --leverage or --capital"
-        for _, row in table.iterrows()
-        if row.get("_undersized", 0) > 0
+        f"warning: {variant.full_text()}: {_size_warning(row, asset_configs[row['Asset']])}"
+        for (_, row), variant in zip(table.iterrows(), describe_variants(table).variants)
+        if row["_undersized"] > 0
     ]
+
+
+def _size_warning(row: pd.Series, asset_cfg: AssetConfig) -> str:
+    undersized, over_margin = row["_undersized"], row["_over_margin"]
+    text = f"{undersized} signals discarded with a size below min_qty"
+    if over_margin:
+        text += f", {over_margin} shrunk below it by the margin check"
+    if over_margin == undersized:
+        return f"{text}; raise --capital"
+    text += "; raise --leverage or --capital"
+    return f"{text}, or size by --quantity" if float(asset_cfg.min_qty).is_integer() else text
 
 
 def _sizing_tag(config: RunConfig) -> str:

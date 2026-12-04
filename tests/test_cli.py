@@ -95,16 +95,22 @@ def test_main_maps_new_cli_flags(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("flags", "risk", "leverage"),
-    [([], None, None), (["--risk", "1"], "1", None), (["--leverage", "MNQ=2"], None, "MNQ=2"), (["--risk", ""], "", None)],
+    ("flags", "sizing_flags"),
+    [
+        ([], (None, None, None)),
+        (["--risk", "1"], ("1", None, None)),
+        (["--leverage", "MNQ=2"], (None, "MNQ=2", None)),
+        (["--quantity", "MNQ=1,EURUSD=10000"], (None, None, "MNQ=1,EURUSD=10000")),
+        (["--risk", ""], ("", None, None)),
+    ],
 )
-def test_main_passes_sizing_flags_only_when_given(monkeypatch, flags, risk, leverage):
+def test_main_passes_sizing_flags_only_when_given(monkeypatch, flags, sizing_flags):
     configs = []
     monkeypatch.setattr(sys, "argv", ["tester_framework", "--strategies", "ema50", *flags])
     monkeypatch.setattr(cli, "run", configs.append)
     cli.main()
 
-    assert (configs[0].risk, configs[0].leverage) == (risk, leverage)
+    assert (configs[0].risk, configs[0].leverage, configs[0].quantity) == sizing_flags
 
 
 def test_calendar_filters_default_empty_and_reject_unknown_values():
@@ -649,6 +655,22 @@ def test_leverage_flag_sizes_each_asset_from_its_tag_or_the_global_value(test_as
     assert _sizings(test_asset_cfg, risk=None, leverage=leverage) == expected
 
 
+@pytest.mark.parametrize(
+    ("quantity", "expected"),
+    [
+        ("TEST=1,OTHER=10000", {"TEST": "Quantity 1", "OTHER": "Quantity 10000"}),
+        ("2,OTHER=3", {"TEST": "Quantity 2", "OTHER": "Quantity 3"}),
+    ],
+)
+def test_quantity_flag_sizes_each_asset_from_its_tag_or_the_global_value(test_asset_cfg, quantity, expected):
+    assert _sizings(test_asset_cfg, risk=None, quantity=quantity) == expected
+
+
+def test_a_quantity_within_the_tolerance_of_a_quantity_step_multiple_is_accepted(test_asset_cfg):
+    cfg = replace(test_asset_cfg, qty_step=0.001, min_qty=0.001)
+    assert _sizings(cfg, risk=None, quantity="0.043") == {"TEST": "Quantity 0.043", "OTHER": "Quantity 0.043"}
+
+
 def test_risk_flag_given_empty_is_still_risk_mode(test_asset_cfg):
     assert _sizings(test_asset_cfg, risk="") == {"TEST": "Risk 1%", "OTHER": "Risk 1%"}
 
@@ -663,10 +685,21 @@ def test_risk_flag_given_empty_is_still_risk_mode(test_asset_cfg):
         ({"risk": None, "leverage": "0"}, "--leverage must be finite and positive"),
         ({"risk": None, "leverage": "-1"}, "--leverage must be finite and positive"),
         ({"risk": None, "leverage": "inf"}, "--leverage must be finite and positive"),
+        ({"risk": "1", "quantity": "2"}, "--risk and --quantity"),
+        ({"risk": None, "leverage": "1", "quantity": "2"}, "--leverage and --quantity"),
+        ({"risk": None, "quantity": "MCG=2"}, "--quantity override for unknown asset: MCG"),
+        ({"risk": None, "quantity": "0"}, "--quantity must be finite and positive"),
+        ({"risk": None, "quantity": "-1"}, "--quantity must be finite and positive"),
+        ({"risk": None, "quantity": "nan"}, "--quantity must be finite and positive"),
+        ({"risk": None, "quantity": "inf"}, "--quantity must be finite and positive"),
+        ({"risk": None, "quantity": "0.5"}, "--quantity 0.5 for TEST is below its min_qty 1"),
+        ({"risk": None, "quantity": "1.5"}, "--quantity 1.5 for TEST is not a multiple of its qty_step 1"),
+        ({"risk": None, "quantity": ""}, "--quantity has no value for TEST"),
+        ({"risk": None, "asset": "TEST,OTHER", "quantity": "TEST=1"}, "--quantity has no value for OTHER"),
     ],
 )
 def test_run_rejects_invalid_sizing_flags_before_loading_data(monkeypatch, test_asset_cfg, overrides, message):
-    monkeypatch.setattr(cli, "load_assets", lambda: {"TEST": test_asset_cfg})
+    monkeypatch.setattr(cli, "load_assets", lambda: {"TEST": test_asset_cfg, "OTHER": test_asset_cfg})
     monkeypatch.setattr(cli, "load_strategy", lambda _name: SimpleNamespace(generate_signals=lambda *_args: None))
     monkeypatch.setattr(cli, "reset_output_dirs", lambda: pytest.fail("outputs must not be cleared"))
     monkeypatch.setattr(cli, "load_data", lambda *_args: pytest.fail("load_data should not be called"))

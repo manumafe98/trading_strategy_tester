@@ -147,7 +147,7 @@ A signal that never became a trade, because of an invalid stop or entry, a short
 _Avoid_: skipped signal, rejected signal
 
 **Sizing mode**:
-The rule a run uses to size every trade: risk (`--risk`, the stop loses a percent of net equity) or leverage (`--leverage`, the position is worth a multiple of net equity). Without a flag a run uses leverage 1.
+The rule a run uses to size every trade: risk (`--risk`, the stop loses a percent of net equity), leverage (`--leverage`, the position is worth a multiple of net equity) or quantity (`--quantity`, a fixed size in the asset's own unit). Without a flag a run uses leverage 1.
 _Avoid_: position sizing method
 
 **Leverage**:

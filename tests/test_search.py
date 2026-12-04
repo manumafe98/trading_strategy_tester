@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -12,6 +13,7 @@ import tester_framework.reports as reports
 import tester_framework.runner as runner
 import tester_framework.search as search
 from tester_framework.cli import RunConfig
+from tester_framework.models import Margin, MarginForm
 from tester_framework.split import SELECT_BY
 
 CUTOFF = pd.Timestamp("2025-01-08")
@@ -158,8 +160,37 @@ def test_a_run_warns_once_per_variant_that_discards_signals_sized_below_min_qty(
 
     warnings = [line for line in capsys.readouterr().err.splitlines() if "min_qty" in line]
     assert warnings == [
-        f"warning: test TEST 1h {rr}R fixed: 20 signals discarded with a size below min_qty at Leverage 0.005x; raise --leverage or --capital"
+        f"warning: TEST test 1h 1h {rr}R fixed Leverage 0.005x: 20 signals discarded with a size below min_qty; "
+        "raise --leverage or --capital, or size by --quantity"
         for rr in (1, 2)
+    ]
+
+
+def _undersized_warnings(monkeypatch, patched, capsys, asset_cfg, config) -> list[str]:
+    for module in (cli, search):
+        monkeypatch.setattr(module, "load_assets", lambda: {"TEST": asset_cfg})
+    results_table(monkeypatch, patched, wandering_bars(), config)
+    return [line for line in capsys.readouterr().err.splitlines() if "min_qty" in line]
+
+
+def test_the_size_warning_leaves_out_quantity_for_an_asset_whose_min_qty_is_not_a_whole_unit(
+    monkeypatch, patched, capsys, test_asset_cfg
+):
+    cfg = replace(test_asset_cfg, qty_step=0.5, min_qty=0.5)
+    warnings = _undersized_warnings(monkeypatch, patched, capsys, cfg, _config(risk=None, leverage="0.002", risk_reward_ratio="1"))
+    assert warnings == [
+        "warning: TEST test 1h 1h 1R fixed Leverage 0.002x: 20 signals discarded with a size below min_qty; raise --leverage or --capital"
+    ]
+
+
+def test_the_size_warning_suggests_only_capital_when_the_margin_check_shrank_every_signal(
+    monkeypatch, patched, capsys, test_asset_cfg
+):
+    cfg = replace(test_asset_cfg, margin=Margin(MarginForm.PER_UNIT, 20_000))
+    warnings = _undersized_warnings(monkeypatch, patched, capsys, cfg, _config(risk=None, quantity="1", risk_reward_ratio="1"))
+    assert warnings == [
+        "warning: TEST test 1h 1h 1R fixed Quantity 1: 20 signals discarded with a size below min_qty, "
+        "20 shrunk below it by the margin check; raise --capital"
     ]
 
 
