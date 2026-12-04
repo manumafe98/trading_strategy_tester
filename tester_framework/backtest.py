@@ -79,10 +79,10 @@ def sizing_value_for(
 
 def validate_quantity(asset: str, quantity: float, asset_cfg: AssetConfig) -> None:
     if quantity < asset_cfg.min_qty:
-        raise ValueError(f"--quantity {quantity:g} for {asset} is below its min_qty {asset_cfg.min_qty:g}")
+        raise ValueError(f"--quantity {quantity:.12g} for {asset} is below its min_qty {asset_cfg.min_qty:.12g}")
     steps = quantity / asset_cfg.qty_step
     if abs(steps - round(steps)) > QTY_STEP_TOLERANCE * steps:
-        raise ValueError(f"--quantity {quantity:g} for {asset} is not a multiple of its qty_step {asset_cfg.qty_step:g}")
+        raise ValueError(f"--quantity {quantity:.12g} for {asset} is not a multiple of its qty_step {asset_cfg.qty_step:.12g}")
 
 
 def normalize_signals(signals: pd.DataFrame) -> pd.DataFrame:
@@ -537,6 +537,8 @@ def run_backtest(
     if max_trades is not None and max_trades < 1:
         raise ValueError("--max_trades must be a positive integer")
     validate_calendar_filters(days, months)
+    if sizing.mode == SizingMode.QUANTITY:
+        validate_quantity(asset, sizing.value, asset_cfg)
     financed = with_costs and asset_cfg.costs.financing != Financing.NONE
     if financed and financing is None:
         raise ValueError(f"{asset} {timeframe}: costs financing {asset_cfg.costs.financing} needs a financing schedule")

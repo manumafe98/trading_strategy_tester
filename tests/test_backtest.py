@@ -111,6 +111,17 @@ def test_quantity_sizing_trades_the_same_quantity_whatever_the_equity(test_asset
     assert [trade["qty"] for trade in trades] == [0.043, 0.043]
 
 
+def test_run_backtest_rejects_a_quantity_off_the_quantity_step(test_asset_cfg):
+    data = _bars([100.0, 100.0, 100.0, 100.0])
+    cfg = replace(test_asset_cfg, qty_step=0.001, min_qty=0.001)
+    with pytest.raises(ValueError, match="--quantity 0.0435 for TEST is not a multiple of its qty_step 0.001"):
+        _run(data, [], cfg, sizing=Sizing(SizingMode.QUANTITY, 0.0435))
+
+
+def test_a_large_quantity_reads_in_full():
+    assert str(Sizing(SizingMode.QUANTITY, 1_250_000)) == "Quantity 1250000"
+
+
 def test_a_quantity_over_the_margin_ceiling_is_capped(test_asset_cfg):
     cfg = replace(test_asset_cfg, margin=Margin(MarginForm.PER_UNIT, 1000))
     _, trades = _tight_stop_trade(cfg, sizing=Sizing(SizingMode.QUANTITY, 20))
