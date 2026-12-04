@@ -1005,6 +1005,26 @@ def test_quantity_below_minimum_is_discarded(test_asset_cfg):
     assert (trades, below["Discarded"]) == ([], 1)
 
 
+@pytest.mark.parametrize("stop_bar", [[100.0, 100.5, 98.5, 99.0], [98.0, 98.5, 97.5, 98.0]], ids=["to_zero", "below_zero"])
+def test_signals_after_a_wipe_out_are_discarded(test_asset_cfg, stop_bar):
+    flat = [100.0, 100.0, 100.0, 100.0]
+    data = _bars(flat, flat, stop_bar, flat, flat, flat)
+    signals = [{"time": data.index[i], "side": "long", "stop": 99.0} for i in (0, 3, 4)]
+    metrics, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 100))
+    assert [t["exit_i"] for t in trades] == [2]
+    assert metrics["Discarded"] == 2
+    assert metrics["_wiped_out"] == data.index[2]
+
+
+def test_a_variant_that_keeps_positive_equity_is_not_wiped_out(test_asset_cfg):
+    flat = [100.0, 100.0, 100.0, 100.0]
+    data = _bars(flat, flat, [100.0, 100.5, 98.5, 99.0], flat, flat, flat)
+    signals = [{"time": data.index[i], "side": "long", "stop": 99.0} for i in (0, 3)]
+    metrics, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 99))
+    assert len(trades) == 2
+    assert metrics["_wiped_out"] is None
+
+
 def test_signal_while_trade_is_open_is_discarded(test_asset_cfg):
     data = _bars(
         [100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 99.5, 100.0], [100.0, 101.5, 99.5, 101.0], [101.0, 102.5, 100.5, 102.0],
