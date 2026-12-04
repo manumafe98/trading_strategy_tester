@@ -32,11 +32,11 @@ MetricValue: TypeAlias = float | int | tuple[float | int, ...] | list[float | in
 
 
 RESULTS_COLUMNS = (
-    "Selected", "IS Rank", "Trades", "Win Rate", "Expectancy R", *FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN,
+    "Selected", "IS Rank", "Trades", "Capped", "Win Rate", "Expectancy R", *FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN,
     "OOS Trades", *OOS_FINANCIAL_COLUMNS, "OOS Rank", "WFE", "Spanning",
 )
 RESULTS_EXTRA_COLUMNS = (
-    "Sharpe Ratio", "Profit Factor", BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, "OOS Max DD", "OOS Sharpe", "OOS Profit Factor", "WFE",
+    "Capped", "Sharpe Ratio", "Profit Factor", BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, "OOS Max DD", "OOS Sharpe", "OOS Profit Factor", "WFE",
     "Spanning",
 )
 HTML_LABELS = {"Sharpe Ratio": "Sharpe", ESTIMATED_ASK_COLUMN: "Estimated Ask"}
@@ -320,6 +320,8 @@ def _trade_row(trade: dict, oos_cutoff: int | None, with_costs: bool) -> str:
         f"{realized}"
         f'<td>{_r(trade["mfe_r"])}</td>'
         f'<td>{_r(trade["giveback_r"])}</td>'
+        f'<td>{trade["leverage_used"]:.2f}x</td>'
+        f'<td>{"capped" if trade["capped"] else ""}</td>'
         f"{sample}</tr>"
     )
 
@@ -330,7 +332,7 @@ def _trade_table(trades: list[dict], oos_cutoff: int | None = None, with_costs: 
     net, gross = (" net", " gross") if with_costs else ("", "")
     headers = [
         "Exit UTC", "Duration", "Side", f"Outcome{net}", f"Exit path{gross}", "Target", f"Realized{net}",
-        *(["Realized gross"] if with_costs else []), f"MFE{gross}", f"Giveback{gross}", *([] if oos_cutoff is None else ["Sample"]),
+        *(["Realized gross"] if with_costs else []), f"MFE{gross}", f"Giveback{gross}", "Leverage used", "Capped", *([] if oos_cutoff is None else ["Sample"]),
     ]
     head = '<th scope="col">Trade</th><th scope="col" class="pinned">Entry UTC</th>' + "".join(
         f'<th scope="col">{header}</th>' for header in headers

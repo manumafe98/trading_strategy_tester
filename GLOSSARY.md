@@ -148,11 +148,19 @@ _Avoid_: skipped signal, rejected signal
 
 **Sizing mode**:
 The rule a run uses to size every trade: risk (`--risk`, the stop loses a percent of net equity) or leverage (`--leverage`, the position is worth a multiple of net equity). Without a flag a run uses leverage 1.
-_Avoid_: position sizing method, risk mode (for the whole choice)
+_Avoid_: position sizing method
 
 **Leverage**:
 The position value of a trade divided by net equity at its fill. In leverage mode it is the value the run asks for; in risk mode it follows from the risk percent and R.
-_Avoid_: gearing, multiplier
+_Avoid_: gearing
+
+**Margin**:
+The equity an asset needs to hold a trade, declared per asset as a percent of position value or as cash per unit; a trade whose margin exceeds net equity at the fill is shrunk to fit.
+_Avoid_: deposit, collateral
+
+**Capped**:
+A trade whose size the margin check shrank to the largest size net equity can margin; a trade shrunk below the minimum quantity is a discarded signal instead.
+_Avoid_: clipped, limited
 
 **Variant**:
 One combination of strategy, asset, high timeframe, low timeframe, RR, exit mode, stop distance limits, session window, and strategy parameter values, backtested independently.

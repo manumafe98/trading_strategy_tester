@@ -129,6 +129,16 @@ def rounded_qty(qty: float, step: float) -> float:
     return round(math.floor(qty / step) * step, places)
 
 
+def margin_capped_qty(qty: float, equity: float, fill_price: float, asset_cfg: AssetConfig) -> float:
+    margin = asset_cfg.margin
+    if margin is None or margin.needed(qty, fill_price, asset_cfg.point_value) <= equity:
+        return qty
+    affordable = rounded_qty(equity / margin.needed(1.0, fill_price, asset_cfg.point_value), asset_cfg.qty_step)
+    while affordable > 0 and margin.needed(affordable, fill_price, asset_cfg.point_value) > equity:
+        affordable = rounded_qty(affordable - asset_cfg.qty_step, asset_cfg.qty_step)
+    return affordable
+
+
 def tick_price(price: float, tick_size: float, direction: int) -> float:
     tick = Decimal(str(tick_size))
     units = (Decimal(str(price)) / tick).quantize(TICK_UNIT_PRECISION)
@@ -184,7 +194,8 @@ def _prepare_trade(
         return None
     if stop_distance_limits is not None and not stop_distance_limits.within(risk_points, raw_entry, asset_cfg.pip_size):
         return None
-    qty = rounded_qty(sizing.raw_qty(current_net, raw_entry, risk_points, asset_cfg.point_value), asset_cfg.qty_step)
+    sized_qty = rounded_qty(sizing.raw_qty(current_net, raw_entry, risk_points, asset_cfg.point_value), asset_cfg.qty_step)
+    qty = margin_capped_qty(sized_qty, current_net, raw_entry, asset_cfg)
     if qty < asset_cfg.min_qty:
         return UNDERSIZED
 
@@ -219,6 +230,8 @@ def _prepare_trade(
         "point_value": asset_cfg.point_value,
         "tick_size": asset_cfg.tick_size,
         "qty": qty,
+        "capped": qty < sized_qty,
+        "leverage_used": qty * raw_entry * asset_cfg.point_value / current_net,
         "mfe_r": 0.0,
     }
     for column, value in signal.items():
@@ -643,9 +656,10 @@ def run_backtest(
             signal, signal["entry"] if close_entry else bid_at_fill, quoted_spread, data.index[entry_i], asset_cfg, current_net, sizing,
             risk_reward_ratio, exit_mode, asset, timeframe, strategy, entry_i, stop_distance_limits,
         )
+        if trade is UNDERSIZED:
+            undersized_signals += 1
         if trade is None or trade is UNDERSIZED:
             discarded_signals += 1
-            undersized_signals += trade is UNDERSIZED
             continue
 
         filled_at = bar_closes(data.index[[entry_i]], annualization_timeframe, asset_cfg)[0] if close_entry else entry_time
@@ -905,6 +919,7 @@ def add_trade_counts(metrics: dict, trades: list[dict], operation: str, with_cos
         "Expectancy R": value("Expectancy R"),
         "Avg Duration": stats["Avg Duration"],
         **metrics,
+        "Capped": sum(1 for trade in trades if trade["capped"]),
     }
     if operation == "all":
         metrics["Long"] = sum(1 for trade in trades if trade["side"] == Side.LONG)
@@ -926,7 +941,7 @@ def result_columns(
         columns.append("Session")
     if include_params:
         columns.append("Params")
-    columns += ["RR", "Exit Mode", *(["Stop Distance"] if include_stop_distance else []), "Trades", "Discarded"]
+    columns += ["RR", "Exit Mode", *(["Stop Distance"] if include_stop_distance else []), "Trades", "Discarded", "Capped"]
     if operation == "all":
         columns += ["Long", "Short"]
     columns += ["W", "BE", "L", "Win Rate", "Expectancy R", "Avg Duration", *FINANCIAL_COLUMNS]
