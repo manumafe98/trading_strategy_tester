@@ -320,6 +320,8 @@ def _trade_row(trade: dict, oos_cutoff: int | None, with_costs: bool) -> str:
         f"{realized}"
         f'<td>{_r(trade["mfe_r"])}</td>'
         f'<td>{_r(trade["giveback_r"])}</td>'
+        f'<td>{trade["leverage_used"]:.2f}x</td>'
+        f'<td>{"capped" if trade["capped"] else ""}</td>'
         f"{sample}</tr>"
     )
 
@@ -330,7 +332,7 @@ def _trade_table(trades: list[dict], oos_cutoff: int | None = None, with_costs: 
     net, gross = (" net", " gross") if with_costs else ("", "")
     headers = [
         "Exit UTC", "Duration", "Side", f"Outcome{net}", f"Exit path{gross}", "Target", f"Realized{net}",
-        *(["Realized gross"] if with_costs else []), f"MFE{gross}", f"Giveback{gross}", *([] if oos_cutoff is None else ["Sample"]),
+        *(["Realized gross"] if with_costs else []), f"MFE{gross}", f"Giveback{gross}", "Leverage used", "Capped", *([] if oos_cutoff is None else ["Sample"]),
     ]
     head = '<th scope="col">Trade</th><th scope="col" class="pinned">Entry UTC</th>' + "".join(
         f'<th scope="col">{header}</th>' for header in headers

@@ -13,7 +13,9 @@ from tests.bundle_pages import text_of
 CUTOFF = 100
 
 
-def _trade(entry_i, exit_i, entry, side, gross, net, *, gap_exits=0, exit_reason="stop", mfe=0.0, giveback=0.0):
+def _trade(
+    entry_i, exit_i, entry, side, gross, net, *, gap_exits=0, exit_reason="stop", mfe=0.0, giveback=0.0, leverage=1.0, capped=False
+):
     entry_time = pd.Timestamp(entry)
     fills = [
         {"target_r": None, "realized_r": gross, "qty": 1.0, "exit_reason": exit_reason, "gap_exit": number < gap_exits}
@@ -24,14 +26,14 @@ def _trade(entry_i, exit_i, entry, side, gross, net, *, gap_exits=0, exit_reason
         "holding_duration": pd.Timedelta(hours=1), "side": side, "outcome": "win" if gross > 0 else "loss",
         "net_outcome": "win" if net > 0 else "loss", "exits": fills,
         "exit_reason": exit_reason, "risk_reward_ratio": 2.0, "realized_r": gross, "net_realized_r": net, "mfe_r": mfe,
-        "giveback_r": giveback, "chart_path": None,
+        "giveback_r": giveback, "leverage_used": leverage, "capped": capped, "chart_path": None,
     }
 
 
 def _trades():
     return [
         _trade(10, 12, "2025-01-06 10:00", "long", 2.0, 1.8, gap_exits=1, exit_reason="target", mfe=2.5, giveback=0.5),
-        _trade(50, 52, "2025-01-07 10:00", "short", 0.1, -0.1, mfe=0.5, giveback=0.4),
+        _trade(50, 52, "2025-01-07 10:00", "short", 0.1, -0.1, mfe=0.5, giveback=0.4, leverage=4.996, capped=True),
         _trade(90, 120, "2025-01-31 10:00", "long", -1.0, -1.2, gap_exits=2),
         _trade(130, 132, "2026-02-02 10:00", "short", 1.0, 0.7, exit_reason="target", mfe=1.5, giveback=0.5),
         _trade(140, 142, "2026-02-04 10:00", "long", -1.0, -1.1, gap_exits=1, mfe=0.5, giveback=0.5),
@@ -353,14 +355,14 @@ def test_each_trade_shows_its_net_outcome_and_net_beside_gross_realized_r(varian
 
     assert headers == [
         "Trade", "Entry UTC", "Exit UTC", "Duration", "Side", "Outcome net", "Exit path gross", "Target", "Realized net",
-        "Realized gross", "MFE gross", "Giveback gross", "Sample",
+        "Realized gross", "MFE gross", "Giveback gross", "Leverage used", "Capped", "Sample",
     ]
     assert [row[1:2] + row[5:6] + row[8:] for row in rows] == [
-        ["2025-01-06 10:00", "Win", "+1.80R", "+2.00R", "+2.50R", "+0.50R", "in-sample"],
-        ["2025-01-07 10:00", "Loss", "-0.10R", "+0.10R", "+0.50R", "+0.40R", "in-sample"],
-        ["2025-01-31 10:00", "Loss", "-1.20R", "-1.00R", "+0.00R", "+0.00R", "in-sample"],
-        ["2026-02-02 10:00", "Win", "+0.70R", "+1.00R", "+1.50R", "+0.50R", "out-of-sample"],
-        ["2026-02-04 10:00", "Loss", "-1.10R", "-1.00R", "+0.50R", "+0.50R", "out-of-sample"],
+        ["2025-01-06 10:00", "Win", "+1.80R", "+2.00R", "+2.50R", "+0.50R", "1.00x", "", "in-sample"],
+        ["2025-01-07 10:00", "Loss", "-0.10R", "+0.10R", "+0.50R", "+0.40R", "5.00x", "capped", "in-sample"],
+        ["2025-01-31 10:00", "Loss", "-1.20R", "-1.00R", "+0.00R", "+0.00R", "1.00x", "", "in-sample"],
+        ["2026-02-02 10:00", "Win", "+0.70R", "+1.00R", "+1.50R", "+0.50R", "1.00x", "", "out-of-sample"],
+        ["2026-02-04 10:00", "Loss", "-1.10R", "-1.00R", "+0.50R", "+0.50R", "1.00x", "", "out-of-sample"],
     ]
     assert rows[1][6] == "1 @ +0.10R stop"
 
@@ -370,8 +372,9 @@ def test_trades_without_costs_have_one_realized_r_and_the_gross_outcome(variant_
 
     assert headers == [
         "Trade", "Entry UTC", "Exit UTC", "Duration", "Side", "Outcome", "Exit path", "Target", "Realized", "MFE", "Giveback",
+        "Leverage used", "Capped",
     ]
-    assert rows[1][5:] == ["Win", "1 @ +0.10R stop", "2R", "+0.10R", "+0.50R", "+0.40R"]
+    assert rows[1][5:] == ["Win", "1 @ +0.10R stop", "2R", "+0.10R", "+0.50R", "+0.40R", "5.00x", "capped"]
 
 
 def test_split_trade_pages_hold_every_trade_once_with_its_sample(write_bundle, monkeypatch):

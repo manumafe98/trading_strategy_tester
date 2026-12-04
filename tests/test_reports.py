@@ -250,6 +250,8 @@ def test_variant_trade_history_is_paginated_without_data_loss(monkeypatch, tmp_p
                 "realized_r": 2.0,
                 "mfe_r": 2.5,
                 "giveback_r": 0.5,
+                "leverage_used": 1.0,
+                "capped": False,
             }
         )
     table = pd.DataFrame(
