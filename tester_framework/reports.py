@@ -32,11 +32,11 @@ MetricValue: TypeAlias = float | int | tuple[float | int, ...] | list[float | in
 
 
 RESULTS_COLUMNS = (
-    "Selected", "IS Rank", "Trades", "Win Rate", "Expectancy R", *FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN,
+    "Selected", "IS Rank", "Trades", "Capped", "Win Rate", "Expectancy R", *FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN,
     "OOS Trades", *OOS_FINANCIAL_COLUMNS, "OOS Rank", "WFE", "Spanning",
 )
 RESULTS_EXTRA_COLUMNS = (
-    "Sharpe Ratio", "Profit Factor", BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, "OOS Max DD", "OOS Sharpe", "OOS Profit Factor", "WFE",
+    "Capped", "Sharpe Ratio", "Profit Factor", BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, "OOS Max DD", "OOS Sharpe", "OOS Profit Factor", "WFE",
     "Spanning",
 )
 HTML_LABELS = {"Sharpe Ratio": "Sharpe", ESTIMATED_ASK_COLUMN: "Estimated Ask"}

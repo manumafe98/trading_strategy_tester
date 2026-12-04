@@ -389,7 +389,7 @@ def _split_table():
         [
             {
                 "Strategy": "ema50", "Asset": "MGC", "High TF": "1h", "Low TF": "1h", "RR": "1", "Exit Mode": "fixed",
-                "Trades": 12, "Win Rate": (50.0, 41.67), "Expectancy R": (0.2, 0.1),
+                "Trades": 12, "Capped": 0, "Win Rate": (50.0, 41.67), "Expectancy R": (0.2, 0.1),
                 "Return": (2.0, 1.5), "Max DD": (1.0, 1.25), "Sharpe Ratio": (0.5, 0.25), "Return / DD": (2.0, 1.2),
                 "Profit Factor": (1.75, 1.5),
                 "OOS Trades": 7, "OOS Return": (-3.0, -4.5), "OOS Max DD": (5.0, 6.0), "OOS Sharpe": (math.nan, -1.0),
@@ -415,7 +415,7 @@ def test_results_page_shows_split_columns_and_period_ranges_only_in_split_mode(m
 
     header_row = re.search(r"<thead><tr>(.*?)</tr></thead>", html, re.S).group(1)
     headers = list(header_cells(html))
-    assert headers[:4] == ["Variant", "Selected", "IS Rank", "Trades"]
+    assert headers[:5] == ["Variant", "Selected", "IS Rank", "Trades", "Capped"]
     assert headers[-9:] == [
         "OOS Trades",
         "OOS Return Gross / Net",

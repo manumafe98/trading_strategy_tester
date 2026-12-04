@@ -983,6 +983,7 @@ def test_result_columns_follow_operation_and_session():
     assert "Long" in result_columns("all")
     assert "Long" not in result_columns("long_only")
     assert "Discarded" in result_columns("all")
+    assert result_columns("all")[result_columns("all").index("Discarded") + 1] == "Capped"
     assert "Unresolved" not in result_columns("all")
 
 

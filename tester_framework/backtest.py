@@ -930,7 +930,7 @@ def result_columns(
         columns.append("Session")
     if include_params:
         columns.append("Params")
-    columns += ["RR", "Exit Mode", *(["Stop Distance"] if include_stop_distance else []), "Trades", "Discarded"]
+    columns += ["RR", "Exit Mode", *(["Stop Distance"] if include_stop_distance else []), "Trades", "Discarded", "Capped"]
     if operation == "all":
         columns += ["Long", "Short"]
     columns += ["W", "BE", "L", "Win Rate", "Expectancy R", "Avg Duration", *FINANCIAL_COLUMNS]
