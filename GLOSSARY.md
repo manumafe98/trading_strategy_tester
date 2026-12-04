@@ -146,6 +146,14 @@ _Avoid_: slippage exit
 A signal that never became a trade, because of an invalid stop or entry, a short's stop at or below ask at its fill, R below the asset's minimum risk, R outside the stop distance limits, an open trade, a close entry on the last bar, a stop entry whose bar never reaches its level, a calendar filter, a fill in the 60 minutes before a roll or across one, a setup time before the first high-timeframe bar after the previous trade's exit, or a size below the minimum quantity.
 _Avoid_: skipped signal, rejected signal
 
+**Margin**:
+The equity an asset needs to hold a trade, declared per asset as a percent of position value or as cash per unit; a trade whose margin exceeds net equity at the fill is shrunk to fit.
+_Avoid_: deposit, collateral
+
+**Capped**:
+A trade whose size the margin check shrank to the largest size net equity can margin; a trade shrunk below the minimum quantity is a discarded signal instead.
+_Avoid_: clipped, limited
+
 **Variant**:
 One combination of strategy, asset, high timeframe, low timeframe, RR, exit mode, stop distance limits, session window, and strategy parameter values, backtested independently.
 _Avoid_: run, scenario
