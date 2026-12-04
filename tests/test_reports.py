@@ -120,7 +120,7 @@ def test_results_index_shows_quick_view_headers_sort_buttons_and_run_notes(monke
     assert "target fill touch" in fill_rules_html
     assert "intrabar stop first" in fill_rules_html
 
-    for risk, leverage, tag in ((None, None, "sizing Leverage 1x"), (None, "2,MNQ=5", "sizing Leverage 2,MNQ=5x")):
+    for risk, leverage, tag in ((None, None, "sizing Leverage 1x"), (None, "2,MNQ=5", "sizing Leverage 2x, MNQ=5x")):
         sizing_config = RunConfig(("ema50",), None, None, None, "60d", "all", "1", "all", risk, 10_000, False, None, leverage=leverage)
         assert f'<span class="tag">{tag}</span>' in reports.write_results_html(table, sizing_config).read_text(encoding="utf-8")
 
@@ -213,7 +213,7 @@ def test_write_results_html_creates_filterable_static_bundle(monkeypatch, tmp_pa
         assert f'data-filter-menu="{key}"' in html
     assert re.findall(r'data-variant-id="(\d+)"', html) == ["0", "1"]
     assert 'data-sizing="Risk 0.5%"' in html
-    assert '<span class="tag">sizing Risk MES=0.5,MNQ=1%</span>' in html
+    assert '<span class="tag">sizing Risk MES=0.5%, MNQ=1%</span>' in html
     assert 'href="variants/000000.html" target="_blank" rel="noopener"' in html
     assert 'href="variants/000001.html" target="_blank" rel="noopener"' in html
     assert "variant-payload" not in html

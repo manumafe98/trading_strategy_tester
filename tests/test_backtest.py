@@ -84,6 +84,13 @@ def test_leverage_sizing_buys_a_position_worth_leverage_times_equity(test_asset_
     assert metrics["Return"] == -leverage
 
 
+def test_a_size_on_a_quantity_step_keeps_that_step_despite_float_error(test_asset_cfg):
+    data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0])
+    cfg = replace(test_asset_cfg, qty_step=0.1, min_qty=0.1)
+    _, trades = _run(data, [{"time": data.index[0], "side": "long", "stop": 99.0}], cfg, sizing=Sizing(SizingMode.LEVERAGE, 0.003))
+    assert trades[0]["qty"] == 0.3
+
+
 def test_signals_sized_below_min_qty_are_discarded_and_counted_apart(test_asset_cfg):
     data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 99.5, 100.0], [100.0, 100.5, 99.5, 100.0])
     signals = [{"time": data.index[0], "side": "long", "stop": 99.0}, {"time": data.index[1], "side": "long", "stop": 101.0}]
@@ -162,6 +169,11 @@ def test_partial_mode_splits_the_capped_size(test_asset_cfg):
     )
     assert [target["qty"] for target in trades[0]["targets"]] == [250.0, 250.0]
     assert trades[0]["capped"]
+
+
+def test_a_partial_trade_whose_legs_fall_below_min_qty_is_counted_undersized(test_asset_cfg):
+    metrics, trades = _tight_stop_trade(test_asset_cfg, sizing=Sizing(SizingMode.QUANTITY, 1), exit_mode="partial", risk_reward_ratio=2)
+    assert (trades, metrics["Discarded"], metrics["Undersized"], metrics["Over Margin"]) == ([], 1, 1, 0)
 
 
 def test_normalize_signals_rejects_invalid_side():
@@ -1111,6 +1123,14 @@ def test_signals_after_a_wipe_out_are_discarded(test_asset_cfg, stop_bar):
     assert [t["exit_i"] for t in trades] == [2]
     assert metrics["Discarded"] == 2
     assert metrics["Wiped Out"] == data.index[2]
+
+
+def test_a_split_run_reports_its_wipe_out(test_asset_cfg):
+    flat = [100.0, 100.0, 100.0, 100.0]
+    data = _bars(flat, flat, [100.0, 100.5, 98.5, 99.0], flat, flat, flat)
+    signals = [{"time": data.index[i], "side": "long", "stop": 99.0} for i in (0, 3)]
+    metrics, _ = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 100), oos_cutoff=4)
+    assert (metrics["Wiped Out"], metrics["Undersized"], metrics["Over Margin"]) == (data.index[2], 0, 0)
 
 
 def test_a_variant_that_keeps_positive_equity_is_not_wiped_out(test_asset_cfg):

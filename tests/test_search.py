@@ -166,6 +166,22 @@ def test_a_run_warns_once_per_variant_that_discards_signals_sized_below_min_qty(
     ]
 
 
+def test_the_size_warning_advises_the_run_s_own_sizing_flag(monkeypatch, patched, capsys):
+    results_table(monkeypatch, patched, wandering_bars(), _config(risk="0.001", risk_reward_ratio="1"))
+
+    warnings = [line for line in capsys.readouterr().err.splitlines() if "min_qty" in line]
+    assert len(warnings) == 1
+    assert warnings[0].endswith("; raise --risk or --capital, or size by --quantity")
+
+
+def test_a_quantity_run_is_not_told_to_size_by_quantity(monkeypatch, patched, capsys):
+    results_table(monkeypatch, patched, wandering_bars(), _config(risk=None, quantity="1", exit_mode="partial", risk_reward_ratio="2"))
+
+    warnings = [line for line in capsys.readouterr().err.splitlines() if "min_qty" in line]
+    assert len(warnings) == 1
+    assert warnings[0].endswith("; raise --quantity or --capital")
+
+
 def _undersized_warnings(monkeypatch, patched, capsys, asset_cfg, config) -> list[str]:
     for module in (cli, search):
         monkeypatch.setattr(module, "load_assets", lambda: {"TEST": asset_cfg})

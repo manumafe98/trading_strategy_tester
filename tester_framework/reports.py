@@ -15,7 +15,7 @@ import pandas as pd
 
 from .analytics import analyze_trades, decode_analytics, period_stats
 from .cli import DAY_NAMES, MONTH_NAMES, RunConfig
-from .models import DEFAULT_SIZING_VALUE, SIZING_UNITS, AssetConfig, ExitReason, IntrabarRule, Side, TargetFill
+from .models import DEFAULT_SIZING_VALUE, AssetConfig, ExitReason, IntrabarRule, Side, Sizing, SizingMode, TargetFill
 from .settings import (
     BREAK_EVEN_COLUMN, COST_PAIR_COLUMNS, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, RESULTS_DIR, ROOT, TRADES_DIR,
 )
@@ -24,7 +24,7 @@ from .split import (
 )
 from .strategy_params import format_param_value
 from .sessions import SESSION_PRESETS
-from .utils import clean_exit_name, net_value, variant_count, variant_parts
+from .utils import clean_exit_name, csv_items, net_value, variant_count, variant_parts
 from .variant_text import TIMEFRAME_ORDER, Variant, describe_variants
 
 
@@ -483,30 +483,36 @@ def _write_variant_pages(
         (variants_dir / _variant_filename(variant_id, page)).write_text(html, encoding="utf-8")
 
 
-def size_warnings(table: pd.DataFrame, asset_configs: Mapping[str, AssetConfig]) -> list[str]:
+def size_warnings(table: pd.DataFrame, asset_configs: Mapping[str, AssetConfig], mode: SizingMode) -> list[str]:
     if "_undersized" not in table:
         return []
     return [
-        f"warning: {variant.full_text()}: {_size_warning(row, asset_configs[row['Asset']])}"
+        f"warning: {variant.full_text()}: {_size_warning(row, asset_configs[row['Asset']], mode)}"
         for (_, row), variant in zip(table.iterrows(), describe_variants(table).variants)
         if row["_undersized"] > 0
     ]
 
 
-def _size_warning(row: pd.Series, asset_cfg: AssetConfig) -> str:
+def _size_warning(row: pd.Series, asset_cfg: AssetConfig, mode: SizingMode) -> str:
     undersized, over_margin = row["_undersized"], row["_over_margin"]
     text = f"{undersized} signals discarded with a size below min_qty"
     if over_margin:
         text += f", {over_margin} shrunk below it by the margin check"
     if over_margin == undersized:
         return f"{text}; raise --capital"
-    text += "; raise --leverage or --capital"
-    return f"{text}, or size by --quantity" if float(asset_cfg.min_qty).is_integer() else text
+    text += f"; raise --{mode} or --capital"
+    whole_units = mode != SizingMode.QUANTITY and float(asset_cfg.min_qty).is_integer()
+    return f"{text}, or size by --quantity" if whole_units else text
 
 
 def _sizing_tag(config: RunConfig) -> str:
     mode, text = config.sizing_flag()
-    return f"sizing {mode.title()} {text or f'{DEFAULT_SIZING_VALUE:g}'}{SIZING_UNITS[mode]}"
+    amounts = []
+    for item in csv_items(text) or [f"{DEFAULT_SIZING_VALUE:g}"]:
+        asset, _, value = item.rpartition("=")
+        amount = Sizing(mode, float(value)).amount()
+        amounts.append(f"{asset.strip().upper()}={amount}" if asset else amount)
+    return f"sizing {mode.title()} {', '.join(amounts)}"
 
 
 def _filter_text(column: str, value) -> str:
