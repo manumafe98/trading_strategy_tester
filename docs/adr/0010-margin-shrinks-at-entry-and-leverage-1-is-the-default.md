@@ -4,7 +4,7 @@ An asset's margin is checked once, when a trade enters, in every sizing mode. A 
 
 ## Considered Options
 
-- **Discarding an over-margin trade**: what TradingView's own emulator, backtrader, backtesting.py, NautilusTrader and LEAN do, but under risk sizing it drops exactly the tight-stop signals, so the strategy's R results would depend on the margin setting. Shrinking keeps the signal and changes only the money at stake, as the ORB Pine scripts do by hand.
+- **Discarding an over-margin trade**: what backtrader, backtesting.py, NautilusTrader and LEAN do, and probably TradingView's emulator (unverified), but under risk sizing it drops exactly the tight-stop signals, so the strategy's R results would depend on the margin setting. Shrinking keeps the signal and changes only the money at stake, as the ORB Pine scripts do by hand.
 - **Margin calls with partial liquidation, as TradingView simulates**: left out because it needs a new exit reason interleaved with stops and targets, and depends on TradingView choices its docs don't state: which intrabar price triggers it, its fill price, and its order against a stop on the same bar.
 - **Risk 1 as the default**: rejected because it gives a tight stop unbounded leverage (a 4-tick MNQ stop at $10,000 buys 50 contracts, about 210×) and implies a risk rule the user never asked for.
 
