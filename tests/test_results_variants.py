@@ -25,7 +25,7 @@ def test_a_run_of_one_variant_names_its_asset_and_strategy_and_links_to_its_vari
     assert list(header_cells(page)) == ["Variant", "Return", "Max DD", "Sharpe", "Return / DD", "Profit Factor"]
     assert variants(page) == ["M&ES ema50"]
     assert re.findall(r'href="(variants/[^"]+)" target="_blank" rel="noopener"', variant_cells(page)[0]) == ["variants/000000.html"]
-    assert shared_values(page) == ["High TF 1h", "Low TF 5m", "Session ny", "RR 2", "Exit Mode fixed"]
+    assert shared_values(page) == ["High TF 1h", "Low TF 5m", "Session ny", "RR 2", "Exit Mode fixed", "Sizing Risk 1%"]
 
 
 def test_a_variant_lists_its_differing_fields_in_order(results_page):
@@ -41,7 +41,7 @@ def test_a_variant_lists_its_differing_fields_in_order(results_page):
         "MGC ema50 1h 5m ny 2R fixed length=10",
         "MNQ orb_fvg 15m 1m london=09:00-11:00 2.5R partial 0.1-0.5% length=20",
     ]
-    assert shared_values(page) == []
+    assert shared_values(page) == ["Sizing Risk 1%"]
 
 
 def test_each_asset_keeps_its_own_colour(results_page):
@@ -55,7 +55,7 @@ def test_fields_with_one_value_are_listed_above_the_table_except_asset_and_strat
     page = results_page({"RR": "1"}, {"RR": "2"})
 
     assert variants(page) == ["MGC ema50 1R", "MGC ema50 2R"]
-    assert shared_values(page) == ["High TF 1h", "Low TF 5m", "Session ny", "Exit Mode fixed"]
+    assert shared_values(page) == ["High TF 1h", "Low TF 5m", "Session ny", "Exit Mode fixed", "Sizing Risk 1%"]
 
 
 def test_stop_distance_limits_every_variant_shares_are_listed_above_the_table(results_page):
@@ -65,10 +65,24 @@ def test_stop_distance_limits_every_variant_shares_are_listed_above_the_table(re
     assert "Stop Distance 0.2%+" in shared_values(page)
 
 
+def test_a_variant_names_its_sizing_when_sizings_differ(results_page):
+    page = results_page({"Asset": "MGC", "Sizing": "Risk 0.5%"}, {"Asset": "MNQ", "Sizing": "Risk 1%"})
+
+    assert variants(page) == ["MGC ema50 Risk 0.5%", "MNQ ema50 Risk 1%"]
+    assert "Sizing Risk 1%" not in shared_values(page)
+
+
+def test_a_sizing_every_variant_shares_is_listed_above_the_table(results_page):
+    page = results_page({"RR": "1"}, {"RR": "2"})
+
+    assert variants(page) == ["MGC ema50 1R", "MGC ema50 2R"]
+    assert "Sizing Risk 1%" in shared_values(page)
+
+
 def test_a_run_without_session_windows_or_stop_distance_limits_lists_neither(results_page):
     page = results_page({"Session": None})
 
-    assert shared_values(page) == ["High TF 1h", "Low TF 5m", "RR 2", "Exit Mode fixed"]
+    assert shared_values(page) == ["High TF 1h", "Low TF 5m", "RR 2", "Exit Mode fixed", "Sizing Risk 1%"]
 
 
 def test_a_differing_parameter_shows_on_every_variant_its_default_included(results_page):

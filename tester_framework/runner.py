@@ -94,7 +94,7 @@ def _backtest(
         risk_reward_ratio=risk_reward_ratio,
         exit_mode=exit_mode,
         operation=task["operation"],
-        risk_pct=task["risk_pct"],
+        sizing=task["sizing"],
         capital=task["capital"],
         with_costs=task["with_costs"],
         asset_cfg=task["asset_cfg"],
@@ -164,7 +164,7 @@ def _run_variant(
         "risk_reward_ratio": risk_reward_ratio,
         "exit_mode": exit_mode,
         "operation": task["operation"],
-        "risk_pct": task["risk_pct"],
+        **task["sizing"].hook_params(),
         "capital": task["capital"],
         "with_costs": task["with_costs"],
         "time_period": task["time_period"],
@@ -208,10 +208,13 @@ def _run_variant(
     if session:
         row["Session"] = session
     row["Params"] = task["params_label"]
-    row["_risk_pct"] = task["risk_pct"]
+    row["Sizing"] = str(task["sizing"])
     basis = _basis(task)
     row["_scores"] = dict(row.pop("Scores")[basis])
     row["_sort_return"] = row["_scores"]["Return"]
+    row["_wiped_out"] = row.pop("Wiped Out")
+    row["_undersized"] = row.pop("Undersized")
+    row["_over_margin"] = row.pop("Over Margin")
     if task["oos_cutoff"] is not None:
         row["_oos_cutoff"] = task["oos_cutoff"]
         row["_oos_quarters"] = row.pop("OOS Quarters")
@@ -295,7 +298,8 @@ def run_variants(task: VariantBatchTask) -> list[dict[str, object]]:
             raise RuntimeError(f"{label}: {detail}") from exc
         rows = []
         for risk_reward_ratio, exit_mode, stop_distance_limits in task["variants"]:
-            variant = f"{label} {risk_reward_ratio:g}R {exit_mode}" + ("" if stop_distance_limits is None else f" {stop_distance_limits}")
+            limits = "" if stop_distance_limits is None else f" {stop_distance_limits}"
+            variant = f"{label} {risk_reward_ratio:g}R {exit_mode}{limits} {task['sizing']}"
             try:
                 rows.append(
                     _run_variant(

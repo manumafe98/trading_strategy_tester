@@ -14,7 +14,7 @@ import tester_framework.runner as runner
 from tester_framework.analytics import analyze_trades, decode_analytics
 from tester_framework.cli import RunConfig
 from tester_framework.costs import DataSpread, Points
-from tester_framework.models import StopDistanceLimits
+from tester_framework.models import Sizing, SizingMode, StopDistanceLimits
 from tester_framework.runner import cache_data
 from tester_framework.sessions import parse_sessions
 from tester_framework.split import rank_variants
@@ -32,7 +32,7 @@ def _task(data, cache_dir, asset_cfg, **overrides):
         "timeframe": "1h",
         "low_timeframe": "1h",
         "operation": "all",
-        "risk_pct": 1,
+        "sizing": Sizing(SizingMode.RISK, 1),
         "capital": 10_000,
         "with_costs": False,
         "time_period": "1d",
@@ -105,6 +105,25 @@ def test_trade_html_limit_charts_first_trades_and_keeps_all_trades(monkeypatch, 
     assert row["Trades"] == 3
     assert [trade["chart_path"] is not None for trade in trades] == [True, True, False]
     assert len(list(trades_dir.glob("*.html"))) == 2
+
+
+def test_a_wiped_out_variant_is_named_with_its_wipe_out_time_in_the_run_notes(monkeypatch, tmp_path, test_asset_cfg):
+    monkeypatch.setattr(reports, "RESULTS_DIR", tmp_path / "results")
+    data = pd.DataFrame(
+        {"open": [100.0, 100.0, 98.0, 100.0], "high": [100.0, 100.0, 98.5, 100.0], "low": [100.0, 100.0, 97.5, 100.0],
+         "close": [100.0, 100.0, 98.0, 100.0], "volume": [0] * 4},
+        index=pd.date_range("2025-01-02 08:00", periods=4, freq="1h"),
+    )
+    signals = pd.DataFrame([{"time": data.index[i], "side": "long", "stop": 99.0} for i in (0, 3)])
+    monkeypatch.setattr(runner, "load_strategy", _strategy(signals))
+
+    (row,) = runner.run_variants(_task(data, tmp_path, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 100)))
+    config = RunConfig(("ema50",), "TEST", "1h", None, "1d", "all", "1", "fixed", "100", 10_000, False, None)
+    html = reports.write_results_html(pd.DataFrame([row]), config).read_text(encoding="utf-8")
+
+    assert row["Discarded"] == 1
+    assert "wiped out at 2025-01-02 10:00 UTC" in html
+    assert "Wiped Out" not in html
 
 
 def test_variant_row_and_trade_chart_name_both_timeframes(monkeypatch, tmp_path, test_asset_cfg):
@@ -197,8 +216,17 @@ def test_variant_error_names_its_stop_distance_limits(monkeypatch, tmp_path, tes
     monkeypatch.setattr(runner, "load_strategy", _strategy(pd.DataFrame()))
     monkeypatch.setattr(runner, "run_backtest", lambda *_args, **_kwargs: (_ for _ in ()).throw(ValueError("boom")))
 
-    with pytest.raises(RuntimeError, match=r"^ema50 TEST 1h 1h 1R fixed 0\.1-0\.5%: boom$"):
+    with pytest.raises(RuntimeError, match=r"^ema50 TEST 1h 1h 1R fixed 0\.1-0\.5% Risk 1%: boom$"):
         runner.run_variants(_task(data, tmp_path, test_asset_cfg, variants=((1, "fixed", StopDistanceLimits.parse("0.1-0.5%")),)))
+
+
+def test_variant_error_names_its_sizing(monkeypatch, tmp_path, test_asset_cfg):
+    data = _target_bars([100.0, 100.0, 100.0])
+    monkeypatch.setattr(runner, "load_strategy", _strategy(pd.DataFrame()))
+    monkeypatch.setattr(runner, "run_backtest", lambda *_args, **_kwargs: (_ for _ in ()).throw(ValueError("boom")))
+
+    with pytest.raises(RuntimeError, match=r"^ema50 TEST 1h 1h 1R fixed Risk 0\.5%: boom$"):
+        runner.run_variants(_task(data, tmp_path, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 0.5)))
 
 
 def test_run_variants_drops_signals_at_or_after_session_window_end(monkeypatch, tmp_path, test_asset_cfg):
@@ -625,7 +653,7 @@ def test_failing_runner_test_reports_its_assertion_instead_of_crashing(pytester)
 
         import tester_framework.runner as runner
         from tester_framework.costs import AssetCosts, CashPerUnit, Financing, Points
-        from tester_framework.models import AssetConfig
+        from tester_framework.models import AssetConfig, Sizing, SizingMode
         from tester_framework.runner import cache_data
 
 
@@ -673,7 +701,7 @@ def test_failing_runner_test_reports_its_assertion_instead_of_crashing(pytester)
                 "timeframe": "1h",
                 "low_timeframe": "1h",
                 "operation": "all",
-                "risk_pct": 1,
+                "sizing": Sizing(SizingMode.RISK, 1),
                 "capital": 10_000,
                 "with_costs": False,
                 "time_period": "1d",
@@ -741,6 +769,21 @@ def test_strategy_hooks_receive_the_asset_pip_size(monkeypatch, tmp_path, base_d
     runner.run_variants(_task(base_data, tmp_path, replace(test_asset_cfg, pip_size=0.5)))
 
     assert received == [0.5, 0.5]
+
+
+def test_metrics_hook_receives_the_sizing_and_the_row_names_it(monkeypatch, tmp_path, base_data, test_asset_cfg):
+    received = []
+
+    def calculate_metrics(data, signals, trades, asset, timeframe, params):
+        received.append({key: params[key] for key in ("sizing_mode", "sizing_value", "risk_pct")})
+        return {}
+
+    monkeypatch.setattr(runner, "load_strategy", _strategy(pd.DataFrame(), calculate_metrics=calculate_metrics))
+
+    (row,) = runner.run_variants(_task(base_data, tmp_path, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 0.5)))
+
+    assert received == [{"sizing_mode": "risk", "sizing_value": 0.5, "risk_pct": 0.5}]
+    assert row["Sizing"] == "Risk 0.5%"
 
 
 def test_ask_prices_reach_the_engine_through_the_cache_and_stay_hidden_from_the_strategy(monkeypatch, tmp_path, test_asset_cfg):

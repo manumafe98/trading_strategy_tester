@@ -12,7 +12,7 @@ from .strategy_params import format_param_value
 ASSET_COLORS = ["#f9c22e", "#ff922b", "#4c8bf5", "#5cc9c8", "#b197fc", "#69db7c"]
 TIMEFRAME_COLUMNS = ("High TF", "Low TF")
 TIMEFRAME_ORDER = {timeframe: index for index, timeframe in enumerate(TIMEFRAMES)}
-FIELD_COLUMNS = (*TIMEFRAME_COLUMNS, "Session", "RR", "Exit Mode", "Stop Distance")
+FIELD_COLUMNS = (*TIMEFRAME_COLUMNS, "Session", "RR", "Exit Mode", "Stop Distance", "Sizing")
 
 
 @dataclass(frozen=True)

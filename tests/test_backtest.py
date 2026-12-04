@@ -16,10 +16,10 @@ from tester_framework.backtest import (
     partial_targets,
     result_columns,
     risk_reward_ratios,
-    risk_for,
     run_backtest,
+    sizing_value_for,
 )
-from tester_framework.models import ExitReason, Side, StopDistanceLimits
+from tester_framework.models import ExitReason, Margin, MarginForm, Side, Sizing, SizingMode, StopDistanceLimits
 from tester_framework.sessions import parse_sessions
 from tester_framework.split import walk_forward_efficiency
 from tests.asset_costs import fixed_costs, percent_costs
@@ -34,22 +34,146 @@ def test_risk_reward_ratios_accepts_positive_numeric():
     assert risk_reward_ratios("1,2,3") == [1.0, 2.0, 3.0]
 
 
-def test_risk_for_global_and_overrides():
+@pytest.mark.parametrize("mode", [SizingMode.RISK, SizingMode.LEVERAGE])
+def test_sizing_value_for_global_and_overrides(mode):
     assets = ("MGC", "MNQ", "MES")
-    assert risk_for("MNQ", "1", assets) == 1.0
-    assert risk_for("MNQ", "MGC=1,MNQ=0.5", assets) == 0.5
-    assert risk_for("MES", "MGC=1,MNQ=0.5", assets) == 1.0
+    assert sizing_value_for("MNQ", mode, "1", assets) == 1.0
+    assert sizing_value_for("MNQ", mode, "MGC=1,MNQ=0.5", assets) == 0.5
+    assert sizing_value_for("MES", mode, "MGC=3,MNQ=0.5", assets) == 1.0
+    assert sizing_value_for("MES", mode, "2,MNQ=0.5", assets) == 2.0
+    assert sizing_value_for("MES", mode, "", assets) == 1.0
 
 
-@pytest.mark.parametrize("value", ["abc", "MGC=x", "0", "nan", "inf"])
-def test_risk_for_rejects_invalid_values(value):
-    with pytest.raises(ValueError, match="--risk"):
-        risk_for("MGC", value, ("MGC",))
+@pytest.mark.parametrize("mode", [SizingMode.RISK, SizingMode.LEVERAGE])
+@pytest.mark.parametrize("value", ["abc", "MGC=x", "0", "-1", "nan", "inf"])
+def test_sizing_value_for_rejects_invalid_values(mode, value):
+    with pytest.raises(ValueError, match=f"--{mode}"):
+        sizing_value_for("MGC", mode, value, ("MGC",))
 
 
-def test_risk_for_rejects_override_for_asset_not_in_run():
-    with pytest.raises(ValueError, match="--risk override for unknown asset: MCG"):
-        risk_for("MGC", "MCG=2", ("MGC",))
+@pytest.mark.parametrize("mode", [SizingMode.RISK, SizingMode.LEVERAGE])
+def test_sizing_value_for_rejects_override_for_asset_not_in_run(mode):
+    with pytest.raises(ValueError, match=f"--{mode} override for unknown asset: MCG"):
+        sizing_value_for("MGC", mode, "MCG=2", ("MGC",))
+
+
+@pytest.mark.parametrize("mode", [SizingMode.RISK, SizingMode.LEVERAGE])
+@pytest.mark.parametrize("value", [0, -1, math.nan, math.inf])
+def test_sizing_rejects_non_positive_or_non_finite_values(mode, value):
+    with pytest.raises(ValueError, match=f"--{mode} must be finite and positive"):
+        Sizing(mode, value)
+
+
+@pytest.mark.parametrize(("risk", "qty"), [(1, 100.0), (2.5, 250.0)])
+def test_risk_sizing_loses_the_risk_percent_of_equity_at_the_stop(test_asset_cfg, risk, qty):
+    data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0])
+    metrics, trades = _run(
+        data, [{"time": data.index[0], "side": "long", "stop": 99.0}], test_asset_cfg, sizing=Sizing(SizingMode.RISK, risk)
+    )
+    assert trades[0]["qty"] == qty
+    assert metrics["Return"] == -risk
+
+
+@pytest.mark.parametrize(("leverage", "qty"), [(1, 100.0), (5, 500.0)])
+def test_leverage_sizing_buys_a_position_worth_leverage_times_equity(test_asset_cfg, leverage, qty):
+    data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0])
+    metrics, trades = _run(
+        data, [{"time": data.index[0], "side": "long", "stop": 99.0}], test_asset_cfg, sizing=Sizing(SizingMode.LEVERAGE, leverage)
+    )
+    assert trades[0]["qty"] == qty
+    assert metrics["Return"] == -leverage
+
+
+def test_a_size_on_a_quantity_step_keeps_that_step_despite_float_error(test_asset_cfg):
+    data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0])
+    cfg = replace(test_asset_cfg, qty_step=0.1, min_qty=0.1)
+    _, trades = _run(data, [{"time": data.index[0], "side": "long", "stop": 99.0}], cfg, sizing=Sizing(SizingMode.LEVERAGE, 0.003))
+    assert trades[0]["qty"] == 0.3
+
+
+def test_signals_sized_below_min_qty_are_discarded_and_counted_apart(test_asset_cfg):
+    data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 99.5, 100.0], [100.0, 100.5, 99.5, 100.0])
+    signals = [{"time": data.index[0], "side": "long", "stop": 99.0}, {"time": data.index[1], "side": "long", "stop": 101.0}]
+    metrics, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.LEVERAGE, 0.005))
+    assert trades == []
+    assert (metrics["Discarded"], metrics["Undersized"], metrics["Over Margin"]) == (2, 1, 0)
+
+
+def test_leverage_sizing_grows_with_net_equity(test_asset_cfg):
+    data = _bars(
+        [100.0, 100.0, 100.0, 100.0], [100.0, 101.5, 99.5, 101.0], [101.0, 101.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0]
+    )
+    signals = [{"time": data.index[0], "side": "long", "stop": 99.0}, {"time": data.index[2], "side": "long", "stop": 99.0}]
+    _, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.LEVERAGE, 1))
+    assert [trade["qty"] for trade in trades] == [100.0, 101.0]
+
+
+def test_quantity_sizing_trades_the_same_quantity_whatever_the_equity(test_asset_cfg):
+    data = _bars(
+        [100.0, 100.0, 100.0, 100.0], [100.0, 101.5, 99.5, 101.0], [101.0, 101.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0]
+    )
+    signals = [{"time": data.index[0], "side": "long", "stop": 99.0}, {"time": data.index[2], "side": "long", "stop": 99.0}]
+    cfg = replace(test_asset_cfg, qty_step=0.001, min_qty=0.001)
+    _, trades = _run(data, signals, cfg, sizing=Sizing(SizingMode.QUANTITY, 0.043))
+    assert [trade["qty"] for trade in trades] == [0.043, 0.043]
+
+
+def test_run_backtest_rejects_a_quantity_off_the_quantity_step(test_asset_cfg):
+    data = _bars([100.0, 100.0, 100.0, 100.0])
+    cfg = replace(test_asset_cfg, qty_step=0.001, min_qty=0.001)
+    with pytest.raises(ValueError, match="--quantity 0.0435 for TEST is not a multiple of its qty_step 0.001"):
+        _run(data, [], cfg, sizing=Sizing(SizingMode.QUANTITY, 0.0435))
+
+
+def test_a_large_quantity_reads_in_full():
+    assert str(Sizing(SizingMode.QUANTITY, 1_250_000)) == "Quantity 1250000"
+
+
+def test_a_quantity_over_the_margin_ceiling_is_capped(test_asset_cfg):
+    cfg = replace(test_asset_cfg, margin=Margin(MarginForm.PER_UNIT, 1000))
+    _, trades = _tight_stop_trade(cfg, sizing=Sizing(SizingMode.QUANTITY, 20))
+    assert (trades[0]["qty"], trades[0]["capped"]) == (10.0, True)
+
+
+def _tight_stop_trade(cfg, **overrides):
+    data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0], [99.0, 99.5, 98.5, 99.0])
+    return _run(data, [{"time": data.index[0], "side": "long", "stop": 99.9}], cfg, **overrides)
+
+
+@pytest.mark.parametrize(
+    ("margin", "qty", "leverage_used"),
+    [(Margin(MarginForm.PERCENT, 20), 500.0, 5.0), (Margin(MarginForm.PER_UNIT, 30), 333.0, 3.33)],
+)
+def test_a_trade_over_the_margin_ceiling_is_capped_to_the_largest_affordable_size(test_asset_cfg, margin, qty, leverage_used):
+    metrics, trades = _tight_stop_trade(replace(test_asset_cfg, margin=margin))
+    assert (trades[0]["qty"], trades[0]["capped"], round(trades[0]["leverage_used"], 2)) == (qty, True, leverage_used)
+    assert add_trade_counts(metrics, trades, "all")["Capped"] == 1
+
+
+@pytest.mark.parametrize("margin", [None, Margin(MarginForm.PERCENT, 10)])
+def test_a_trade_within_the_margin_ceiling_keeps_its_size(test_asset_cfg, margin):
+    metrics, trades = _tight_stop_trade(replace(test_asset_cfg, margin=margin))
+    assert (trades[0]["qty"], trades[0]["capped"], trades[0]["leverage_used"]) == (1000.0, False, 10.0)
+    assert add_trade_counts(metrics, trades, "all")["Capped"] == 0
+
+
+def test_a_trade_capped_below_the_minimum_quantity_is_discarded_not_capped(test_asset_cfg):
+    metrics, trades = _tight_stop_trade(replace(test_asset_cfg, margin=Margin(MarginForm.PERCENT, 50), min_qty=400.0))
+    assert (trades, metrics["Discarded"], add_trade_counts(metrics, trades, "all")["Capped"]) == ([], 1, 0)
+    assert (metrics["Undersized"], metrics["Over Margin"]) == (1, 1)
+
+
+def test_partial_mode_splits_the_capped_size(test_asset_cfg):
+    _, trades = _tight_stop_trade(
+        replace(test_asset_cfg, margin=Margin(MarginForm.PERCENT, 20)), exit_mode="partial", risk_reward_ratio=2
+    )
+    assert [target["qty"] for target in trades[0]["targets"]] == [250.0, 250.0]
+    assert trades[0]["capped"]
+
+
+def test_a_partial_trade_whose_legs_fall_below_min_qty_is_counted_undersized(test_asset_cfg):
+    metrics, trades = _tight_stop_trade(test_asset_cfg, sizing=Sizing(SizingMode.QUANTITY, 1), exit_mode="partial", risk_reward_ratio=2)
+    assert (trades, metrics["Discarded"], metrics["Undersized"], metrics["Over Margin"]) == ([], 1, 1, 0)
 
 
 def test_normalize_signals_rejects_invalid_side():
@@ -60,7 +184,7 @@ def test_normalize_signals_rejects_invalid_side():
 def _run(data, signals, cfg, **overrides):
     kwargs = dict(
         strategy="test", asset="TEST", timeframe="1h", risk_reward_ratio=1, exit_mode="fixed", operation="all",
-        risk_pct=1, capital=10000, with_costs=False, asset_cfg=cfg,
+        sizing=Sizing(SizingMode.RISK, 1), capital=10000, with_costs=False, asset_cfg=cfg,
     )
     kwargs.update(overrides)
     return run_backtest(data, pd.DataFrame(signals), **kwargs)
@@ -100,7 +224,7 @@ def test_stop_trade(base_data, hourly_index, test_asset_cfg):
         risk_reward_ratio=1,
         exit_mode="fixed",
         operation="all",
-        risk_pct=1,
+        sizing=Sizing(SizingMode.RISK, 1),
         capital=10000,
         with_costs=False,
         asset_cfg=test_asset_cfg,
@@ -138,7 +262,7 @@ def test_trailing_stop(base_data, hourly_index, test_asset_cfg):
         risk_reward_ratio=2,
         exit_mode="trailing",
         operation="all",
-        risk_pct=1,
+        sizing=Sizing(SizingMode.RISK, 1),
         capital=10000,
         with_costs=False,
         asset_cfg=test_asset_cfg,
@@ -196,7 +320,7 @@ def test_partial_exit_realized_r(test_asset_cfg):
         risk_reward_ratio=3,
         exit_mode="partial",
         operation="all",
-        risk_pct=1,
+        sizing=Sizing(SizingMode.RISK, 1),
         capital=10000,
         with_costs=False,
         asset_cfg=test_asset_cfg,
@@ -231,7 +355,7 @@ def test_partial_stop_aggregation(test_asset_cfg):
         risk_reward_ratio=3,
         exit_mode="partial",
         operation="all",
-        risk_pct=1,
+        sizing=Sizing(SizingMode.RISK, 1),
         capital=10000,
         with_costs=False,
         asset_cfg=test_asset_cfg,
@@ -501,7 +625,7 @@ def test_open_trade_estimates_its_exit_at_the_taker_percentages_of_the_current_p
     data = _bars([100.0] * 4, [100.0, 111.0, 99.0, 110.0], [110.0] * 4)
     signals = [{"time": data.index[0], "side": "long", "entry": 100.0, "stop": 80.0}]
 
-    metrics, _ = _run(data, signals, percent_cost_cfg, with_costs=True, risk_reward_ratio=3, risk_pct=20, oos_cutoff=2)
+    metrics, _ = _run(data, signals, percent_cost_cfg, with_costs=True, risk_reward_ratio=3, sizing=Sizing(SizingMode.RISK, 20), oos_cutoff=2)
 
     assert (metrics["Gross"]["Return"], metrics["Net"]["Return"]) == (10.0, 7.27)
 
@@ -569,7 +693,7 @@ def test_partial_cost_accounting(test_asset_cfg, cost_asset_cfg):
         risk_reward_ratio=3,
         exit_mode="partial",
         operation="all",
-        risk_pct=1,
+        sizing=Sizing(SizingMode.RISK, 1),
         capital=10000,
         with_costs=False,
         asset_cfg=test_asset_cfg,
@@ -583,7 +707,7 @@ def test_partial_cost_accounting(test_asset_cfg, cost_asset_cfg):
         risk_reward_ratio=3,
         exit_mode="partial",
         operation="all",
-        risk_pct=1,
+        sizing=Sizing(SizingMode.RISK, 1),
         capital=10000,
         with_costs=True,
         asset_cfg=cost_asset_cfg,
@@ -604,7 +728,7 @@ def test_empty_signals(base_data, test_asset_cfg):
         risk_reward_ratio=1,
         exit_mode="fixed",
         operation="all",
-        risk_pct=1,
+        sizing=Sizing(SizingMode.RISK, 1),
         capital=10000,
         with_costs=False,
         asset_cfg=test_asset_cfg,
@@ -656,7 +780,7 @@ def test_gap_stop_fills_at_open(test_asset_cfg):
         risk_reward_ratio=3,
         exit_mode="fixed",
         operation="all",
-        risk_pct=1,
+        sizing=Sizing(SizingMode.RISK, 1),
         capital=10000,
         with_costs=False,
         asset_cfg=test_asset_cfg,
@@ -674,7 +798,7 @@ def _gap_run(cfg, gap_bar, side, stop, risk_reward_ratio, exit_mode="fixed", nex
         data,
         pd.DataFrame([{"time": idx[0], "side": side, "stop": stop}]),
         strategy="test", asset="TEST", timeframe="1h", risk_reward_ratio=risk_reward_ratio, exit_mode=exit_mode,
-        operation="all", risk_pct=1, capital=10000, with_costs=False, asset_cfg=cfg, target_fill=target_fill,
+        operation="all", sizing=Sizing(SizingMode.RISK, 1), capital=10000, with_costs=False, asset_cfg=cfg, target_fill=target_fill,
     )
     return trades[0]
 
@@ -750,7 +874,7 @@ def test_high_first_path_reaches_target_before_stop(test_asset_cfg):
         data,
         pd.DataFrame([{"time": idx[0], "side": "long", "stop": 99}]),
         strategy="test", asset="TEST", timeframe="1h", risk_reward_ratio=1, exit_mode="fixed", operation="all",
-        risk_pct=1, capital=10000, with_costs=False, asset_cfg=test_asset_cfg,
+        sizing=Sizing(SizingMode.RISK, 1), capital=10000, with_costs=False, asset_cfg=test_asset_cfg,
     )
     assert trades[0]["exit_reason"] == ExitReason.TARGET
 
@@ -765,7 +889,7 @@ def test_short_high_first_path_reaches_stop_before_target(test_asset_cfg):
         data,
         pd.DataFrame([{"time": idx[0], "side": "short", "stop": 101}]),
         strategy="test", asset="TEST", timeframe="1h", risk_reward_ratio=1, exit_mode="fixed", operation="all",
-        risk_pct=1, capital=10000, with_costs=False, asset_cfg=test_asset_cfg,
+        sizing=Sizing(SizingMode.RISK, 1), capital=10000, with_costs=False, asset_cfg=test_asset_cfg,
     )
     assert trades[0]["exit_reason"] == ExitReason.STOP
 
@@ -786,7 +910,7 @@ def test_partial_peak_and_giveback_are_position_weighted(test_asset_cfg):
         data,
         pd.DataFrame([{"time": idx[0], "side": "long", "stop": 99}]),
         strategy="test", asset="TEST", timeframe="1h", risk_reward_ratio=2, exit_mode="partial", operation="all",
-        risk_pct=1, capital=10000, with_costs=False, asset_cfg=test_asset_cfg, target_fill="touch",
+        sizing=Sizing(SizingMode.RISK, 1), capital=10000, with_costs=False, asset_cfg=test_asset_cfg, target_fill="touch",
     )
     trade = trades[0]
     assert trade["realized_r"] == 0
@@ -830,7 +954,7 @@ def test_calendar_filters_use_actual_entry_timestamp_and_count_discarded(test_as
         risk_reward_ratio=1,
         exit_mode="fixed",
         operation="all",
-        risk_pct=1,
+        sizing=Sizing(SizingMode.RISK, 1),
         capital=10_000,
         with_costs=False,
         asset_cfg=test_asset_cfg,
@@ -858,7 +982,7 @@ def test_backtest_rejects_invalid_calendar_filters(base_data, test_asset_cfg, fi
             risk_reward_ratio=1,
             exit_mode="fixed",
             operation="all",
-            risk_pct=1,
+            sizing=Sizing(SizingMode.RISK, 1),
             capital=10_000,
             with_costs=False,
             asset_cfg=test_asset_cfg,
@@ -876,7 +1000,7 @@ def test_cost_outcomes_are_paired(cost_asset_cfg):
         data,
         pd.DataFrame([{"time": idx[0], "side": "long", "stop": 99.9}]),
         strategy="test", asset="TEST", timeframe="1h", risk_reward_ratio=1, exit_mode="fixed", operation="all",
-        risk_pct=1, capital=10000, with_costs=True, asset_cfg=cost_asset_cfg,
+        sizing=Sizing(SizingMode.RISK, 1), capital=10000, with_costs=True, asset_cfg=cost_asset_cfg,
     )
     assert trades[0]["net_pnl"] == pytest.approx(-300.0)
     assert trades[0]["net_realized_r"] == pytest.approx(-3.0)
@@ -895,7 +1019,7 @@ def test_first_bar_return_includes_starting_capital(test_asset_cfg):
         data,
         pd.DataFrame([{"time": idx[0] - pd.Timedelta(hours=1), "side": "long", "stop": 99}]),
         strategy="test", asset="TEST", timeframe="1h", risk_reward_ratio=1, exit_mode="fixed", operation="all",
-        risk_pct=1, capital=10000, with_costs=False, asset_cfg=test_asset_cfg,
+        sizing=Sizing(SizingMode.RISK, 1), capital=10000, with_costs=False, asset_cfg=test_asset_cfg,
     )
     assert metrics["Return"] == 1
 
@@ -932,6 +1056,7 @@ def test_result_columns_follow_operation_and_session():
     assert "Long" in result_columns("all")
     assert "Long" not in result_columns("long_only")
     assert "Discarded" in result_columns("all")
+    assert result_columns("all")[result_columns("all").index("Discarded") + 1] == "Capped"
     assert "Unresolved" not in result_columns("all")
 
 
@@ -987,6 +1112,34 @@ def test_quantity_below_minimum_is_discarded(test_asset_cfg):
     below, trades = _run(data, signals, replace(test_asset_cfg, min_qty=101.0))
     assert ([t["qty"] for t in traded], at_min["Discarded"]) == ([100.0], 0)
     assert (trades, below["Discarded"]) == ([], 1)
+
+
+@pytest.mark.parametrize("stop_bar", [[100.0, 100.5, 98.5, 99.0], [98.0, 98.5, 97.5, 98.0]], ids=["to_zero", "below_zero"])
+def test_signals_after_a_wipe_out_are_discarded(test_asset_cfg, stop_bar):
+    flat = [100.0, 100.0, 100.0, 100.0]
+    data = _bars(flat, flat, stop_bar, flat, flat, flat)
+    signals = [{"time": data.index[i], "side": "long", "stop": 99.0} for i in (0, 3, 4)]
+    metrics, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 100))
+    assert [t["exit_i"] for t in trades] == [2]
+    assert metrics["Discarded"] == 2
+    assert metrics["Wiped Out"] == data.index[2]
+
+
+def test_a_split_run_reports_its_wipe_out(test_asset_cfg):
+    flat = [100.0, 100.0, 100.0, 100.0]
+    data = _bars(flat, flat, [100.0, 100.5, 98.5, 99.0], flat, flat, flat)
+    signals = [{"time": data.index[i], "side": "long", "stop": 99.0} for i in (0, 3)]
+    metrics, _ = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 100), oos_cutoff=4)
+    assert (metrics["Wiped Out"], metrics["Undersized"], metrics["Over Margin"]) == (data.index[2], 0, 0)
+
+
+def test_a_variant_that_keeps_positive_equity_is_not_wiped_out(test_asset_cfg):
+    flat = [100.0, 100.0, 100.0, 100.0]
+    data = _bars(flat, flat, [100.0, 100.5, 98.5, 99.0], flat, flat, flat)
+    signals = [{"time": data.index[i], "side": "long", "stop": 99.0} for i in (0, 3)]
+    metrics, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 99))
+    assert len(trades) == 2
+    assert metrics["Wiped Out"] is None
 
 
 def test_signal_while_trade_is_open_is_discarded(test_asset_cfg):
@@ -1064,7 +1217,7 @@ def test_max_trades_caps_closed_trades(test_asset_cfg):
         risk_reward_ratio=1,
         exit_mode="fixed",
         operation="all",
-        risk_pct=1,
+        sizing=Sizing(SizingMode.RISK, 1),
         capital=10000,
         with_costs=False,
         asset_cfg=test_asset_cfg,
@@ -1101,7 +1254,7 @@ def test_max_trades_none_runs_all(test_asset_cfg):
         risk_reward_ratio=1,
         exit_mode="fixed",
         operation="all",
-        risk_pct=1,
+        sizing=Sizing(SizingMode.RISK, 1),
         capital=10000,
         with_costs=False,
         asset_cfg=test_asset_cfg,
@@ -1121,7 +1274,7 @@ def test_max_trades_rejects_nonpositive_values(base_data, test_asset_cfg, max_tr
             risk_reward_ratio=1,
             exit_mode="fixed",
             operation="all",
-            risk_pct=1,
+            sizing=Sizing(SizingMode.RISK, 1),
             capital=10000,
             with_costs=False,
             asset_cfg=test_asset_cfg,
@@ -1150,7 +1303,7 @@ def _two_winning_close_entries(cfg):
     )
     return run_backtest(
         data, signals, strategy="test", asset="TEST", timeframe="1h", risk_reward_ratio=1, exit_mode="fixed",
-        operation="all", risk_pct=1, capital=10000, with_costs=False, asset_cfg=cfg,
+        operation="all", sizing=Sizing(SizingMode.RISK, 1), capital=10000, with_costs=False, asset_cfg=cfg,
     )
 
 
@@ -1181,7 +1334,7 @@ def test_open_trade_drawdown_is_marked_to_market(test_asset_cfg):
     signals = pd.DataFrame([{"time": idx[0], "side": "long", "entry": 100.0, "stop": 99.0}])
     metrics, trades = run_backtest(
         data, signals, strategy="test", asset="TEST", timeframe="1h", risk_reward_ratio=1, exit_mode="fixed",
-        operation="all", risk_pct=1, capital=10000, with_costs=False, asset_cfg=test_asset_cfg,
+        operation="all", sizing=Sizing(SizingMode.RISK, 1), capital=10000, with_costs=False, asset_cfg=test_asset_cfg,
     )
 
     assert (trades[0]["exit_i"], trades[0]["exit_reason"]) == (2, ExitReason.TARGET)
@@ -1196,7 +1349,7 @@ def mnq_like_cfg(test_asset_cfg):
 def min_risk_run(data, signals, cfg):
     return run_backtest(
         data, signals, strategy="test", asset="MNQ", timeframe="1m", risk_reward_ratio=2, exit_mode="fixed",
-        operation="all", risk_pct=1, capital=10000, with_costs=False, asset_cfg=cfg,
+        operation="all", sizing=Sizing(SizingMode.RISK, 1), capital=10000, with_costs=False, asset_cfg=cfg,
     )
 
 

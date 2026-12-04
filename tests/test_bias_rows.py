@@ -14,6 +14,7 @@ from tester_framework.analytics import decode_analytics
 from tester_framework.bias_methods import FLAT, LONG, SHORT
 from tester_framework.costs import DataSpread, Financing, Swap
 from tester_framework.financing import FinancingSchedule, swap_schedule
+from tester_framework.models import Sizing, SizingMode
 from tester_framework.sessions import parse_sessions
 from tests.asset_costs import fixed_costs
 
@@ -84,7 +85,7 @@ def run_batch(monkeypatch, tmp_path, five_minute_cfg):
             "timeframe": "5m",
             "low_timeframe": "5m",
             "operation": "all",
-            "risk_pct": 1,
+            "sizing": Sizing(SizingMode.RISK, 1),
             "capital": 10_000,
             "with_costs": False,
             "time_period": "1d",

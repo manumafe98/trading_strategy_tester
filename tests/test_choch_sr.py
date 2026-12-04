@@ -23,6 +23,7 @@ from tests.choch_sr_bars import (
     two_channel_setup,
 )
 from tester_framework.backtest import run_backtest
+from tester_framework.models import Sizing, SizingMode
 from tester_framework.sessions import parse_sessions
 from tester_framework.strategy_loader import load_strategy
 from tester_framework.strategy_params import expand_strategy_params, strategy_param_values
@@ -222,7 +223,7 @@ def test_trade_chart_shows_the_channel_touch_choch_and_stop_swing(test_asset_cfg
     signals = run(df, stop_source=stop_source)
     _, (trade,) = run_backtest(
         df, signals, strategy="choch_sr", asset="TEST", timeframe="1h", risk_reward_ratio=1, exit_mode="fixed",
-        operation="all", risk_pct=1, capital=10_000, with_costs=False,
+        operation="all", sizing=Sizing(SizingMode.RISK, 1), capital=10_000, with_costs=False,
         asset_cfg=dataclasses.replace(test_asset_cfg, tick_size=0.01),
     )
     fig = go.Figure()
@@ -337,7 +338,7 @@ def test_entry_mode_break_needs_a_wick_one_tick_beyond_the_swing():
 def backtest(df, signals, asset_cfg):
     return run_backtest(
         df, signals, strategy="choch_sr", asset="TEST", timeframe="1h", risk_reward_ratio=1, exit_mode="fixed",
-        operation="all", risk_pct=1, capital=10_000, with_costs=False,
+        operation="all", sizing=Sizing(SizingMode.RISK, 1), capital=10_000, with_costs=False,
         asset_cfg=dataclasses.replace(asset_cfg, tick_size=0.01),
     )
 

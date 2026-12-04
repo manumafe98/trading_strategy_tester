@@ -7,6 +7,7 @@ from enum import StrEnum
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .costs import AssetCosts
+from .utils import decimal_places
 
 
 class Side(StrEnum):
@@ -35,6 +36,41 @@ class IntrabarRule(StrEnum):
     STOP_FIRST = "stop_first"
 
 
+QTY_STEP_TOLERANCE = 1e-9
+
+
+class MarginForm(StrEnum):
+    PERCENT = "percent"
+    PER_UNIT = "per_unit"
+
+
+@dataclass(frozen=True)
+class Margin:
+    form: MarginForm
+    value: float
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "form", MarginForm(self.form))
+        value = self.value
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            raise ValueError(f"margin {self.form} must be finite and positive")
+        if self.form == MarginForm.PERCENT and value > 100:
+            raise ValueError("margin percent must not exceed 100")
+        object.__setattr__(self, "value", float(value))
+
+    @classmethod
+    def from_config(cls, raw: object) -> Margin:
+        if not isinstance(raw, dict) or len(raw) != 1 or not set(raw) <= set(MarginForm):
+            raise ValueError(f"margin must be an object with exactly one of: {', '.join(MarginForm)}")
+        [(form, value)] = raw.items()
+        return cls(form, value)
+
+    def needed(self, qty: float, fill_price: float, point_value: float) -> float:
+        if self.form == MarginForm.PERCENT:
+            return qty * fill_price * point_value * self.value / 100
+        return qty * self.value
+
+
 @dataclass(frozen=True)
 class AssetConfig:
     point_value: float
@@ -47,6 +83,7 @@ class AssetConfig:
     session_start: str
     bars_per_year: dict[str, int]
     pip_size: float | None = None
+    margin: Margin | None = None
 
     def __post_init__(self) -> None:
         if self.pip_size is None:
@@ -73,6 +110,65 @@ class AssetConfig:
             time.fromisoformat(self.session_start)
         except ValueError:
             raise ValueError(f"Invalid session_start: {self.session_start}") from None
+
+    def rounded_qty(self, qty: float) -> float:
+        return round(math.floor(qty / self.qty_step + QTY_STEP_TOLERANCE) * self.qty_step, decimal_places(self.qty_step))
+
+    def margin_capped_qty(self, qty: float, equity: float, fill_price: float) -> float:
+        if self.margin is None or self.margin.needed(qty, fill_price, self.point_value) <= equity:
+            return qty
+        return self.rounded_qty(equity / self.margin.needed(1.0, fill_price, self.point_value))
+
+
+class SizingMode(StrEnum):
+    RISK = "risk"
+    LEVERAGE = "leverage"
+    QUANTITY = "quantity"
+
+
+DEFAULT_SIZING_VALUE = 1.0
+SIZING_UNITS = {SizingMode.RISK: "%", SizingMode.LEVERAGE: "x", SizingMode.QUANTITY: ""}
+SIZING_DEFAULTS = {SizingMode.RISK: DEFAULT_SIZING_VALUE, SizingMode.LEVERAGE: DEFAULT_SIZING_VALUE}
+
+
+@dataclass(frozen=True)
+class Sizing:
+    mode: SizingMode
+    value: float
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "mode", SizingMode(self.mode))
+        if isinstance(self.value, bool) or not math.isfinite(self.value) or self.value <= 0:
+            raise ValueError(f"--{self.mode} must be finite and positive")
+
+    def __str__(self) -> str:
+        return f"{self.mode.title()} {self.amount()}"
+
+    def amount(self) -> str:
+        return f"{self.value:.12g}{SIZING_UNITS[self.mode]}"
+
+    def qty(self, equity: float, fill_price: float, risk_points: float, asset_cfg: AssetConfig) -> float:
+        if self.mode == SizingMode.QUANTITY:
+            return self.value
+        if self.mode == SizingMode.LEVERAGE:
+            return asset_cfg.rounded_qty(equity * self.value / (fill_price * asset_cfg.point_value))
+        return asset_cfg.rounded_qty((equity * self.value / 100) / (risk_points * asset_cfg.point_value))
+
+    def validate(self, asset: str, asset_cfg: AssetConfig) -> None:
+        if self.mode != SizingMode.QUANTITY:
+            return
+        if self.value < asset_cfg.min_qty:
+            raise ValueError(f"--quantity {self.value:.12g} for {asset} is below its min_qty {asset_cfg.min_qty:.12g}")
+        steps = self.value / asset_cfg.qty_step
+        if abs(steps - round(steps)) > QTY_STEP_TOLERANCE * steps:
+            raise ValueError(f"--quantity {self.value:.12g} for {asset} is not a multiple of its qty_step {asset_cfg.qty_step:.12g}")
+
+    def hook_params(self) -> dict[str, object]:
+        return {
+            "sizing_mode": self.mode.value,
+            "sizing_value": self.value,
+            "risk_pct": self.value if self.mode == SizingMode.RISK else None,
+        }
 
 
 STOP_DISTANCE_UNITS = ("%", "pips")
@@ -136,4 +232,8 @@ class StopDistanceLimits:
         )
 
 
-__all__ = ["OPERATIONS", "AssetConfig", "ExitReason", "IntrabarRule", "Side", "StopDistanceLimits", "TargetFill", "distance_in_price"]
+__all__ = [
+    "DEFAULT_SIZING_VALUE", "OPERATIONS", "SIZING_DEFAULTS", "SIZING_UNITS", "AssetConfig", "ExitReason", "IntrabarRule", "Margin", "MarginForm", "Side", "Sizing", "SizingMode",
+    "StopDistanceLimits", "TargetFill",
+    "distance_in_price",
+]

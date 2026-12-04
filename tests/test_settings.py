@@ -6,6 +6,7 @@ import pytest
 
 from tester_framework import settings
 from tester_framework.costs import AssetCosts, CashPerUnit, DataSpread, Financing, Percent, Points, Swap, TakerMakerPercent
+from tester_framework.models import Margin, MarginForm
 from tester_framework.settings import TIMEFRAMES, load_assets
 from tests.asset_costs import fixed_costs, percent_costs
 
@@ -170,3 +171,44 @@ def test_load_assets_accepts_swap(load_mnq_costs):
 def test_load_assets_accepts_a_bid_ask_spread(load_mnq_costs):
     assert load_mnq_costs(MNQ_COSTS | {"spread": "bid_ask"}).uses_bid_ask
     assert not load_mnq_costs(MNQ_COSTS).uses_bid_ask
+
+
+@pytest.fixture
+def load_mnq_margin(tmp_path, monkeypatch):
+    raw = raw_assets()["MNQ"]
+
+    def load(margin):
+        (tmp_path / "assets.json").write_text(json.dumps({"MNQ": raw | {"margin": margin}}), encoding="utf-8")
+        monkeypatch.setattr(settings, "CONFIG_DIR", tmp_path)
+        return load_assets()["MNQ"].margin
+
+    return load
+
+
+def test_configured_assets_have_no_margin():
+    assert all(asset.margin is None for asset in load_assets().values())
+
+
+@pytest.mark.parametrize(
+    ("margin", "expected"),
+    [
+        ({"percent": 5}, Margin(MarginForm.PERCENT, 5.0)),
+        ({"percent": 100}, Margin(MarginForm.PERCENT, 100.0)),
+        ({"per_unit": 1800.5}, Margin(MarginForm.PER_UNIT, 1800.5)),
+    ],
+)
+def test_load_assets_accepts_both_margin_forms(load_mnq_margin, margin, expected):
+    assert load_mnq_margin(margin) == expected
+
+
+@pytest.mark.parametrize(
+    "margin",
+    [
+        {"percent": 5, "per_unit": 100}, {}, {"cash": 5}, {"percent": 5, "cash": 5}, None, 5, [5],
+        {"percent": 0}, {"percent": -1}, {"percent": 100.01}, {"percent": float("nan")}, {"percent": True}, {"percent": "5"},
+        {"per_unit": 0}, {"per_unit": -5}, {"per_unit": float("inf")}, {"per_unit": None},
+    ],
+)
+def test_load_assets_fails_on_a_malformed_margin(load_mnq_margin, margin):
+    with pytest.raises(ValueError, match="MNQ invalid asset config: margin"):
+        load_mnq_margin(margin)

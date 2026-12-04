@@ -15,7 +15,7 @@ SPLIT = {
 }
 
 COUNTS = {
-    "Trades": 40, "W": 12, "BE": 8, "L": 20, "Win Rate": 37.5, "Expectancy R": 0.25, "Avg Duration": "0 days 01:00:00", "Discarded": 3,
+    "Trades": 40, "W": 12, "BE": 8, "L": 20, "Win Rate": 37.5, "Expectancy R": 0.25, "Avg Duration": "0 days 01:00:00", "Discarded": 3, "Capped": 2,
     "Long": 21, "Short": 19,
 }
 
@@ -55,20 +55,20 @@ def run_columns(results_page):
 def test_columns_follow_one_order_and_leave_out_the_ones_a_run_lacks(run_columns):
     with_split_and_costs = run_columns(split=True, with_costs=True)
     assert [name.removesuffix(" Gross / Net") for name in with_split_and_costs] == [
-        "Variant", "Selected", "IS Rank", "Trades", "Win Rate", "Expectancy R", "Return", "Max DD", "Sharpe", "Return / DD",
+        "Variant", "Selected", "IS Rank", "Trades", "Capped", "Win Rate", "Expectancy R", "Return", "Max DD", "Sharpe", "Return / DD",
         "Profit Factor", "Break-even Cost Multiplier", "Estimated Ask", "OOS Trades", "OOS Return", "OOS Max DD", "OOS Sharpe",
         "OOS Return / DD", "OOS Profit Factor", "OOS Rank", "WFE", "Spanning",
     ]
     assert run_columns(split=True) == [
-        "Variant", "Selected", "IS Rank", "Trades", "Win Rate", "Expectancy R", "Return", "Max DD", "Sharpe", "Return / DD",
+        "Variant", "Selected", "IS Rank", "Trades", "Capped", "Win Rate", "Expectancy R", "Return", "Max DD", "Sharpe", "Return / DD",
         "Profit Factor", "OOS Trades", "OOS Return", "OOS Max DD", "OOS Sharpe", "OOS Return / DD", "OOS Profit Factor", "OOS Rank", "WFE",
         "Spanning",
     ]
     assert run_columns(with_costs=True) == [
-        "Variant", "Trades", "Win Rate Gross / Net", "Expectancy R Gross / Net", "Return Gross / Net", "Max DD Gross / Net",
+        "Variant", "Trades", "Capped", "Win Rate Gross / Net", "Expectancy R Gross / Net", "Return Gross / Net", "Max DD Gross / Net",
         "Sharpe Gross / Net", "Return / DD Gross / Net", "Profit Factor Gross / Net", "Break-even Cost Multiplier", "Estimated Ask",
     ]
-    assert run_columns() == ["Variant", "Trades", "Win Rate", "Expectancy R", "Return", "Max DD", "Sharpe", "Return / DD", "Profit Factor"]
+    assert run_columns() == ["Variant", "Trades", "Capped", "Win Rate", "Expectancy R", "Return", "Max DD", "Sharpe", "Return / DD", "Profit Factor"]
 
 
 def test_essential_keeps_the_same_columns_in_the_header_and_in_every_row(results_page):
@@ -93,6 +93,7 @@ def test_trades_win_rate_and_expectancy_show_their_values(results_page):
     page = results_page(COUNTS | {"Expectancy R": -0.126}, COUNTS | {"Win Rate": 50.0, "Expectancy R": 0.1})
 
     assert texts(page, "Trades") == ["40", "40"]
+    assert texts(page, "Capped") == ["2", "2"]
     assert texts(page, "Win Rate") == ["37.50%", "50.00%"]
     assert texts(page, "Expectancy R") == ["-0.13R", "+0.10R"]
     assert sort_values(page, "Expectancy R") == ["-0.126", "0.1"]

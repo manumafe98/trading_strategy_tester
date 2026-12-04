@@ -10,7 +10,7 @@ sys.path.insert(0, str(REPO))
 from strategy import choch_sr  # noqa: E402
 from tester_framework.backtest import run_backtest  # noqa: E402
 from tester_framework.data import load_data  # noqa: E402
-from tester_framework.models import IntrabarRule, TargetFill  # noqa: E402
+from tester_framework.models import IntrabarRule, Sizing, SizingMode, TargetFill  # noqa: E402
 from tester_framework.settings import load_assets  # noqa: E402
 
 WINDOW_START = pd.Timestamp("2026-05-10 22:00")
@@ -31,7 +31,7 @@ params = {**choch_sr.PARAMS, "tick_size": cfg.tick_size, "pip_size": cfg.pip_siz
 signals = choch_sr.generate_signals(data, "MGC", "15m", params)
 _, trades = run_backtest(
     data, signals, asset="MGC", timeframe="15m", strategy="choch_sr", risk_reward_ratio=2, exit_mode="fixed",
-    operation="all", risk_pct=1, capital=10_000, with_costs=False, asset_cfg=cfg, low_timeframe="1m",
+    operation="all", sizing=Sizing(SizingMode.RISK, 1), capital=10_000, with_costs=False, asset_cfg=cfg, low_timeframe="1m",
     target_fill=TargetFill.TOUCH, intrabar=IntrabarRule.PATH,
 )
 ours = pd.DataFrame(

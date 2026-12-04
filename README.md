@@ -174,25 +174,25 @@ The output:
 Multiple values are comma-separated, without spaces:
 
 ```bash
-"$PY" -m tester_framework --strategies ema50 --asset MGC,MNQ --high_timeframe 1h,30m --risk_reward_ratio 1,2
-"$PY" -m tester_framework --strategies orb_candle,orb_fvg,orb_combined --asset MNQ --high_timeframe 5m --sessions ny=09:30-12:00 --risk_reward_ratio 2 --with_costs
+"$PY" -m tester_framework --strategies ema50 --asset MGC,MNQ --high_timeframe 1h,30m --risk_reward_ratio 1,2 --risk 1
+"$PY" -m tester_framework --strategies orb_candle,orb_fvg,orb_combined --asset MNQ --high_timeframe 5m --sessions ny=09:30-12:00 --risk_reward_ratio 2 --with_costs --risk 1
 ```
 
-`--strategies` accepts a comma-separated list of strategy modules. Each strategy runs independently with its own signal generation; the console table has a `Strategy` column for side-by-side comparison, and the results page names each variant in one Variant column that links to its variant page. The results table scrolls inside its own box, with its header and the Variant column fixed and the sideways scrollbar on top. Click a header to sort by it: highest first, except Max DD and the rank columns, and a second click reverses. The Columns switch above the table starts on All; Essential hides every column but Variant, Selected, IS Rank, Trades, Win Rate, Expectancy R, Return, Max DD, Return / DD, OOS Trades, OOS Return, OOS Return / DD and OOS Rank, and keeps the row order. Empty and `N/A` values sort last, as do the statistics of a variant without trades and the out-of-sample statistics of a variant without `OOS Trades`. Menus above the table filter the variants and work together with sorting: strategy, asset, high and low timeframe, session window, RR, exit mode, stop distance limits, risk, Selected, and each strategy parameter that differs between variants. A menu appears only when it has at least two values. `None` matches the variants without stop distance limits, or whose strategy lacks the parameter. Each asset/timeframe/RR/exit/strategy variant runs in parallel up to the machine's logical CPU count. Use `--workers 1` for a sequential comparison or a smaller positive value to limit CPU usage. The command prints total elapsed time after writing the result report.
+`--strategies` accepts a comma-separated list of strategy modules. Each strategy runs independently with its own signal generation; the console table has a `Strategy` column for side-by-side comparison, and the results page names each variant in one Variant column that links to its variant page. The results table scrolls inside its own box, with its header and the Variant column fixed and the sideways scrollbar on top. Click a header to sort by it: highest first, except Max DD and the rank columns, and a second click reverses. The Columns switch above the table starts on All; Essential hides every column but Variant, Selected, IS Rank, Trades, Win Rate, Expectancy R, Return, Max DD, Return / DD, OOS Trades, OOS Return, OOS Return / DD and OOS Rank, and keeps the row order. Empty and `N/A` values sort last, as do the statistics of a variant without trades and the out-of-sample statistics of a variant without `OOS Trades`. Menus above the table filter the variants and work together with sorting: strategy, asset, high and low timeframe, session window, RR, exit mode, stop distance limits, sizing, Selected, and each strategy parameter that differs between variants. A menu appears only when it has at least two values. `None` matches the variants without stop distance limits, or whose strategy lacks the parameter. Each asset/timeframe/RR/exit/strategy variant runs in parallel up to the machine's logical CPU count. Use `--workers 1` for a sequential comparison or a smaller positive value to limit CPU usage. The command prints total elapsed time after writing the result report.
 
 For quick diagnostic samples, `--max_trades N` stops each variant after its first N closed trades and records the cap in the result report. These truncated metrics are not a substitute for a full strategy study. `--trade_html N` keeps the full backtest but writes only the first N trade charts per variant; `--trade_html 0` keeps the result report and trade ledger without chart files.
 
 ```bash
-"$PY" -m tester_framework --strategies orb_candle,orb_fvg,orb_combined --asset MNQ --high_timeframe 5m --sessions ny=09:30-12:00 --time_period 5d --max_trades 3 --trade_html 0 --workers 1
+"$PY" -m tester_framework --strategies orb_candle,orb_fvg,orb_combined --asset MNQ --high_timeframe 5m --sessions ny=09:30-12:00 --time_period 5d --max_trades 3 --trade_html 0 --workers 1 --risk 1
 ```
 
 Use all configured assets by omitting `--asset`; use the default timeframe list by omitting `--high_timeframe`:
 
 ```bash
-"$PY" -m tester_framework --strategies ema50 --risk_reward_ratio 1
-"$PY" -m tester_framework --strategies ema50 --risk_reward_ratio 2 --exit_mode trailing
-"$PY" -m tester_framework --strategies ema50 --risk_reward_ratio 2,3 --exit_mode fixed,partial
-"$PY" -m tester_framework --strategies ema50 --risk_reward_ratio 1,2,3 --exit_mode all
+"$PY" -m tester_framework --strategies ema50 --risk_reward_ratio 1 --risk 1
+"$PY" -m tester_framework --strategies ema50 --risk_reward_ratio 2 --exit_mode trailing --risk 1
+"$PY" -m tester_framework --strategies ema50 --risk_reward_ratio 2,3 --exit_mode fixed,partial --risk 1
+"$PY" -m tester_framework --strategies ema50 --risk_reward_ratio 1,2,3 --exit_mode all --risk 1
 ```
 
 `--exit_mode all` runs fixed, trailing, and partial variants independently. Partial mode splits the position across whole-R targets and the configured final target; for example, 2.5R exits equal tranches at 1R and 2.5R. Partial mode is skipped below 2R, and trailing mode is skipped at or below 1R where it would duplicate fixed behavior.
@@ -200,28 +200,36 @@ Use all configured assets by omitting `--asset`; use the default timeframe list 
 Long-only or short-only runs hide the console table's long/short split columns because the operation already explains the side:
 
 ```bash
-"$PY" -m tester_framework --strategies ema50 --asset MGC --operation long_only
-"$PY" -m tester_framework --strategies ema50 --asset MGC --operation short_only
+"$PY" -m tester_framework --strategies ema50 --asset MGC --operation long_only --risk 1
+"$PY" -m tester_framework --strategies ema50 --asset MGC --operation short_only --risk 1
 ```
 
-Risk can be global or per asset:
+A run sizes its trades in one sizing mode, set by its flag. Each flag takes a global value, case-insensitive `ASSET=` tags, or both; an untagged asset takes the global value, or 1 in risk and leverage mode:
 
 ```bash
 "$PY" -m tester_framework --strategies ema50 --asset MGC,MNQ --risk 1
 "$PY" -m tester_framework --strategies ema50 --asset MGC,MNQ --risk MGC=1,MNQ=0.5
+"$PY" -m tester_framework --strategies ema50 --asset MGC,EURUSD --leverage 2,EURUSD=10
+"$PY" -m tester_framework --strategies ema50 --asset MNQ,EURUSD --quantity MNQ=1,EURUSD=10000
 ```
 
-Sizing is fixed-fractional: the risk percentage is applied to current net equity, so wins and losses compound. It measures entry-to-stop price risk; costs are recorded separately on each trade and can make the net loss exceed the configured percentage. Only one position can be open per asset/timeframe, so overlapping signals are discarded.
+- `--risk P` sizes each trade so that its stop loses `P`% of net equity: `equity × P / 100 / (R × point_value)`.
+- `--leverage L` sizes each trade so that its position is worth `L ×` net equity: `equity × L / (raw fill price × point_value)`. The loss at the stop is `L ×` the stop distance in percent. `L` may be below 1.
+- `--quantity N` trades `N` in the asset's own unit (contracts, FX units, BTC) on every trade, whatever the equity. The loss at the stop is `R × N × point_value`. Every asset in the run needs a value, from a tag or the global one, and `N` must be at least the asset's `min_qty` and a multiple of its `qty_step` within a 1e-9 relative tolerance.
+
+With no sizing flag a run uses leverage 1: a position worth the account. Passing two or more sizing flags fails before data loads, as does a zero, negative or non-finite value, a tag naming an asset that isn't in the run, or a quantity that breaks the rules above; a flag given as an empty string counts as given. Net equity is the realised net equity at the fill, so risk and leverage sizes compound with wins and losses. Their size is rounded down to `qty_step`; a size below `min_qty` discards the signal and counts it in `Discarded`, and a variant with such discards prints one console warning naming the variant, with its sizing, and the count. It suggests `--leverage` or `--capital`, and `--quantity` too for an asset whose `min_qty` is a whole unit; when the margin check shrank every such signal below `min_qty`, it suggests only `--capital`. Futures need care in leverage mode: one MNQ contract is worth about $42k, so at $10k and leverage 1 every MNQ signal is discarded, and `--quantity MNQ=1` is the usual fix. The variant label names the sizing (`Risk 1%`, `Leverage 2x`, `Quantity 1`), the results page shows it with each variant, or above the table when every variant has the same, with a Sizing filter, and the run notes list the flag's value. R is still measured from entry to stop in every mode; costs are recorded separately on each trade and can make the net loss exceed the risk percentage. Only one position can be open per asset/timeframe, so overlapping signals are discarded.
 
 Every asset in `config/assets.json` must define `min_risk_ticks` (4 for MNQ, MES and MGC; 1 for EURUSD, GBPUSD and BTCUSDT); a missing value fails at config load. For every strategy, a signal whose entry-to-stop distance, after the stop is rounded to the tick, is below `min_risk_ticks` × tick size is discarded and counted in `Discarded`. A distance exactly at the minimum is traded. This stops one-tick stops from producing huge positions and absurd R.
+
+An asset in `config/assets.json` may declare a margin, as a percent of position value, `"margin": {"percent": 3.33}` (more than 0, at most 100), or as cash per unit in the account currency, `"margin": {"per_unit": 1800}` (more than 0). Anything else, both keys, no key, an unknown key or a bad number, fails at config load naming the asset. No asset declares one yet, and an asset without a margin gets no check. At entry the margin a size needs is size × raw fill price × `point_value` × percent / 100, or size × `per_unit`. When the size, rounded down to `qty_step`, needs more margin than net equity at the fill, it shrinks to the largest multiple of `qty_step` whose margin fits, and the trade is Capped. A size that shrinks below `min_qty` is discarded and counted in `Discarded`, and is not Capped. Partial mode splits the final size. There are no margin calls: the check runs once, at entry ([ADR 0010](docs/adr/0010-margin-shrinks-at-entry-and-leverage-1-is-the-default.md); background in [`docs/research/leverage.md`](docs/research/leverage.md)). A `Capped` column after `Discarded` in the console, and after `Trades` on the results page (outside Essential), counts the Capped trades, in sample with a split, like `Trades`. Each trade records its leverage used, final size × raw fill price × `point_value` ÷ net equity at the fill, and the variant page's trade table shows it to two decimals beside a Capped mark.
 
 `--stop_distance` sets stop distance limits for any strategy: the smallest and largest R a variant accepts. It takes a comma list of ranges with the unit written on each one, and each range runs as its own variant next to RR and exit mode:
 
 ```bash
-"$PY" -m tester_framework --strategies orb_candle --asset MGC --sessions ny --stop_distance 0.1-0.5%,0.2-0.6%
+"$PY" -m tester_framework --strategies orb_candle --asset MGC --sessions ny --stop_distance 0.1-0.5%,0.2-0.6% --risk 1
 "$PY" -m tester_framework --strategies ema50 --asset EURUSD --stop_distance 5-20pips
-"$PY" -m tester_framework --strategies ema50 --asset MGC --stop_distance 0.2%+,0-0.5%
-"$PY" -m tester_framework --strategies ema50 --asset MGC,EURUSD,MNQ --stop_distance MGC=0.1-0.5%,MGC=0.2-0.6%,EURUSD=5-20pips,0.1-0.4%
+"$PY" -m tester_framework --strategies ema50 --asset MGC --stop_distance 0.2%+,0-0.5% --risk 1
+"$PY" -m tester_framework --strategies ema50 --asset MGC,EURUSD,MNQ --stop_distance MGC=0.1-0.5%,MGC=0.2-0.6%,EURUSD=5-20pips,0.1-0.4% --risk 1
 ```
 
 Any value can carry a case-insensitive `ASSET=` tag, so each asset gets its own ranges and units. An asset runs the values tagged for it; with none tagged for it, the untagged values; with neither, one variant with no limits and a blank `Stop Distance`. In the last example MGC runs two ranges, EURUSD one, and MNQ `0.1-0.4%`. A tag naming an asset that isn't in the run fails before data loads, as with `--risk`.
@@ -321,18 +329,18 @@ The result header (console and results page) also shows, for each strategy and a
 The variant page of IS Rank 1 of each strategy and asset, and no other, has an "Out-of-sample quarters" table: one row per calendar quarter of the out-of-sample period, by market session in the asset's session timezone. Return is compounded from the equity curve within the quarter, which marks open trades at each bar's close, so the quarters compound to OOS Return and a trade open across a quarter end splits its P&L between the two quarters. Trades and expectancy count the trades entered in the quarter, so a trade that exits in the next quarter counts in the one it entered, and a spanning trade counts in none; a quarter without trades shows a blank expectancy. With `--with_costs` all three are net. A quarter is marked partial when the in-sample period ends inside it, or, for the last quarter, when the data ends before a later day of the quarter that falls on a weekday some market session of the asset starts on; a holiday at the end of a quarter can mark a complete one partial. IS Rank 1 can be below the trade floor, so it gets the table even when it is not `Selected`.
 
 ```bash
-"$PY" -m tester_framework --strategies ema50 --asset MGC --high_timeframe 1h --time_period 2021 --oos_start 2021-07-01 --with_costs
+"$PY" -m tester_framework --strategies ema50 --asset MGC --high_timeframe 1h --time_period 2021 --oos_start 2021-07-01 --with_costs --risk 1
 ```
 
-A trade still open on the last bar of the loaded data closes at that bar's close with exit reason `end`, after any partial fills it already banked; costs apply as for any exit, and it counts like any other trade. Signals skipped due to invalid stops, bad entries, a close entry on the last bar, a stop entry whose bar never reaches its level, minimum risk, overlap, a setup time before the first high-timeframe bar after the previous exit, a fill in the 60 minutes before a roll or across one, R outside the stop distance limits, or minimum-quantity filters are reported in `Discarded`.
+A trade still open on the last bar of the loaded data closes at that bar's close with exit reason `end`, after any partial fills it already banked; costs apply as for any exit, and it counts like any other trade. Signals skipped due to invalid stops, bad entries, a close entry on the last bar, a stop entry whose bar never reaches its level, minimum risk, overlap, a setup time before the first high-timeframe bar after the previous exit, a fill in the 60 minutes before a roll or across one, R outside the stop distance limits, or minimum-quantity filters are reported in `Discarded`. Once a closed trade leaves net equity at or below zero, the account is wiped out: every later signal of that variant is discarded and counted in `Discarded`, and the run notes name the variant and that trade's exit time.
 
 ### Bias comparison
 
 `--bias METHOD,...` also backtests each variant on the signals in each relation to a bias, to show whether taking only the signals that agree with the bias helps it. It takes a comma list of the methods below, or `all`; duplicates are dropped, the order is kept, and an unknown method fails before data loads. It is off by default. It adds no variants: the normal results, ranking, Selected, Tried and `--max_variants` stay the same, and strategies never see the bias. No reference script in `pine_scripts_examples/` has a bias, so there is nothing to compare it with. See `docs/adr/0008-engine-owned-bias-compared-by-simulation.md`.
 
 ```bash
-"$PY" -m tester_framework --strategies ema50 --asset MGC --high_timeframe 1h --time_period 2021-2024 --oos_start 2023-01-01 --bias all --with_costs
-"$PY" -m tester_framework --strategies orb_candle --asset MNQ --high_timeframe 15m --sessions ny --bias close_ema50,vote
+"$PY" -m tester_framework --strategies ema50 --asset MGC --high_timeframe 1h --time_period 2021-2024 --oos_start 2023-01-01 --bias all --with_costs --risk 1
+"$PY" -m tester_framework --strategies orb_candle --asset MNQ --high_timeframe 15m --sessions ny --bias close_ema50,vote --risk 1
 ```
 
 The bias timeframes follow the variant's high timeframe:
@@ -386,7 +394,7 @@ The rows share one boxed table like the results table, with Method, Bias TF and 
 The best of many variants scores well even when nothing works. `--permutations N` runs an in-sample permutation test of the search: each of N permutations of the in-sample period repeats the whole sweep, and its best score per strategy and asset is compared with the real best score. It is off by default and changes no normal result. See `docs/adr/0009-permutation-tests-repeat-the-search.md`.
 
 ```bash
-"$PY" -m tester_framework --strategies orb_candle --asset MNQ --high_timeframe 15m --sessions ny --time_period 2020-2023 --oos_start 2023-01-01 --permutations 1000 --with_costs
+"$PY" -m tester_framework --strategies orb_candle --asset MNQ --high_timeframe 15m --sessions ny --time_period 2020-2023 --oos_start 2023-01-01 --permutations 1000 --with_costs --risk 1
 ```
 
 - `--permutations N` sets the number of permutations; fewer than 100 print a warning, since the p-value is then coarse.
@@ -415,7 +423,7 @@ A permutation works on log prices: each bar keeps its own high, low and close re
 A good out-of-sample result can also be luck. `--oos_permutations N` runs an out-of-sample permutation test of the IS Rank 1 variant of each strategy and asset: each of N permutations of the out-of-sample period keeps the in-sample period real, so the choice never changes, and the variant's out-of-sample score is compared with the real one. It needs `--oos_start` or `--oos_fraction`, is off by default, changes no normal result and can be combined with `--permutations`.
 
 ```bash
-"$PY" -m tester_framework --strategies orb_candle --asset MNQ --high_timeframe 15m --sessions ny --time_period 2020-2023 --oos_start 2023-01-01 --oos_permutations 1000 --with_costs
+"$PY" -m tester_framework --strategies orb_candle --asset MNQ --high_timeframe 15m --sessions ny --time_period 2020-2023 --oos_start 2023-01-01 --oos_permutations 1000 --with_costs --risk 1
 ```
 
 - The variant is IS Rank 1 of the in-sample ranking, only when it reaches `--min_trades` in-sample trades; it stays the in-sample choice even when another variant does better out of sample.
@@ -433,7 +441,7 @@ A good out-of-sample result can also be luck. `--oos_permutations N` runs an out
 A split chooses a variant once. `--walk_forward TRAIN,STEP` repeats the choice through the out-of-sample period, as a user who re-optimises on a schedule would: choose a variant on a training window of TRAIN months, trade it in the next walk-forward window of STEP months, move forward and repeat. It needs `--oos_start` or `--oos_fraction`, has no defaults, is off by default and changes no normal result. See `docs/adr/0009-permutation-tests-repeat-the-search.md`.
 
 ```bash
-"$PY" -m tester_framework --strategies orb_candle --asset MNQ --high_timeframe 15m --sessions ny --time_period 2020-2023 --oos_start 2022-01-01 --walk_forward 12,3 --with_costs
+"$PY" -m tester_framework --strategies orb_candle --asset MNQ --high_timeframe 15m --sessions ny --time_period 2020-2023 --oos_start 2022-01-01 --walk_forward 12,3 --with_costs --risk 1
 ```
 
 - Both lengths are positive whole months; a malformed value fails before data loads.
@@ -452,7 +460,7 @@ A split chooses a variant once. `--walk_forward TRAIN,STEP` repeats the choice t
 A good walk-forward curve can be luck too. `--walk_forward_permutations N` runs a walk-forward permutation test: each of N permutations of the out-of-sample period keeps the in-sample period real, backtests every variant again and repeats every choice of the walk-forward, and the score of its walk-forward curve is compared with the real one. It needs `--walk_forward`, fails before data loads when malformed, is off by default, changes no normal result and can be combined with the other permutation tests.
 
 ```bash
-"$PY" -m tester_framework --strategies orb_candle --asset MNQ --high_timeframe 15m --sessions ny --time_period 2020-2023 --oos_start 2022-01-01 --walk_forward 12,3 --walk_forward_permutations 200 --with_costs
+"$PY" -m tester_framework --strategies orb_candle --asset MNQ --high_timeframe 15m --sessions ny --time_period 2020-2023 --oos_start 2022-01-01 --walk_forward 12,3 --walk_forward_permutations 200 --with_costs --risk 1
 ```
 
 - `--permutation_scheme` and `--permutation_seed` work as in the other tests. The permutation covers the bars from the cutoff to the last bar and is joined to the last real in-sample close, with one cutoff per asset, so later training windows choose on permuted bars already traded.
@@ -505,7 +513,7 @@ def calculate_metrics(data, signals, trades, asset, timeframe, params):
     return {"Strategy metric": value}
 ```
 
-`params` contains the strategy parameters, the session window, the effective RR, exit mode, operation, risk percentage, capital, costs flag, time period, and the asset's tick size and pip size. The hook is called even when a variant has no completed trades.
+`params` contains the strategy parameters, the session window, the effective RR, exit mode, operation, sizing, capital, costs flag, time period, and the asset's tick size and pip size. The hook is called even when a variant has no completed trades.
 
 ### Strategy parameters
 
@@ -520,13 +528,13 @@ def validate_params(params):  # optional
         raise ValueError("swing_length must be at least 1")
 ```
 
-Defaults must be int, float, bool, str or `None`, and `PARAM_TYPES` types one of int, float, bool or str. The names the engine puts in `params` are reserved: `tick_size`, `pip_size`, `session`, `trade` and the `calculate_metrics` keys `risk_reward_ratio`, `exit_mode`, `operation`, `risk_pct`, `capital`, `with_costs` and `time_period`. Declaring one fails when the strategy loads.
+Defaults must be int, float, bool, str or `None`, and `PARAM_TYPES` types one of int, float, bool or str. The names the engine puts in `params` are reserved: `tick_size`, `pip_size`, `session`, `trade` and the `calculate_metrics` keys `risk_reward_ratio`, `exit_mode`, `operation`, `sizing_mode`, `sizing_value`, `risk_pct`, `capital`, `with_costs` and `time_period`. Declaring one fails when the strategy loads. `sizing_mode` is the run's sizing mode (`"risk"`, `"leverage"` or `"quantity"`), `sizing_value` its number for the asset, and `risk_pct` the risk percent in risk mode, `None` otherwise.
 
 `--strategy_params` sets parameter values as `;`-separated `name=value` items. A `,`-separated list runs every value:
 
 ```bash
-"$PY" -m tester_framework --strategies my_strategy --strategy_params "swing_length=10;entry_mode=break;max_touch_minutes=none"
-"$PY" -m tester_framework --strategies my_strategy --strategy_params "swing_length=10,20;max_touch_minutes=15,30"
+"$PY" -m tester_framework --strategies my_strategy --strategy_params "swing_length=10;entry_mode=break;max_touch_minutes=none" --risk 1
+"$PY" -m tester_framework --strategies my_strategy --strategy_params "swing_length=10,20;max_touch_minutes=15,30" --risk 1
 ```
 
 Each combination of the listed values, the cartesian product in the order the names were given, is a separate set of variants; the second command runs four. A value listed twice runs once. Signals are generated once per combination and shared across its RR and exit-mode variants.
@@ -548,7 +556,7 @@ Three Opening Range Breakout strategies share common logic in `strategy/utils/`:
 All three use a 1-minute low timeframe (`LOW_TIMEFRAME = "1m"`). For these strategies, `--high_timeframe` is the opening-range duration rather than the bar size they trade on; every configured intraday duration from 1 minute through 1 hour is supported. `--low_timeframe 1m,5m` compares 1-minute and 5-minute triggers and fills. They require `--sessions` and measure every bar's position from the window's start, not midnight: the ORB covers the first `--high_timeframe` minutes of the window, and breakouts count until the window ends, grouped by window day. On `no_break` the ORB starts at 18:15 New York, and a breakout at 02:00 belongs to the window that began the evening before. A window no longer than the opening range is rejected. FVG detection and mitigation tracking use the same session window. The SL offset uses the asset's configured tick size.
 
 ```bash
-"$PY" -m tester_framework --strategies orb_candle,orb_fvg,orb_combined --asset MNQ --high_timeframe 5m --sessions ny=09:30-12:00 --risk_reward_ratio 2 --with_costs
+"$PY" -m tester_framework --strategies orb_candle,orb_fvg,orb_combined --asset MNQ --high_timeframe 5m --sessions ny=09:30-12:00 --risk_reward_ratio 2 --with_costs --risk 1
 ```
 
 ### Differences From Pine
@@ -557,7 +565,7 @@ The Pine references in `pine_scripts_examples/` differ from these strategies on 
 
 - **Day boundary.** Pine calls `strategy.close_all` on the first bar of a new New York calendar date and fills at that bar's close, so on 24-hour futures data an open trade is held through the evening session until the 00:00 New York bar. By default we hold a trade until its stop, its target, or the end of the data; only with `--session_exit` do we never hold past the session window. The closest equivalent is `--sessions ny_bank=09:30-17:00 --session_exit`, which exits at the close of the last bar starting before 17:00 New York, not at the date change.
 - **Target fills.** TradingView fills a target on a touch and fills a gap beyond it at the better open. By default we need a trade one tick beyond the target and fill a gap at the target price (`--target_fill tick_through`); `--target_fill touch` restores TradingView's rule, and the other tests in `tests/test_pine_differences.py` pin it.
-- **Sizing.** Pine trades at least one contract, `max(1, floor(risk / R))`, and caps the size at what equity can margin at 5% of notional. We discard a trade whose risk-based quantity is below the asset's `min_qty` and apply no margin cap.
+- **Sizing.** The Pine scripts size by risk, each in its own way. The ORB scripts set `margin_long` and `margin_short` to 5, size from a fixed `Account Size` input (10,000) rather than equity, trade at least one contract, `max(1, floor(risk / R))`, and clip by hand to what `strategy.equity` can margin at 5% of notional, again keeping at least one contract. `choch_sr_mtf_strategy.pine` also sets margin 5 but sizes from `strategy.equity`, drops a size below `syminfo.mincontract` and has no clip, leaving any margin limit to TradingView. `asian_range_limit_strategy.pine` sets margin 0, so TradingView applies no size limit, and sizes from a fixed account size, dropping a size below `syminfo.mincontract`. We size from net equity in the chosen sizing mode, discard a size below the asset's `min_qty`, and apply no margin cap to an asset without a margin, which is every asset today. TradingView also simulates margin calls on an open position; we model none.
 - **FVG bars.** Pine checks `high[2] < low` on every bar in its FVG window, so on the window's first two bars an FVG can use bars from before the window. We only use bars inside the session window, so the first two window bars cannot complete an FVG.
 - **FVG cap.** Pine keeps at most `Max Tracked FVGs` (default 100) and drops the oldest. We keep every active FVG.
 - **CHoCH double wick break.** `choch_sr` with `entry_mode=break` has no Pine equivalent: breaks are confirmed by the wick and the trade enters with a stop entry one tick beyond the broken swing. The Pine's wick confirmation gives no trade on a bar that breaks both active swings (`ambiguousWickBreak`), and processes the high break before the low. Skipping the bar would need its full range, which a resting order cannot know. We rest at most one order per bar: at the swing whose break is a CHoCH as the structure stood when the bar opened, i.e. after the previous bar's break direction. It fills whenever the bar reaches its level, whatever else the bar breaks. A break that becomes a CHoCH only because of an earlier break inside the same bar never fills. Both breaks still enter the structure history in intrabar path order, so the later one sets the break direction: an open at or beyond a swing's stop entry level breaks that swing first; otherwise an open strictly nearer the low breaks the low first, and any other open the high.

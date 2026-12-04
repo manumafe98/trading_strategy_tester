@@ -29,7 +29,7 @@ from .out_of_sample_permutation import (
 )
 from .out_of_sample_permutation_page import write_out_of_sample_permutation_html
 from .permutation import PERMUTATION_SCHEMES
-from .reports import fill_rule_tags, format_metric, reset_output_dirs, write_results_html
+from .reports import fill_rule_tags, format_metric, reset_output_dirs, size_warnings, write_results_html
 from .runner import batch_label, cache_data, run_variants
 from .search import BestScores, permuted_timeframe, plan_sweep, sweep_tasks
 from .split import SELECT_BY, Split, oos_cutoff, rank_variants, ranking_tags, selection_tags, split_tags
@@ -474,6 +474,8 @@ def run(config: RunConfig) -> None:
         for tag in selection_tags(table):
             print(tag)
     print(console.to_string(index=False))
+    for warning in size_warnings(table, asset_configs, config.sizing_flag()[0]):
+        print(warning, file=sys.stderr)
     print(f"results: {result_path}")
     elapsed = perf_counter() - started
     print(f"elapsed: {format_duration(elapsed)} ({elapsed:.2f}s)")
@@ -515,7 +517,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--operation", default="all", choices=OPERATIONS)
     p.add_argument("--risk_reward_ratio", default="1", help="comma list of positive numeric RR targets, e.g. 1,2,3")
     p.add_argument("--exit_mode", default="fixed", help="comma list of fixed, trailing, partial; use all to run every mode")
-    p.add_argument("--risk", default="1", help="global percent or map, e.g. 1 or MGC=1,MNQ=0.5")
+    p.add_argument("--risk", help="size by risk: global percent or map, e.g. 1 or MGC=1,MNQ=0.5")
+    p.add_argument("--leverage", help="size by leverage, the default at 1: global multiple of equity or map, e.g. 2 or MNQ=1,EURUSD=10")
+    p.add_argument("--quantity", help="size by fixed quantity in each asset's unit: global quantity or map, e.g. MNQ=1,EURUSD=10000")
     p.add_argument(
         "--stop_distance",
         metavar="RANGE,...",
@@ -675,6 +679,8 @@ def main() -> None:
             oos_permutations=args.oos_permutations,
             walk_forward=args.walk_forward,
             walk_forward_permutations=args.walk_forward_permutations,
+            leverage=args.leverage,
+            quantity=args.quantity,
         )
         run(config)
     except (FileNotFoundError, RuntimeError, ValueError) as exc:

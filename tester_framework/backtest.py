@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from dataclasses import asdict, dataclass, field, fields
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from enum import StrEnum
 
 import numpy as np
 import pandas as pd
@@ -11,22 +12,26 @@ from .analytics import classify_outcome, daily_sharpe, profit_factor, return_ove
 from .costs import CostsPaid, Financing
 from .data import BAR_DURATIONS, bar_closes, market_session_starts, reject_ask_below_bid, require_ask_columns, session_labels
 from .financing import NO_FINANCING, BarFinancing, FinancingSchedule, OpenTradeFinancing
-from .models import OPERATIONS, AssetConfig, ExitReason, IntrabarRule, Side, StopDistanceLimits, TargetFill
+from .models import OPERATIONS, SIZING_DEFAULTS, AssetConfig, ExitReason, IntrabarRule, Side, Sizing, SizingMode, StopDistanceLimits, TargetFill
 from .sessions import SessionSpec, session_exit_bars
 from .split import entered_in_sample, out_of_sample_quarters, walk_forward_efficiency
 from .settings import BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, SPLIT_COLUMNS
-from .utils import csv_items, decimal_places
+from .utils import csv_items
 from .walk_forward import WindowBars, WindowSlice, market_session_curve
 
 
-DEFAULT_RISK = 1.0
 CORE_SIGNAL_COLUMNS = frozenset({"time", "side", "stop", "entry", "stop_entry", "setup_time"})
 ROLL_ENTRY_BLOCK = pd.Timedelta(minutes=60)
 TICK_UNIT_PRECISION = Decimal("1e-6")
 TARGET_FILLS = tuple(rule.value for rule in TargetFill)
 INTRABAR_RULES = tuple(rule.value for rule in IntrabarRule)
 
-__all__ = ["INTRABAR_RULES", "TARGET_FILLS", "add_trade_counts", "result_columns", "risk_for", "risk_reward_ratios", "run_backtest"]
+class SizeDiscard(StrEnum):
+    UNDERSIZED = "undersized"
+    OVER_MARGIN = "over margin"
+
+
+__all__ = ["INTRABAR_RULES", "TARGET_FILLS", "add_trade_counts", "result_columns", "risk_reward_ratios", "run_backtest", "sizing_value_for"]
 
 
 def risk_reward_ratios(value: str | None) -> list[float]:
@@ -42,34 +47,35 @@ def risk_reward_ratios(value: str | None) -> list[float]:
     return ratios
 
 
-def risk_for(asset: str, risk: str, assets: tuple[str, ...] | list[str]) -> float:
-    parts = csv_items(risk)
-    if not parts:
-        return DEFAULT_RISK
-    default = DEFAULT_RISK
+def sizing_value_for(asset: str, mode: SizingMode, text: str, assets: tuple[str, ...] | list[str]) -> float:
+    flag = f"--{mode}"
+    default = SIZING_DEFAULTS.get(mode)
     overrides = {}
-    for part in parts:
+    for part in csv_items(text):
         if "=" in part:
             key, value = part.split("=", 1)
             key = key.strip().upper()
             if not key:
-                raise ValueError("--risk asset override must have a name")
+                raise ValueError(f"{flag} asset override must have a name")
             if key not in {name.upper() for name in assets}:
-                raise ValueError(f"--risk override for unknown asset: {key}")
+                raise ValueError(f"{flag} override for unknown asset: {key}")
         else:
             value = part
             key = None
         try:
             parsed = float(value)
         except ValueError:
-            raise ValueError(f"--risk must be numeric, got: {value}") from None
+            raise ValueError(f"{flag} must be numeric, got: {value}") from None
         if not math.isfinite(parsed) or parsed <= 0:
-            raise ValueError("--risk must be finite and positive")
+            raise ValueError(f"{flag} must be finite and positive")
         if key is None:
             default = parsed
         else:
             overrides[key] = parsed
-    return overrides.get(asset.upper(), default)
+    value = overrides.get(asset.upper(), default)
+    if value is None:
+        raise ValueError(f"{flag} has no value for {asset}")
+    return value
 
 
 def normalize_signals(signals: pd.DataFrame) -> pd.DataFrame:
@@ -124,11 +130,6 @@ def entries_in_calendar(
     return in_data & on_day & in_month
 
 
-def rounded_qty(qty: float, step: float) -> float:
-    places = decimal_places(step)
-    return round(math.floor(qty / step) * step, places)
-
-
 def tick_price(price: float, tick_size: float, direction: int) -> float:
     tick = Decimal(str(tick_size))
     units = (Decimal(str(price)) / tick).quantize(TICK_UNIT_PRECISION)
@@ -159,7 +160,7 @@ def _prepare_trade(
     entry_time,
     asset_cfg: AssetConfig,
     current_net: float,
-    risk_pct: float,
+    sizing: Sizing,
     risk_reward_ratio: float,
     exit_mode: str,
     asset: str,
@@ -167,7 +168,7 @@ def _prepare_trade(
     strategy: str,
     entry_i: int,
     stop_distance_limits: StopDistanceLimits | None,
-) -> dict | None:
+) -> dict | SizeDiscard | None:
     side = Side(signal["side"])
     raw_entry = float(fill_price)
     stop = float(signal["stop"])
@@ -184,14 +185,15 @@ def _prepare_trade(
         return None
     if stop_distance_limits is not None and not stop_distance_limits.within(risk_points, raw_entry, asset_cfg.pip_size):
         return None
-    qty = rounded_qty((current_net * risk_pct / 100) / (risk_points * asset_cfg.point_value), asset_cfg.qty_step)
+    sized_qty = sizing.qty(current_net, raw_entry, risk_points, asset_cfg)
+    qty = asset_cfg.margin_capped_qty(sized_qty, current_net, raw_entry)
     if qty < asset_cfg.min_qty:
-        return None
+        return SizeDiscard.UNDERSIZED if sized_qty < asset_cfg.min_qty else SizeDiscard.OVER_MARGIN
 
     direction = 1 if side == Side.LONG else -1
     target_specs = partial_targets(qty, risk_reward_ratio, asset_cfg.qty_step, asset_cfg.min_qty) if exit_mode == "partial" else [(risk_reward_ratio, qty)]
     if not target_specs:
-        return None
+        return SizeDiscard.UNDERSIZED if risk_reward_ratio >= 2 else None
     targets = [
         {
             "r": target_r,
@@ -219,6 +221,8 @@ def _prepare_trade(
         "point_value": asset_cfg.point_value,
         "tick_size": asset_cfg.tick_size,
         "qty": qty,
+        "capped": qty < sized_qty,
+        "leverage_used": qty * raw_entry * asset_cfg.point_value / current_net,
         "mfe_r": 0.0,
     }
     for column, value in signal.items():
@@ -477,7 +481,7 @@ def run_backtest(
     risk_reward_ratio: float,
     exit_mode: str,
     operation: str,
-    risk_pct: float,
+    sizing: Sizing,
     capital: float,
     with_costs: bool,
     asset_cfg: AssetConfig,
@@ -505,13 +509,12 @@ def run_backtest(
     if intrabar not in INTRABAR_RULES:
         raise ValueError(f"--intrabar must be one of {', '.join(INTRABAR_RULES)}; got: {intrabar}")
     target_fill, intrabar = TargetFill(target_fill), IntrabarRule(intrabar)
-    if not math.isfinite(risk_pct) or risk_pct <= 0:
-        raise ValueError("--risk must be finite and positive")
     if not math.isfinite(capital) or capital <= 0:
         raise ValueError("--capital must be finite and positive")
     if max_trades is not None and max_trades < 1:
         raise ValueError("--max_trades must be a positive integer")
     validate_calendar_filters(days, months)
+    sizing.validate(asset, asset_cfg)
     financed = with_costs and asset_cfg.costs.financing != Financing.NONE
     if financed and financing is None:
         raise ValueError(f"{asset} {timeframe}: costs financing {asset_cfg.costs.financing} needs a financing schedule")
@@ -557,6 +560,9 @@ def run_backtest(
     last_bar_idx = 0
     trades = []
     discarded_signals = 0
+    below_min_qty_signals = 0
+    over_margin_signals = 0
+    wiped_out_at = None
     busy_until = -1
     fresh_from = None
     high_bar = BAR_DURATIONS.get(timeframe)
@@ -585,7 +591,7 @@ def run_backtest(
         close_entry = pd.notna(signal.get("entry"))
         stop_entry = pd.notna(signal.get("stop_entry"))
         fills_on_signal_bar = close_entry or stop_entry
-        if entry_i + int(close_entry) >= bar_count or entry_i <= busy_until:
+        if wiped_out_at is not None or entry_i + int(close_entry) >= bar_count or entry_i <= busy_until:
             discarded_signals += 1
             continue
         setup_time = signal.get("setup_time")
@@ -640,10 +646,13 @@ def run_backtest(
             bid_at_fill, ask_at_fill = bid_path_after_entry[0], ask_path_after_entry[0]
         quoted_spread = float(ask_at_fill - bid_at_fill)
         trade = _prepare_trade(
-            signal, signal["entry"] if close_entry else bid_at_fill, quoted_spread, data.index[entry_i], asset_cfg, current_net, risk_pct,
+            signal, signal["entry"] if close_entry else bid_at_fill, quoted_spread, data.index[entry_i], asset_cfg, current_net, sizing,
             risk_reward_ratio, exit_mode, asset, timeframe, strategy, entry_i, stop_distance_limits,
         )
-        if trade is None:
+        if isinstance(trade, SizeDiscard):
+            below_min_qty_signals += 1
+            over_margin_signals += trade == SizeDiscard.OVER_MARGIN
+        if not isinstance(trade, dict):
             discarded_signals += 1
             continue
 
@@ -725,6 +734,8 @@ def run_backtest(
         bar_net_equity[trade["exit_i"]] = current_net
         last_bar_idx = trade["exit_i"] + 1
         busy_until = trade["exit_i"]
+        if current_net <= 0:
+            wiped_out_at = trade["exit_time"]
         if timeframe == "1d":
             label = session_labels(data.index[busy_until : busy_until + 1], asset_cfg.session_timezone, asset_cfg.session_start)
             fresh_from = market_session_starts(label + pd.Timedelta(days=1), asset_cfg)[0]
@@ -743,16 +754,20 @@ def run_backtest(
     labels = session_labels(data.index, asset_cfg.session_timezone, asset_cfg.session_start)
     market_session_closes = np.flatnonzero(np.append(labels[1:] != labels[:-1], True)) + 1
     if oos_cutoff is None:
-        return make_metrics(
+        metrics = make_metrics(
             asset, timeframe, strategy, gross_curve, net_curve, trades, with_costs, market_session_closes, market_sessions_per_year,
             discarded_signals,
-        ), trades
-    in_sample_trades = [trade for trade in trades if entered_in_sample(trade, oos_cutoff)]
+        )
+    else:
+        in_sample_trades = [trade for trade in trades if entered_in_sample(trade, oos_cutoff)]
+        metrics = make_metrics(
+            asset, timeframe, strategy, gross_curve[: oos_cutoff + 1], net_curve[: oos_cutoff + 1], in_sample_trades, with_costs,
+            market_session_closes[market_session_closes <= oos_cutoff], market_sessions_per_year, discarded_signals,
+        )
+    metrics.update({"Undersized": below_min_qty_signals, "Over Margin": over_margin_signals, "Wiped Out": wiped_out_at})
+    if oos_cutoff is None:
+        return metrics, trades
     oos_trades = [trade for trade in trades if not entered_in_sample(trade, oos_cutoff)]
-    metrics = make_metrics(
-        asset, timeframe, strategy, gross_curve[: oos_cutoff + 1], net_curve[: oos_cutoff + 1], in_sample_trades, with_costs,
-        market_session_closes[market_session_closes <= oos_cutoff], market_sessions_per_year, discarded_signals,
-    )
     oos = make_metrics(
         asset, timeframe, strategy, gross_curve[oos_cutoff:], net_curve[oos_cutoff:], oos_trades, with_costs,
         market_session_closes[market_session_closes > oos_cutoff] - oos_cutoff, market_sessions_per_year,
@@ -897,6 +912,7 @@ def add_trade_counts(metrics: dict, trades: list[dict], operation: str, with_cos
         "Expectancy R": value("Expectancy R"),
         "Avg Duration": stats["Avg Duration"],
         **metrics,
+        "Capped": sum(1 for trade in trades if trade["capped"]),
     }
     if operation == "all":
         metrics["Long"] = sum(1 for trade in trades if trade["side"] == Side.LONG)
@@ -918,7 +934,7 @@ def result_columns(
         columns.append("Session")
     if include_params:
         columns.append("Params")
-    columns += ["RR", "Exit Mode", *(["Stop Distance"] if include_stop_distance else []), "Trades", "Discarded"]
+    columns += ["RR", "Exit Mode", *(["Stop Distance"] if include_stop_distance else []), "Trades", "Discarded", "Capped"]
     if operation == "all":
         columns += ["Long", "Short"]
     columns += ["W", "BE", "L", "Win Rate", "Expectancy R", "Avg Duration", *FINANCIAL_COLUMNS]

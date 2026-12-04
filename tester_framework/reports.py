@@ -15,7 +15,7 @@ import pandas as pd
 
 from .analytics import analyze_trades, decode_analytics, period_stats
 from .cli import DAY_NAMES, MONTH_NAMES, RunConfig
-from .models import ExitReason, IntrabarRule, Side, TargetFill
+from .models import DEFAULT_SIZING_VALUE, AssetConfig, ExitReason, IntrabarRule, Side, Sizing, SizingMode, TargetFill
 from .settings import (
     BREAK_EVEN_COLUMN, COST_PAIR_COLUMNS, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, RESULTS_DIR, ROOT, TRADES_DIR,
 )
@@ -24,7 +24,7 @@ from .split import (
 )
 from .strategy_params import format_param_value
 from .sessions import SESSION_PRESETS
-from .utils import clean_exit_name, net_value, variant_count, variant_parts
+from .utils import clean_exit_name, csv_items, net_value, variant_count, variant_parts
 from .variant_text import TIMEFRAME_ORDER, Variant, describe_variants
 
 
@@ -32,11 +32,11 @@ MetricValue: TypeAlias = float | int | tuple[float | int, ...] | list[float | in
 
 
 RESULTS_COLUMNS = (
-    "Selected", "IS Rank", "Trades", "Win Rate", "Expectancy R", *FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN,
+    "Selected", "IS Rank", "Trades", "Capped", "Win Rate", "Expectancy R", *FINANCIAL_COLUMNS, BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN,
     "OOS Trades", *OOS_FINANCIAL_COLUMNS, "OOS Rank", "WFE", "Spanning",
 )
 RESULTS_EXTRA_COLUMNS = (
-    "Sharpe Ratio", "Profit Factor", BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, "OOS Max DD", "OOS Sharpe", "OOS Profit Factor", "WFE",
+    "Capped", "Sharpe Ratio", "Profit Factor", BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, "OOS Max DD", "OOS Sharpe", "OOS Profit Factor", "WFE",
     "Spanning",
 )
 HTML_LABELS = {"Sharpe Ratio": "Sharpe", ESTIMATED_ASK_COLUMN: "Estimated Ask"}
@@ -56,7 +56,7 @@ FILTER_SPECS = (
     ("rr", "RR", "RR"),
     ("exit-mode", "Exit Mode", "Exit Mode"),
     ("stop-distance", "Stop Distance", "Stop Distance"),
-    ("risk", "Risk", "_risk_pct"),
+    ("sizing", "Sizing", "Sizing"),
 )
 SELECTED_FILTER_SPEC = ("selected", "Selected", "Selected")
 NUMBER_IN_TEXT = re.compile(r"((?:(?<!\w)-)?\d+(?:\.\d+)?(?:e[+-]?\d+)?)")
@@ -82,7 +82,7 @@ TRADE_CHART_BEFORE_BARS = 20
 TRADE_CHART_AFTER_BARS = 20
 __all__ = [
     "COLUMNS_SWITCH", "FILTER_ORDERS", "FILTER_SPECS", "UNDEFINED_RATIO_COLUMNS", "add_param_filters", "class_attribute", "fill_rule_tags",
-    "filter_assets", "filter_attrs", "format_metric", "metric_class", "render_filters", "reset_output_dirs", "sort_header", "table_assets",
+    "filter_assets", "filter_attrs", "format_metric", "metric_class", "render_filters", "reset_output_dirs", "size_warnings", "sort_header", "table_assets",
     "write_results_html", "write_trade_html",
 ]
 
@@ -320,6 +320,8 @@ def _trade_row(trade: dict, oos_cutoff: int | None, with_costs: bool) -> str:
         f"{realized}"
         f'<td>{_r(trade["mfe_r"])}</td>'
         f'<td>{_r(trade["giveback_r"])}</td>'
+        f'<td>{trade["leverage_used"]:.2f}x</td>'
+        f'<td>{"capped" if trade["capped"] else ""}</td>'
         f"{sample}</tr>"
     )
 
@@ -330,7 +332,7 @@ def _trade_table(trades: list[dict], oos_cutoff: int | None = None, with_costs: 
     net, gross = (" net", " gross") if with_costs else ("", "")
     headers = [
         "Exit UTC", "Duration", "Side", f"Outcome{net}", f"Exit path{gross}", "Target", f"Realized{net}",
-        *(["Realized gross"] if with_costs else []), f"MFE{gross}", f"Giveback{gross}", *([] if oos_cutoff is None else ["Sample"]),
+        *(["Realized gross"] if with_costs else []), f"MFE{gross}", f"Giveback{gross}", "Leverage used", "Capped", *([] if oos_cutoff is None else ["Sample"]),
     ]
     head = '<th scope="col">Trade</th><th scope="col" class="pinned">Entry UTC</th>' + "".join(
         f'<th scope="col">{header}</th>' for header in headers
@@ -481,11 +483,41 @@ def _write_variant_pages(
         (variants_dir / _variant_filename(variant_id, page)).write_text(html, encoding="utf-8")
 
 
+def size_warnings(table: pd.DataFrame, asset_configs: Mapping[str, AssetConfig], mode: SizingMode) -> list[str]:
+    if "_undersized" not in table:
+        return []
+    return [
+        f"warning: {variant.full_text()}: {_size_warning(row, asset_configs[row['Asset']], mode)}"
+        for (_, row), variant in zip(table.iterrows(), describe_variants(table).variants)
+        if row["_undersized"] > 0
+    ]
+
+
+def _size_warning(row: pd.Series, asset_cfg: AssetConfig, mode: SizingMode) -> str:
+    undersized, over_margin = row["_undersized"], row["_over_margin"]
+    text = f"{undersized} signals discarded with a size below min_qty"
+    if over_margin:
+        text += f", {over_margin} shrunk below it by the margin check"
+    if over_margin == undersized:
+        return f"{text}; raise --capital"
+    text += f"; raise --{mode} or --capital"
+    whole_units = mode != SizingMode.QUANTITY and float(asset_cfg.min_qty).is_integer()
+    return f"{text}, or size by --quantity" if whole_units else text
+
+
+def _sizing_tag(config: RunConfig) -> str:
+    mode, text = config.sizing_flag()
+    amounts = []
+    for item in csv_items(text) or [f"{DEFAULT_SIZING_VALUE:g}"]:
+        asset, _, value = item.rpartition("=")
+        amount = Sizing(mode, float(value)).amount()
+        amounts.append(f"{asset.strip().upper()}={amount}" if asset else amount)
+    return f"sizing {mode.title()} {', '.join(amounts)}"
+
+
 def _filter_text(column: str, value) -> str:
     if pd.isna(value) or (column == "Stop Distance" and not value):
         return "None"
-    if column == "_risk_pct":
-        return f"{float(value):g}%"
     if column == "Selected":
         return "yes" if value else "no"
     return str(value)
@@ -658,6 +690,16 @@ def _detail_links(config: RunConfig) -> str:
     return "".join(f'<a class="details-link" href="{page}">{label}</a>\n' for written, page, label in pages if written)
 
 
+def _wipe_out_tags(table: pd.DataFrame, variants: tuple[Variant, ...]) -> list[str]:
+    if "_wiped_out" not in table:
+        return []
+    return [
+        f"{variant.full_text()} wiped out at {pd.Timestamp(wiped_out).strftime('%Y-%m-%d %H:%M')} UTC"
+        for wiped_out, variant in zip(table["_wiped_out"], variants)
+        if pd.notna(wiped_out)
+    ]
+
+
 def write_results_html(
     table: pd.DataFrame, config: RunConfig, columns: list[str] | None = None, splits: list[Split] | None = None
 ) -> Path:
@@ -694,7 +736,7 @@ def write_results_html(
             f"RR {config.risk_reward_ratio}",
             f"exit modes {config.exit_mode}",
             *([f"stop distance {config.stop_distance}"] if config.stop_distance else []),
-            f"{config.risk}% risk",
+            _sizing_tag(config),
             f"${config.capital:,.0f} capital",
             f"costs {'on' if config.with_costs else 'off'}",
         )
@@ -720,6 +762,7 @@ def write_results_html(
             for tag in (*ranking_tags(config.select_by, config.select_top, config.min_trades), variant_count(len(table)))
         )
         tags.extend(f'<span class="tag">{html_escape(tag)}</span>' for tag in selection_tags(table))
+    tags.extend(f'<span class="tag">{html_escape(tag)}</span>' for tag in _wipe_out_tags(table, described.variants))
     if config.trade_html == 0:
         tags.append('<span class="tag">trade charts off</span>')
     elif config.trade_html is not None:

@@ -6,7 +6,7 @@ from typing import NotRequired, TypedDict
 import pandas as pd
 
 from .financing import FinancingSchedule
-from .models import AssetConfig, IntrabarRule, StopDistanceLimits, TargetFill
+from .models import AssetConfig, IntrabarRule, Sizing, StopDistanceLimits, TargetFill
 from .sessions import SessionSpec
 from .walk_forward import WindowBars
 
@@ -21,7 +21,7 @@ class VariantBatchTask(TypedDict):
     timeframe: str
     low_timeframe: str
     operation: str
-    risk_pct: float
+    sizing: Sizing
     capital: float
     with_costs: bool
     time_period: str
