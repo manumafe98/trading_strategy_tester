@@ -12,18 +12,17 @@ from .analytics import classify_outcome, daily_sharpe, profit_factor, return_ove
 from .costs import CostsPaid, Financing
 from .data import BAR_DURATIONS, bar_closes, market_session_starts, reject_ask_below_bid, require_ask_columns, session_labels
 from .financing import NO_FINANCING, BarFinancing, FinancingSchedule, OpenTradeFinancing
-from .models import DEFAULT_SIZING_VALUE, OPERATIONS, AssetConfig, ExitReason, IntrabarRule, Side, Sizing, SizingMode, StopDistanceLimits, TargetFill
+from .models import OPERATIONS, SIZING_DEFAULTS, AssetConfig, ExitReason, IntrabarRule, Side, Sizing, SizingMode, StopDistanceLimits, TargetFill
 from .sessions import SessionSpec, session_exit_bars
 from .split import entered_in_sample, out_of_sample_quarters, walk_forward_efficiency
 from .settings import BREAK_EVEN_COLUMN, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, SPLIT_COLUMNS
-from .utils import csv_items, decimal_places
+from .utils import csv_items
 from .walk_forward import WindowBars, WindowSlice, market_session_curve
 
 
 CORE_SIGNAL_COLUMNS = frozenset({"time", "side", "stop", "entry", "stop_entry", "setup_time"})
 ROLL_ENTRY_BLOCK = pd.Timedelta(minutes=60)
 TICK_UNIT_PRECISION = Decimal("1e-6")
-QTY_STEP_TOLERANCE = 1e-9
 TARGET_FILLS = tuple(rule.value for rule in TargetFill)
 INTRABAR_RULES = tuple(rule.value for rule in IntrabarRule)
 
@@ -32,7 +31,7 @@ class SizeDiscard(StrEnum):
     OVER_MARGIN = "over margin"
 
 
-__all__ = ["INTRABAR_RULES", "TARGET_FILLS", "add_trade_counts", "result_columns", "risk_reward_ratios", "run_backtest", "sizing_value_for", "validate_quantity"]
+__all__ = ["INTRABAR_RULES", "TARGET_FILLS", "add_trade_counts", "result_columns", "risk_reward_ratios", "run_backtest", "sizing_value_for"]
 
 
 def risk_reward_ratios(value: str | None) -> list[float]:
@@ -48,11 +47,9 @@ def risk_reward_ratios(value: str | None) -> list[float]:
     return ratios
 
 
-def sizing_value_for(
-    asset: str, mode: SizingMode, text: str, assets: tuple[str, ...] | list[str], fallback: float | None = DEFAULT_SIZING_VALUE
-) -> float:
+def sizing_value_for(asset: str, mode: SizingMode, text: str, assets: tuple[str, ...] | list[str]) -> float:
     flag = f"--{mode}"
-    default = fallback
+    default = SIZING_DEFAULTS.get(mode)
     overrides = {}
     for part in csv_items(text):
         if "=" in part:
@@ -79,14 +76,6 @@ def sizing_value_for(
     if value is None:
         raise ValueError(f"{flag} has no value for {asset}")
     return value
-
-
-def validate_quantity(asset: str, quantity: float, asset_cfg: AssetConfig) -> None:
-    if quantity < asset_cfg.min_qty:
-        raise ValueError(f"--quantity {quantity:.12g} for {asset} is below its min_qty {asset_cfg.min_qty:.12g}")
-    steps = quantity / asset_cfg.qty_step
-    if abs(steps - round(steps)) > QTY_STEP_TOLERANCE * steps:
-        raise ValueError(f"--quantity {quantity:.12g} for {asset} is not a multiple of its qty_step {asset_cfg.qty_step:.12g}")
 
 
 def normalize_signals(signals: pd.DataFrame) -> pd.DataFrame:
@@ -139,18 +128,6 @@ def entries_in_calendar(
     on_day = np.isin(times.weekday, days) if days else in_data
     in_month = np.isin(times.month, months) if months else in_data
     return in_data & on_day & in_month
-
-
-def rounded_qty(qty: float, step: float) -> float:
-    places = decimal_places(step)
-    return round(math.floor(qty / step + QTY_STEP_TOLERANCE) * step, places)
-
-
-def margin_capped_qty(qty: float, equity: float, fill_price: float, asset_cfg: AssetConfig) -> float:
-    margin = asset_cfg.margin
-    if margin is None or margin.needed(qty, fill_price, asset_cfg.point_value) <= equity:
-        return qty
-    return rounded_qty(equity / margin.needed(1.0, fill_price, asset_cfg.point_value), asset_cfg.qty_step)
 
 
 def tick_price(price: float, tick_size: float, direction: int) -> float:
@@ -208,9 +185,8 @@ def _prepare_trade(
         return None
     if stop_distance_limits is not None and not stop_distance_limits.within(risk_points, raw_entry, asset_cfg.pip_size):
         return None
-    raw_qty = sizing.raw_qty(current_net, raw_entry, risk_points, asset_cfg.point_value)
-    sized_qty = raw_qty if sizing.mode == SizingMode.QUANTITY else rounded_qty(raw_qty, asset_cfg.qty_step)
-    qty = margin_capped_qty(sized_qty, current_net, raw_entry, asset_cfg)
+    sized_qty = sizing.qty(current_net, raw_entry, risk_points, asset_cfg)
+    qty = asset_cfg.margin_capped_qty(sized_qty, current_net, raw_entry)
     if qty < asset_cfg.min_qty:
         return SizeDiscard.UNDERSIZED if sized_qty < asset_cfg.min_qty else SizeDiscard.OVER_MARGIN
 
@@ -538,8 +514,7 @@ def run_backtest(
     if max_trades is not None and max_trades < 1:
         raise ValueError("--max_trades must be a positive integer")
     validate_calendar_filters(days, months)
-    if sizing.mode == SizingMode.QUANTITY:
-        validate_quantity(asset, sizing.value, asset_cfg)
+    sizing.validate(asset, asset_cfg)
     financed = with_costs and asset_cfg.costs.financing != Financing.NONE
     if financed and financing is None:
         raise ValueError(f"{asset} {timeframe}: costs financing {asset_cfg.costs.financing} needs a financing schedule")

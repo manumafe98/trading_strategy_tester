@@ -7,6 +7,7 @@ from enum import StrEnum
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .costs import AssetCosts
+from .utils import decimal_places
 
 
 class Side(StrEnum):
@@ -35,6 +36,9 @@ class IntrabarRule(StrEnum):
     STOP_FIRST = "stop_first"
 
 
+QTY_STEP_TOLERANCE = 1e-9
+
+
 class MarginForm(StrEnum):
     PERCENT = "percent"
     PER_UNIT = "per_unit"
@@ -59,7 +63,7 @@ class Margin:
         if not isinstance(raw, dict) or len(raw) != 1 or not set(raw) <= set(MarginForm):
             raise ValueError(f"margin must be an object with exactly one of: {', '.join(MarginForm)}")
         [(form, value)] = raw.items()
-        return cls(MarginForm(form), value)
+        return cls(form, value)
 
     def needed(self, qty: float, fill_price: float, point_value: float) -> float:
         if self.form == MarginForm.PERCENT:
@@ -82,8 +86,6 @@ class AssetConfig:
     margin: Margin | None = None
 
     def __post_init__(self) -> None:
-        if self.margin is not None and not isinstance(self.margin, Margin):
-            raise ValueError("margin must be a Margin")
         if self.pip_size is None:
             object.__setattr__(self, "pip_size", self.tick_size)
         for name in ("point_value", "tick_size", "qty_step", "min_qty", "pip_size"):
@@ -109,6 +111,14 @@ class AssetConfig:
         except ValueError:
             raise ValueError(f"Invalid session_start: {self.session_start}") from None
 
+    def rounded_qty(self, qty: float) -> float:
+        return round(math.floor(qty / self.qty_step + QTY_STEP_TOLERANCE) * self.qty_step, decimal_places(self.qty_step))
+
+    def margin_capped_qty(self, qty: float, equity: float, fill_price: float) -> float:
+        if self.margin is None or self.margin.needed(qty, fill_price, self.point_value) <= equity:
+            return qty
+        return self.rounded_qty(equity / self.margin.needed(1.0, fill_price, self.point_value))
+
 
 class SizingMode(StrEnum):
     RISK = "risk"
@@ -118,6 +128,7 @@ class SizingMode(StrEnum):
 
 DEFAULT_SIZING_VALUE = 1.0
 SIZING_UNITS = {SizingMode.RISK: "%", SizingMode.LEVERAGE: "x", SizingMode.QUANTITY: ""}
+SIZING_DEFAULTS = {SizingMode.RISK: DEFAULT_SIZING_VALUE, SizingMode.LEVERAGE: DEFAULT_SIZING_VALUE}
 
 
 @dataclass(frozen=True)
@@ -133,12 +144,21 @@ class Sizing:
     def __str__(self) -> str:
         return f"{self.mode.title()} {self.value:.12g}{SIZING_UNITS[self.mode]}"
 
-    def raw_qty(self, equity: float, fill_price: float, risk_points: float, point_value: float) -> float:
+    def qty(self, equity: float, fill_price: float, risk_points: float, asset_cfg: AssetConfig) -> float:
         if self.mode == SizingMode.QUANTITY:
             return self.value
         if self.mode == SizingMode.LEVERAGE:
-            return equity * self.value / (fill_price * point_value)
-        return (equity * self.value / 100) / (risk_points * point_value)
+            return asset_cfg.rounded_qty(equity * self.value / (fill_price * asset_cfg.point_value))
+        return asset_cfg.rounded_qty((equity * self.value / 100) / (risk_points * asset_cfg.point_value))
+
+    def validate(self, asset: str, asset_cfg: AssetConfig) -> None:
+        if self.mode != SizingMode.QUANTITY:
+            return
+        if self.value < asset_cfg.min_qty:
+            raise ValueError(f"--quantity {self.value:.12g} for {asset} is below its min_qty {asset_cfg.min_qty:.12g}")
+        steps = self.value / asset_cfg.qty_step
+        if abs(steps - round(steps)) > QTY_STEP_TOLERANCE * steps:
+            raise ValueError(f"--quantity {self.value:.12g} for {asset} is not a multiple of its qty_step {asset_cfg.qty_step:.12g}")
 
     def hook_params(self) -> dict[str, object]:
         return {
@@ -210,7 +230,7 @@ class StopDistanceLimits:
 
 
 __all__ = [
-    "DEFAULT_SIZING_VALUE", "OPERATIONS", "AssetConfig", "ExitReason", "IntrabarRule", "Margin", "MarginForm", "Side", "Sizing", "SizingMode",
+    "DEFAULT_SIZING_VALUE", "OPERATIONS", "SIZING_DEFAULTS", "SIZING_UNITS", "AssetConfig", "ExitReason", "IntrabarRule", "Margin", "MarginForm", "Side", "Sizing", "SizingMode",
     "StopDistanceLimits", "TargetFill",
     "distance_in_price",
 ]
