@@ -14,7 +14,7 @@ import tester_framework.runner as runner
 from tester_framework.analytics import analyze_trades, decode_analytics
 from tester_framework.cli import RunConfig
 from tester_framework.costs import DataSpread, Points
-from tester_framework.models import StopDistanceLimits
+from tester_framework.models import Sizing, SizingMode, StopDistanceLimits
 from tester_framework.runner import cache_data
 from tester_framework.sessions import parse_sessions
 from tester_framework.split import rank_variants
@@ -32,7 +32,7 @@ def _task(data, cache_dir, asset_cfg, **overrides):
         "timeframe": "1h",
         "low_timeframe": "1h",
         "operation": "all",
-        "risk_pct": 1,
+        "sizing": Sizing(SizingMode.RISK, 1),
         "capital": 10_000,
         "with_costs": False,
         "time_period": "1d",
@@ -625,7 +625,7 @@ def test_failing_runner_test_reports_its_assertion_instead_of_crashing(pytester)
 
         import tester_framework.runner as runner
         from tester_framework.costs import AssetCosts, CashPerUnit, Financing, Points
-        from tester_framework.models import AssetConfig
+        from tester_framework.models import AssetConfig, Sizing, SizingMode
         from tester_framework.runner import cache_data
 
 
@@ -673,7 +673,7 @@ def test_failing_runner_test_reports_its_assertion_instead_of_crashing(pytester)
                 "timeframe": "1h",
                 "low_timeframe": "1h",
                 "operation": "all",
-                "risk_pct": 1,
+                "sizing": Sizing(SizingMode.RISK, 1),
                 "capital": 10_000,
                 "with_costs": False,
                 "time_period": "1d",
@@ -741,6 +741,21 @@ def test_strategy_hooks_receive_the_asset_pip_size(monkeypatch, tmp_path, base_d
     runner.run_variants(_task(base_data, tmp_path, replace(test_asset_cfg, pip_size=0.5)))
 
     assert received == [0.5, 0.5]
+
+
+def test_metrics_hook_receives_the_sizing_and_the_row_names_it(monkeypatch, tmp_path, base_data, test_asset_cfg):
+    received = []
+
+    def calculate_metrics(data, signals, trades, asset, timeframe, params):
+        received.append({key: params[key] for key in ("sizing_mode", "sizing_value", "risk_pct")})
+        return {}
+
+    monkeypatch.setattr(runner, "load_strategy", _strategy(pd.DataFrame(), calculate_metrics=calculate_metrics))
+
+    (row,) = runner.run_variants(_task(base_data, tmp_path, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 0.5)))
+
+    assert received == [{"sizing_mode": "risk", "sizing_value": 0.5, "risk_pct": 0.5}]
+    assert row["Sizing"] == "Risk 0.5%"
 
 
 def test_ask_prices_reach_the_engine_through_the_cache_and_stay_hidden_from_the_strategy(monkeypatch, tmp_path, test_asset_cfg):

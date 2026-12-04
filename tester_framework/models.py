@@ -75,6 +75,37 @@ class AssetConfig:
             raise ValueError(f"Invalid session_start: {self.session_start}") from None
 
 
+class SizingMode(StrEnum):
+    RISK = "risk"
+
+
+SIZING_UNITS = {SizingMode.RISK: "%"}
+
+
+@dataclass(frozen=True)
+class Sizing:
+    mode: SizingMode
+    value: float
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "mode", SizingMode(self.mode))
+        if isinstance(self.value, bool) or not math.isfinite(self.value) or self.value <= 0:
+            raise ValueError(f"--{self.mode} must be finite and positive")
+
+    def __str__(self) -> str:
+        return f"{self.mode.title()} {self.value:g}{SIZING_UNITS[self.mode]}"
+
+    def raw_qty(self, equity: float, fill_price: float, risk_points: float, point_value: float) -> float:
+        return (equity * self.value / 100) / (risk_points * point_value)
+
+    def hook_params(self) -> dict[str, object]:
+        return {
+            "sizing_mode": self.mode.value,
+            "sizing_value": self.value,
+            "risk_pct": self.value if self.mode == SizingMode.RISK else None,
+        }
+
+
 STOP_DISTANCE_UNITS = ("%", "pips")
 STOP_DISTANCE_TOLERANCE = 1e-8
 
@@ -136,4 +167,7 @@ class StopDistanceLimits:
         )
 
 
-__all__ = ["OPERATIONS", "AssetConfig", "ExitReason", "IntrabarRule", "Side", "StopDistanceLimits", "TargetFill", "distance_in_price"]
+__all__ = [
+    "OPERATIONS", "AssetConfig", "ExitReason", "IntrabarRule", "Side", "Sizing", "SizingMode", "StopDistanceLimits", "TargetFill",
+    "distance_in_price",
+]

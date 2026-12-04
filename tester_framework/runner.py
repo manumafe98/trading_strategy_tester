@@ -94,7 +94,7 @@ def _backtest(
         risk_reward_ratio=risk_reward_ratio,
         exit_mode=exit_mode,
         operation=task["operation"],
-        risk_pct=task["risk_pct"],
+        sizing=task["sizing"],
         capital=task["capital"],
         with_costs=task["with_costs"],
         asset_cfg=task["asset_cfg"],
@@ -164,7 +164,7 @@ def _run_variant(
         "risk_reward_ratio": risk_reward_ratio,
         "exit_mode": exit_mode,
         "operation": task["operation"],
-        "risk_pct": task["risk_pct"],
+        **task["sizing"].hook_params(),
         "capital": task["capital"],
         "with_costs": task["with_costs"],
         "time_period": task["time_period"],
@@ -208,7 +208,7 @@ def _run_variant(
     if session:
         row["Session"] = session
     row["Params"] = task["params_label"]
-    row["_risk_pct"] = task["risk_pct"]
+    row["Sizing"] = str(task["sizing"])
     basis = _basis(task)
     row["_scores"] = dict(row.pop("Scores")[basis])
     row["_sort_return"] = row["_scores"]["Return"]

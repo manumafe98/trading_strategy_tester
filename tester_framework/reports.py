@@ -56,7 +56,7 @@ FILTER_SPECS = (
     ("rr", "RR", "RR"),
     ("exit-mode", "Exit Mode", "Exit Mode"),
     ("stop-distance", "Stop Distance", "Stop Distance"),
-    ("risk", "Risk", "_risk_pct"),
+    ("sizing", "Sizing", "Sizing"),
 )
 SELECTED_FILTER_SPEC = ("selected", "Selected", "Selected")
 NUMBER_IN_TEXT = re.compile(r"((?:(?<!\w)-)?\d+(?:\.\d+)?(?:e[+-]?\d+)?)")
@@ -484,8 +484,6 @@ def _write_variant_pages(
 def _filter_text(column: str, value) -> str:
     if pd.isna(value) or (column == "Stop Distance" and not value):
         return "None"
-    if column == "_risk_pct":
-        return f"{float(value):g}%"
     if column == "Selected":
         return "yes" if value else "no"
     return str(value)

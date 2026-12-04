@@ -27,6 +27,8 @@ RESERVED_PARAMS = (
     "exit_mode",
     "operation",
     "risk_pct",
+    "sizing_mode",
+    "sizing_value",
     "capital",
     "with_costs",
     "time_period",
