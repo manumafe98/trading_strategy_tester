@@ -23,6 +23,7 @@ CORE_SIGNAL_COLUMNS = frozenset({"time", "side", "stop", "entry", "stop_entry", 
 ROLL_ENTRY_BLOCK = pd.Timedelta(minutes=60)
 TICK_UNIT_PRECISION = Decimal("1e-6")
 UNDERSIZED = "undersized"
+OVER_MARGIN = "over margin"
 QTY_STEP_TOLERANCE = 1e-9
 TARGET_FILLS = tuple(rule.value for rule in TargetFill)
 INTRABAR_RULES = tuple(rule.value for rule in IntrabarRule)
@@ -210,7 +211,7 @@ def _prepare_trade(
     sized_qty = raw_qty if sizing.mode == SizingMode.QUANTITY else rounded_qty(raw_qty, asset_cfg.qty_step)
     qty = margin_capped_qty(sized_qty, current_net, raw_entry, asset_cfg)
     if qty < asset_cfg.min_qty:
-        return UNDERSIZED
+        return UNDERSIZED if sized_qty < asset_cfg.min_qty else OVER_MARGIN
 
     direction = 1 if side == Side.LONG else -1
     target_specs = partial_targets(qty, risk_reward_ratio, asset_cfg.qty_step, asset_cfg.min_qty) if exit_mode == "partial" else [(risk_reward_ratio, qty)]
@@ -582,6 +583,7 @@ def run_backtest(
     trades = []
     discarded_signals = 0
     undersized_signals = 0
+    over_margin_signals = 0
     wiped_out_at = None
     busy_until = -1
     fresh_from = None
@@ -669,9 +671,11 @@ def run_backtest(
             signal, signal["entry"] if close_entry else bid_at_fill, quoted_spread, data.index[entry_i], asset_cfg, current_net, sizing,
             risk_reward_ratio, exit_mode, asset, timeframe, strategy, entry_i, stop_distance_limits,
         )
-        if trade is UNDERSIZED:
+        if trade is UNDERSIZED or trade is OVER_MARGIN:
             undersized_signals += 1
-        if trade is None or trade is UNDERSIZED:
+        if trade is OVER_MARGIN:
+            over_margin_signals += 1
+        if trade is None or trade is UNDERSIZED or trade is OVER_MARGIN:
             discarded_signals += 1
             continue
 
@@ -778,6 +782,7 @@ def run_backtest(
             discarded_signals,
         )
         metrics["Undersized"] = undersized_signals
+        metrics["Over Margin"] = over_margin_signals
         metrics["Wiped Out"] = wiped_out_at
         return metrics, trades
     in_sample_trades = [trade for trade in trades if entered_in_sample(trade, oos_cutoff)]
@@ -787,6 +792,7 @@ def run_backtest(
         market_session_closes[market_session_closes <= oos_cutoff], market_sessions_per_year, discarded_signals,
     )
     metrics["Undersized"] = undersized_signals
+    metrics["Over Margin"] = over_margin_signals
     metrics["Wiped Out"] = wiped_out_at
     oos = make_metrics(
         asset, timeframe, strategy, gross_curve[oos_cutoff:], net_curve[oos_cutoff:], oos_trades, with_costs,

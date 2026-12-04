@@ -89,7 +89,7 @@ def test_signals_sized_below_min_qty_are_discarded_and_counted_apart(test_asset_
     signals = [{"time": data.index[0], "side": "long", "stop": 99.0}, {"time": data.index[1], "side": "long", "stop": 101.0}]
     metrics, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.LEVERAGE, 0.005))
     assert trades == []
-    assert (metrics["Discarded"], metrics["Undersized"]) == (2, 1)
+    assert (metrics["Discarded"], metrics["Undersized"], metrics["Over Margin"]) == (2, 1, 0)
 
 
 def test_leverage_sizing_grows_with_net_equity(test_asset_cfg):
@@ -142,6 +142,7 @@ def test_a_trade_within_the_margin_ceiling_keeps_its_size(test_asset_cfg, margin
 def test_a_trade_capped_below_the_minimum_quantity_is_discarded_not_capped(test_asset_cfg):
     metrics, trades = _tight_stop_trade(replace(test_asset_cfg, margin=Margin(MarginForm.PERCENT, 50), min_qty=400.0))
     assert (trades, metrics["Discarded"], add_trade_counts(metrics, trades, "all")["Capped"]) == ([], 1, 0)
+    assert (metrics["Undersized"], metrics["Over Margin"]) == (1, 1)
 
 
 def test_partial_mode_splits_the_capped_size(test_asset_cfg):
