@@ -748,7 +748,7 @@ def run_backtest(
             asset, timeframe, strategy, gross_curve, net_curve, trades, with_costs, market_session_closes, market_sessions_per_year,
             discarded_signals,
         )
-        metrics["_wiped_out"] = wiped_out_at
+        metrics["Wiped Out"] = wiped_out_at
         return metrics, trades
     in_sample_trades = [trade for trade in trades if entered_in_sample(trade, oos_cutoff)]
     oos_trades = [trade for trade in trades if not entered_in_sample(trade, oos_cutoff)]
@@ -756,7 +756,7 @@ def run_backtest(
         asset, timeframe, strategy, gross_curve[: oos_cutoff + 1], net_curve[: oos_cutoff + 1], in_sample_trades, with_costs,
         market_session_closes[market_session_closes <= oos_cutoff], market_sessions_per_year, discarded_signals,
     )
-    metrics["_wiped_out"] = wiped_out_at
+    metrics["Wiped Out"] = wiped_out_at
     oos = make_metrics(
         asset, timeframe, strategy, gross_curve[oos_cutoff:], net_curve[oos_cutoff:], oos_trades, with_costs,
         market_session_closes[market_session_closes > oos_cutoff] - oos_cutoff, market_sessions_per_year,

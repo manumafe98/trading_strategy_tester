@@ -1013,7 +1013,7 @@ def test_signals_after_a_wipe_out_are_discarded(test_asset_cfg, stop_bar):
     metrics, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 100))
     assert [t["exit_i"] for t in trades] == [2]
     assert metrics["Discarded"] == 2
-    assert metrics["_wiped_out"] == data.index[2]
+    assert metrics["Wiped Out"] == data.index[2]
 
 
 def test_a_variant_that_keeps_positive_equity_is_not_wiped_out(test_asset_cfg):
@@ -1022,7 +1022,7 @@ def test_a_variant_that_keeps_positive_equity_is_not_wiped_out(test_asset_cfg):
     signals = [{"time": data.index[i], "side": "long", "stop": 99.0} for i in (0, 3)]
     metrics, trades = _run(data, signals, test_asset_cfg, sizing=Sizing(SizingMode.RISK, 99))
     assert len(trades) == 2
-    assert metrics["_wiped_out"] is None
+    assert metrics["Wiped Out"] is None
 
 
 def test_signal_while_trade_is_open_is_discarded(test_asset_cfg):
