@@ -204,18 +204,20 @@ Long-only or short-only runs hide the console table's long/short split columns b
 "$PY" -m tester_framework --strategies ema50 --asset MGC --operation short_only --risk 1
 ```
 
-A run sizes its trades in one sizing mode, set by its flag. Each flag takes a global value, case-insensitive `ASSET=` tags, or both; an untagged asset takes the global value, or 1:
+A run sizes its trades in one sizing mode, set by its flag. Each flag takes a global value, case-insensitive `ASSET=` tags, or both; an untagged asset takes the global value, or 1 in risk and leverage mode:
 
 ```bash
 "$PY" -m tester_framework --strategies ema50 --asset MGC,MNQ --risk 1
 "$PY" -m tester_framework --strategies ema50 --asset MGC,MNQ --risk MGC=1,MNQ=0.5
 "$PY" -m tester_framework --strategies ema50 --asset MGC,EURUSD --leverage 2,EURUSD=10
+"$PY" -m tester_framework --strategies ema50 --asset MNQ,EURUSD --quantity MNQ=1,EURUSD=10000
 ```
 
 - `--risk P` sizes each trade so that its stop loses `P`% of net equity: `equity × P / 100 / (R × point_value)`.
 - `--leverage L` sizes each trade so that its position is worth `L ×` net equity: `equity × L / (raw fill price × point_value)`. The loss at the stop is `L ×` the stop distance in percent. `L` may be below 1.
+- `--quantity N` trades `N` in the asset's own unit (contracts, FX units, BTC) on every trade, whatever the equity. The loss at the stop is `R × N × point_value`. Every asset in the run needs a value, from a tag or the global one, and `N` must be at least the asset's `min_qty` and a multiple of its `qty_step` within a 1e-9 relative tolerance.
 
-With no sizing flag a run uses leverage 1: a position worth the account. Passing both flags fails before data loads, as does a zero, negative or non-finite value, or a tag naming an asset that isn't in the run; a flag given as an empty string counts as given. Net equity is the realised net equity at the fill, so wins and losses compound. The size is rounded down to `qty_step`; a size below `min_qty` discards the signal and counts it in `Discarded`, and a variant with such discards prints one console warning naming the asset, the count and the sizing, with `--leverage` or `--capital` as the fix. Futures need care in leverage mode: one MNQ contract is worth about $42k, so at $10k and leverage 1 every MNQ signal is discarded. The variant label names the sizing (`Risk 1%`, `Leverage 2x`), the results page shows it with each variant, or above the table when every variant has the same, with a Sizing filter, and the run notes list the flag's value. R is still measured from entry to stop in every mode; costs are recorded separately on each trade and can make the net loss exceed the risk percentage. Only one position can be open per asset/timeframe, so overlapping signals are discarded.
+With no sizing flag a run uses leverage 1: a position worth the account. Passing two or more sizing flags fails before data loads, as does a zero, negative or non-finite value, a tag naming an asset that isn't in the run, or a quantity that breaks the rules above; a flag given as an empty string counts as given. Net equity is the realised net equity at the fill, so risk and leverage sizes compound with wins and losses. Their size is rounded down to `qty_step`; a size below `min_qty` discards the signal and counts it in `Discarded`, and a variant with such discards prints one console warning naming the variant, with its sizing, and the count. It suggests `--leverage` or `--capital`, and `--quantity` too for an asset whose `min_qty` is a whole unit; when the margin check shrank every such signal below `min_qty`, it suggests only `--capital`. Futures need care in leverage mode: one MNQ contract is worth about $42k, so at $10k and leverage 1 every MNQ signal is discarded, and `--quantity MNQ=1` is the usual fix. The variant label names the sizing (`Risk 1%`, `Leverage 2x`, `Quantity 1`), the results page shows it with each variant, or above the table when every variant has the same, with a Sizing filter, and the run notes list the flag's value. R is still measured from entry to stop in every mode; costs are recorded separately on each trade and can make the net loss exceed the risk percentage. Only one position can be open per asset/timeframe, so overlapping signals are discarded.
 
 Every asset in `config/assets.json` must define `min_risk_ticks` (4 for MNQ, MES and MGC; 1 for EURUSD, GBPUSD and BTCUSDT); a missing value fails at config load. For every strategy, a signal whose entry-to-stop distance, after the stop is rounded to the tick, is below `min_risk_ticks` × tick size is discarded and counted in `Discarded`. A distance exactly at the minimum is traded. This stops one-tick stops from producing huge positions and absurd R.
 
@@ -526,7 +528,7 @@ def validate_params(params):  # optional
         raise ValueError("swing_length must be at least 1")
 ```
 
-Defaults must be int, float, bool, str or `None`, and `PARAM_TYPES` types one of int, float, bool or str. The names the engine puts in `params` are reserved: `tick_size`, `pip_size`, `session`, `trade` and the `calculate_metrics` keys `risk_reward_ratio`, `exit_mode`, `operation`, `sizing_mode`, `sizing_value`, `risk_pct`, `capital`, `with_costs` and `time_period`. Declaring one fails when the strategy loads. `sizing_mode` is the run's sizing mode (`"risk"` or `"leverage"`), `sizing_value` its number for the asset, and `risk_pct` the risk percent in risk mode, `None` otherwise.
+Defaults must be int, float, bool, str or `None`, and `PARAM_TYPES` types one of int, float, bool or str. The names the engine puts in `params` are reserved: `tick_size`, `pip_size`, `session`, `trade` and the `calculate_metrics` keys `risk_reward_ratio`, `exit_mode`, `operation`, `sizing_mode`, `sizing_value`, `risk_pct`, `capital`, `with_costs` and `time_period`. Declaring one fails when the strategy loads. `sizing_mode` is the run's sizing mode (`"risk"`, `"leverage"` or `"quantity"`), `sizing_value` its number for the asset, and `risk_pct` the risk percent in risk mode, `None` otherwise.
 
 `--strategy_params` sets parameter values as `;`-separated `name=value` items. A `,`-separated list runs every value:
 
