@@ -16,19 +16,19 @@ COMMON_ARGS = ("--asset", "MGC", "--time_period", "2021", "--operation", "all",
 REFERENCE_RUNS = {
     "ema50": (
         ("--strategies", "ema50", "--high_timeframe", "1h", "--risk_reward_ratio", "1", "--with_costs"),
-        "ema50 MGC 1h 1h 1 fixed 140 360 64 76 66 / 66 0 / 0 74 / 74 47.14% / 47.14% -0.06R / -0.14R 8h 9m "
+        "ema50 MGC 1h 1h 1 fixed 140 360 0 64 76 66 / 66 0 / 0 74 / 74 47.14% / 47.14% -0.06R / -0.14R 8h 9m "
         "-6.87% / -14.63% 15.35% / 20.88% -0.73 / -1.55 -0.45 / -0.70 0.87 / 0.74 -2.40x",
     ),
     "ema50_touch_path": (
         ("--strategies", "ema50", "--high_timeframe", "1h", "--risk_reward_ratio", "1", "--with_costs",
          "--target_fill", "touch", "--intrabar", "path"),
-        "ema50 MGC 1h 1h 1 fixed 140 360 64 76 66 / 66 0 / 0 74 / 74 47.14% / 47.14% -0.06R / -0.14R 8h 8m "
+        "ema50 MGC 1h 1h 1 fixed 140 360 0 64 76 66 / 66 0 / 0 74 / 74 47.14% / 47.14% -0.06R / -0.14R 8h 8m "
         "-6.87% / -14.63% 15.35% / 20.88% -0.73 / -1.55 -0.45 / -0.70 0.87 / 0.74 -2.40x",
     ),
     "choch_sr": (
         ("--strategies", "choch_sr", "--high_timeframe", "15m", "--risk_reward_ratio", "2",
          "--target_fill", "touch", "--intrabar", "path", "--stop_distance", "0.1-0.5%"),
-        "choch_sr MGC 15m 1m 2 fixed 0.1-0.5% 394 1282 198 196 132 0 262 33.50% -0.01R 9h 17m -9.91% 34.54% -0.34 -0.29 0.95",
+        "choch_sr MGC 15m 1m 2 fixed 0.1-0.5% 394 1282 0 198 196 132 0 262 33.50% -0.01R 9h 17m -9.91% 34.54% -0.34 -0.29 0.95",
     ),
 }
 

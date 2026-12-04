@@ -35,6 +35,38 @@ class IntrabarRule(StrEnum):
     STOP_FIRST = "stop_first"
 
 
+class MarginForm(StrEnum):
+    PERCENT = "percent"
+    PER_UNIT = "per_unit"
+
+
+@dataclass(frozen=True)
+class Margin:
+    form: MarginForm
+    value: float
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "form", MarginForm(self.form))
+        value = self.value
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            raise ValueError(f"margin {self.form} must be finite and positive")
+        if self.form == MarginForm.PERCENT and value > 100:
+            raise ValueError("margin percent must not exceed 100")
+        object.__setattr__(self, "value", float(value))
+
+    @classmethod
+    def from_config(cls, raw: object) -> Margin:
+        if not isinstance(raw, dict) or len(raw) != 1 or not set(raw) <= set(MarginForm):
+            raise ValueError(f"margin must be an object with exactly one of: {', '.join(MarginForm)}")
+        [(form, value)] = raw.items()
+        return cls(MarginForm(form), value)
+
+    def needed(self, qty: float, fill_price: float, point_value: float) -> float:
+        if self.form == MarginForm.PERCENT:
+            return qty * fill_price * point_value * self.value / 100
+        return qty * self.value
+
+
 @dataclass(frozen=True)
 class AssetConfig:
     point_value: float
@@ -47,8 +79,11 @@ class AssetConfig:
     session_start: str
     bars_per_year: dict[str, int]
     pip_size: float | None = None
+    margin: Margin | None = None
 
     def __post_init__(self) -> None:
+        if self.margin is not None and not isinstance(self.margin, Margin):
+            raise ValueError("margin must be a Margin")
         if self.pip_size is None:
             object.__setattr__(self, "pip_size", self.tick_size)
         for name in ("point_value", "tick_size", "qty_step", "min_qty", "pip_size"):
@@ -168,6 +203,6 @@ class StopDistanceLimits:
 
 
 __all__ = [
-    "OPERATIONS", "AssetConfig", "ExitReason", "IntrabarRule", "Side", "Sizing", "SizingMode", "StopDistanceLimits", "TargetFill",
+    "OPERATIONS", "AssetConfig", "ExitReason", "IntrabarRule", "Margin", "MarginForm", "Side", "Sizing", "SizingMode", "StopDistanceLimits", "TargetFill",
     "distance_in_price",
 ]

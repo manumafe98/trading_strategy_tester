@@ -19,7 +19,7 @@ from tester_framework.backtest import (
     risk_for,
     run_backtest,
 )
-from tester_framework.models import ExitReason, Side, Sizing, SizingMode, StopDistanceLimits
+from tester_framework.models import ExitReason, Margin, MarginForm, Side, Sizing, SizingMode, StopDistanceLimits
 from tester_framework.sessions import parse_sessions
 from tester_framework.split import walk_forward_efficiency
 from tests.asset_costs import fixed_costs, percent_costs
@@ -66,6 +66,41 @@ def test_risk_sizing_loses_the_risk_percent_of_equity_at_the_stop(test_asset_cfg
     )
     assert trades[0]["qty"] == qty
     assert metrics["Return"] == -risk
+
+
+def _tight_stop_trade(cfg, **overrides):
+    data = _bars([100.0, 100.0, 100.0, 100.0], [100.0, 100.5, 98.5, 99.0], [99.0, 99.5, 98.5, 99.0])
+    return _run(data, [{"time": data.index[0], "side": "long", "stop": 99.9}], cfg, **overrides)
+
+
+@pytest.mark.parametrize(
+    ("margin", "qty", "leverage_used"),
+    [(Margin(MarginForm.PERCENT, 20), 500.0, 5.0), (Margin(MarginForm.PER_UNIT, 30), 333.0, 3.33)],
+)
+def test_a_trade_over_the_margin_ceiling_is_capped_to_the_largest_affordable_size(test_asset_cfg, margin, qty, leverage_used):
+    metrics, trades = _tight_stop_trade(replace(test_asset_cfg, margin=margin))
+    assert (trades[0]["qty"], trades[0]["capped"], round(trades[0]["leverage_used"], 2)) == (qty, True, leverage_used)
+    assert add_trade_counts(metrics, trades, "all")["Capped"] == 1
+
+
+@pytest.mark.parametrize("margin", [None, Margin(MarginForm.PERCENT, 10)])
+def test_a_trade_within_the_margin_ceiling_keeps_its_size(test_asset_cfg, margin):
+    metrics, trades = _tight_stop_trade(replace(test_asset_cfg, margin=margin))
+    assert (trades[0]["qty"], trades[0]["capped"], trades[0]["leverage_used"]) == (1000.0, False, 10.0)
+    assert add_trade_counts(metrics, trades, "all")["Capped"] == 0
+
+
+def test_a_trade_capped_below_the_minimum_quantity_is_discarded_not_capped(test_asset_cfg):
+    metrics, trades = _tight_stop_trade(replace(test_asset_cfg, margin=Margin(MarginForm.PERCENT, 50), min_qty=400.0))
+    assert (trades, metrics["Discarded"], add_trade_counts(metrics, trades, "all")["Capped"]) == ([], 1, 0)
+
+
+def test_partial_mode_splits_the_capped_size(test_asset_cfg):
+    _, trades = _tight_stop_trade(
+        replace(test_asset_cfg, margin=Margin(MarginForm.PERCENT, 20)), exit_mode="partial", risk_reward_ratio=2
+    )
+    assert [target["qty"] for target in trades[0]["targets"]] == [250.0, 250.0]
+    assert trades[0]["capped"]
 
 
 def test_normalize_signals_rejects_invalid_side():
@@ -948,6 +983,7 @@ def test_result_columns_follow_operation_and_session():
     assert "Long" in result_columns("all")
     assert "Long" not in result_columns("long_only")
     assert "Discarded" in result_columns("all")
+    assert result_columns("all")[result_columns("all").index("Discarded") + 1] == "Capped"
     assert "Unresolved" not in result_columns("all")
 
 
