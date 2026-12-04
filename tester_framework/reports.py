@@ -15,7 +15,7 @@ import pandas as pd
 
 from .analytics import analyze_trades, decode_analytics, period_stats
 from .cli import DAY_NAMES, MONTH_NAMES, RunConfig
-from .models import ExitReason, IntrabarRule, Side, TargetFill
+from .models import DEFAULT_SIZING_VALUE, SIZING_UNITS, ExitReason, IntrabarRule, Side, TargetFill
 from .settings import (
     BREAK_EVEN_COLUMN, COST_PAIR_COLUMNS, ESTIMATED_ASK_COLUMN, FINANCIAL_COLUMNS, OOS_FINANCIAL_COLUMNS, RESULTS_DIR, ROOT, TRADES_DIR,
 )
@@ -481,6 +481,11 @@ def _write_variant_pages(
         (variants_dir / _variant_filename(variant_id, page)).write_text(html, encoding="utf-8")
 
 
+def _sizing_tag(config: RunConfig) -> str:
+    mode, text = config.sizing_flag()
+    return f"sizing {mode.title()} {text or f'{DEFAULT_SIZING_VALUE:g}'}{SIZING_UNITS[mode]}"
+
+
 def _filter_text(column: str, value) -> str:
     if pd.isna(value) or (column == "Stop Distance" and not value):
         return "None"
@@ -692,7 +697,7 @@ def write_results_html(
             f"RR {config.risk_reward_ratio}",
             f"exit modes {config.exit_mode}",
             *([f"stop distance {config.stop_distance}"] if config.stop_distance else []),
-            f"sizing Risk {config.risk}%",
+            _sizing_tag(config),
             f"${config.capital:,.0f} capital",
             f"costs {'on' if config.with_costs else 'off'}",
         )
